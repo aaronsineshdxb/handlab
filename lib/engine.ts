@@ -1568,7 +1568,7 @@ export class HandLabEngine {
       // inference never blocks the render loop. Created synchronously here so
       // the model promise below can race it against the camera warm-up; any
       // failure degrades silently to the inline main-thread path.
-      const nextTracker = this.trackerFactory?.() ?? null;
+      let nextTracker = this.trackerFactory?.() ?? null;
       // Precompressed vendored payload when present (~13MB less cold).
       const gz = await gzAssetsAvailable();
       if (stale() || this.disposed) return;
@@ -1584,12 +1584,15 @@ export class HandLabEngine {
             );
             if (stale() || this.disposed) {
               nextTracker.dispose();
+              nextTracker = null;
               return null;
             }
             this.trackerUsedCpu = started.usedCpu;
             return null;
           } catch {
-            nextTracker.dispose();
+            // the stale branch above may already have disposed + nulled it
+            nextTracker?.dispose();
+            nextTracker = null;
             // fall through to the inline path
           }
         }
@@ -2865,7 +2868,17 @@ export class HandLabEngine {
       if (this.bmpInFlight) return;
       this.bmpInFlight = true;
       void createImageBitmap(video)
-        .then((bmp) => this.tracker?.submit(bmp, now))
+        .then((bmp) => {
+          // The tracker can be disposed/swapped while the bitmap decodes;
+          // submitting to a dead tracker (or leaking the bitmap) would wedge
+          // bmpInFlight forever.
+          if (this.disposed || !this.tracker) {
+            bmp.close();
+            this.bmpInFlight = false;
+            return;
+          }
+          this.tracker.submit(bmp, now);
+        })
         .catch(() => {
           this.bmpInFlight = false;
         });

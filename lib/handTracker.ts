@@ -36,6 +36,18 @@ export interface HandTracker {
 
 export type TrackerFactory = () => HandTracker | null;
 
+/**
+ * Transfer list for the worker's result message. The packed per-hand
+ * Float32Arrays move zero-copy, so the list carries their *buffers* — posting
+ * the views themselves throws DataCloneError ("does not have a transferable
+ * type") on the first frame with a detected hand, which silently dead-locks
+ * tracking: the result never lands and the engine's one-bitmap-in-flight
+ * flag never resets.
+ */
+export function resultTransfer(hands: Float32Array[]): Transferable[] {
+  return hands.map((f) => f.buffer);
+}
+
 export function createWorkerTracker(): HandTracker | null {
   if (typeof Worker === "undefined") return null;
   try {
@@ -87,8 +99,20 @@ class WorkerHandTracker implements HandTracker {
       }
     };
     this.w.onerror = () => {
-      this.pending?.reject(new Error("worker script failed to load"));
-      this.pending = null;
+      if (this.pending) {
+        this.pending.reject(new Error("worker script failed to load"));
+        this.pending = null;
+      } else {
+        // A crashed worker never sends "detectError" — reset flow control so
+        // the engine keeps submitting frames (or degrades to inline) instead
+        // of stalling with one bitmap marked in-flight forever.
+        this.errCb?.();
+      }
+    };
+    // A message that fails structured-clone deserialization never reaches
+    // onmessage either — same flow-control reset.
+    this.w.onmessageerror = () => {
+      this.errCb?.();
     };
   }
 

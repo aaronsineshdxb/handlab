@@ -23,6 +23,7 @@
 
 import type { HandLandmarker, NormalizedLandmark } from "@mediapipe/tasks-vision";
 import { isSoftwareGLRenderer } from "../lib/softwareGl";
+import { resultTransfer } from "../lib/handTracker";
 
 interface InitMsg {
   type: "init";
@@ -133,7 +134,15 @@ function pack(
 }
 
 function detect(msg: DetectMsg): void {
-  if (!landmarker) return;
+  if (!landmarker) {
+    // Never reachable through the engine's start()-then-submit flow, but a
+    // stray detect must not leak the bitmap nor wedge the engine's
+    // one-bitmap-in-flight flag: report the same error path a failed
+    // detection uses so flow control resets.
+    msg.bitmap.close();
+    ctx.postMessage({ type: "detectError", msg: "landmarker not ready" });
+    return;
+  }
   const t0 = performance.now();
   let res: {
     landmarks?: NormalizedLandmark[][];
@@ -158,7 +167,7 @@ function detect(msg: DetectMsg): void {
     hands.push(pack(lms[h]));
     handed.push(res.handednesses?.[h]?.[0]?.categoryName ?? "");
   }
-  ctx.postMessage({ type: "result", ts: msg.ts, detectMs, hands, handed }, hands);
+  ctx.postMessage({ type: "result", ts: msg.ts, detectMs, hands, handed }, resultTransfer(hands));
 }
 
 ctx.onmessage = (e) => {

@@ -613,7 +613,7 @@ export class HandLabFallbackEngine {
       );
       // Preferred: worker-backed detector (same rationale as the WebGL
       // engine); any failure degrades to inline CPU detection below.
-      const nextTracker = this.opts.trackerFactory?.() ?? null;
+      let nextTracker = this.opts.trackerFactory?.() ?? null;
       // Precompressed vendored payload when present (~13MB less cold).
       const gz = await gzAssetsAvailable();
       if (stale() || this.disposed) return;
@@ -629,11 +629,14 @@ export class HandLabFallbackEngine {
             );
             if (stale() || this.disposed) {
               nextTracker.dispose();
+              nextTracker = null;
               return null;
             }
             return null;
           } catch {
-            nextTracker.dispose();
+            // the stale branch above may already have disposed + nulled it
+            nextTracker?.dispose();
+            nextTracker = null;
             // fall through to the inline path
           }
         }
@@ -1342,7 +1345,17 @@ export class HandLabFallbackEngine {
       if (this.bmpInFlight) return;
       this.bmpInFlight = true;
       void createImageBitmap(video)
-        .then((bmp) => this.tracker?.submit(bmp, now))
+        .then((bmp) => {
+          // The tracker can be disposed/swapped while the bitmap decodes;
+          // submitting to a dead tracker (or leaking the bitmap) would wedge
+          // bmpInFlight forever.
+          if (this.disposed || !this.tracker) {
+            bmp.close();
+            this.bmpInFlight = false;
+            return;
+          }
+          this.tracker.submit(bmp, now);
+        })
         .catch(() => {
           this.bmpInFlight = false;
         });
