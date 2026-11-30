@@ -28,7 +28,7 @@ import {
   DEPTH_ENV_OVERRIDES,
   ORT_WASM_PATHS,
   supportsWasmSimd,
-} from "../lib/depth/monocular";
+} from "../lib/depth/config";
 import { mapDistribution } from "../lib/depth/fusion";
 
 interface ReadyMsg {
@@ -40,6 +40,9 @@ interface ErrorMsg {
   type: "error";
   msg: string;
 }
+interface InferErrorMsg {
+  type: "inferError";
+}
 interface MapMsg {
   type: "map";
   data: Float32Array;
@@ -49,7 +52,7 @@ interface MapMsg {
   std: number;
   ms: number;
 }
-type OutMsg = ReadyMsg | ErrorMsg | MapMsg;
+type OutMsg = ReadyMsg | ErrorMsg | InferErrorMsg | MapMsg;
 
 interface InferInMsg {
   type: "infer";
@@ -108,19 +111,27 @@ async function init(): Promise<void> {
       dtype: d,
     }) as Promise<DepthEstimator>;
   let est: DepthEstimator;
+  let actualDevice: "webgpu" | "wasm" = webgpu ? "webgpu" : "wasm";
+  let actualDtype: DepthDtype = dtype;
   try {
-    est = await load(webgpu ? "webgpu" : "wasm", dtype);
+    est = await load(actualDevice, actualDtype);
   } catch (err) {
-    if (!webgpu) throw err;
-    est = await load("wasm", "q8");
+    if (!webgpu || !supportsWasmSimd()) throw err;
+    actualDevice = "wasm";
+    actualDtype = "q8";
+    est = await load(actualDevice, actualDtype);
   }
   estimator = est;
-  ctx.postMessage({ type: "ready", device: webgpu ? "webgpu" : "wasm", dtype });
+  ctx.postMessage({ type: "ready", device: actualDevice, dtype: actualDtype });
 }
 
 async function infer(msg: InferInMsg): Promise<void> {
   const est = estimator;
-  if (!est) return;
+  if (!est) {
+    msg.bitmap.close();
+    ctx.postMessage({ type: "inferError" });
+    return;
+  }
   const t0 = performance.now();
   try {
     const out = await est(msg.bitmap);
@@ -129,7 +140,11 @@ async function infer(msg: InferInMsg): Promise<void> {
     const W = dims[1];
     const src = out.predicted_depth.data;
     const data =
-      src instanceof Float32Array ? src : Float32Array.from(src);
+      src instanceof Float32Array &&
+      src.byteOffset === 0 &&
+      src.byteLength === src.buffer.byteLength
+        ? src
+        : Float32Array.from(src);
     // Median/std once per inference so the 30Hz sample() never re-sorts.
     const { median, std } = mapDistribution(data, W, H);
     ctx.postMessage(
@@ -144,6 +159,8 @@ async function infer(msg: InferInMsg): Promise<void> {
       },
       [data.buffer],
     );
+  } catch {
+    ctx.postMessage({ type: "inferError" });
   } finally {
     msg.bitmap.close();
   }

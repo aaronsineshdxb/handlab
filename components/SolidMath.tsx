@@ -153,7 +153,7 @@ function SolidMath({
         <MathCards id={id} dims={dims} />
       )}
 
-      {studio && id !== "knot" && (
+      {studio && (
         <>
           <h3 className="solid-math__h">Mesh &amp; material</h3>
           <div className="sc-chips">

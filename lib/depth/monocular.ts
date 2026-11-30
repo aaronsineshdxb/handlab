@@ -6,6 +6,14 @@ import {
   sampleTip,
   tipZ,
 } from "./fusion";
+import {
+  DA_V2_MODEL_ID,
+  DEPTH_BYTES,
+  DEPTH_ENV_OVERRIDES,
+  DEPTH_LOCAL_MODEL_PATH,
+  ORT_WASM_PATHS,
+  supportsWasmSimd,
+} from "./config";
 import type { DepthProvider, DepthSample } from "./types";
 import {
   isConstrainedDevice,
@@ -14,69 +22,31 @@ import {
   type DepthDtype,
 } from "../caps";
 
+export {
+  DA_V2_MODEL_ID,
+  DEPTH_BYTES,
+  DEPTH_ENV_OVERRIDES,
+  DEPTH_LOCAL_MODEL_PATH,
+  ORT_WASM_PATHS,
+  supportsWasmSimd,
+};
+
 /**
  * Depth Anything V2 monocular depth provider (Transformers.js, in-browser).
  *
  * - Model: onnx-community/depth-anything-v2-small, WebGPU/fp16 (~50MB) or
- *   WASM/q8 (~27MB) chosen by lib/caps.ts — fp32 is never used, because the
- *   WASM path has no fp16 acceleration and would pay 99MB for nothing.
- *   The weights are VENDORED under /public/models, not downloaded.
- * - Runs at ~2.5fps on a 256px-wide crop in a background loop; sample() reads
- *   the latest cached map with precomputed median/std, so the 60fps hand loop
- *   never blocks on inference or re-sorts the depth distribution.
+ *   WASM/q8 (~27MB) chosen by lib/caps.ts — vendored under /public/models.
+ * - Runs on a compact 192px-wide crop in a dedicated Web Worker with
+ *   backpressure-driven scheduling (up to ~8fps on WebGPU, back-to-back on
+ *   WASM without queuing stale ImageBitmaps).
  * - Output is RELATIVE depth (bigger predicted_depth = nearer). sample()
- *   reports a scale-invariant fingertip z-score delta vs its anchor, mapped to
- *   palm-equivalent cursor units. Positive = hand pushed toward the camera.
- * - Dynamically imports @huggingface/transformers inside start(), so SSR and
- *   the initial page load pay nothing until the user enables Depth AI.
+ *   reports a scale-invariant fingertip z-score delta vs an adaptively
+ *   stabilized anchor, mapped to palm-equivalent cursor units.
  */
 
-export const DA_V2_MODEL_ID = "onnx-community/depth-anything-v2-small";
-const INFER_W = 256;
-const INFER_MS = 700;
-
-export const DEPTH_BYTES: Record<DepthDtype, string> = {
-  fp16: "~50MB",
-  q8: "~27MB",
-};
-
-export const DEPTH_LOCAL_MODEL_PATH = "/models/";
-
-export const DEPTH_ENV_OVERRIDES = {
-  allowLocalModels: true,
-  allowRemoteModels: false,
-  localModelPath: DEPTH_LOCAL_MODEL_PATH,
-  useBrowserCache: false,
-  useWasmCache: false,
-} as const;
-
-export const ORT_WASM_PATHS = {
-  mjs: "/ort/ort-wasm-simd-threaded.asyncify.mjs",
-  wasm: "/ort/ort-wasm-simd-threaded.asyncify.wasm",
-};
-
-// Minimal valid WASM module using a v128 instruction — instantiates iff the
-// engine has wasm SIMD. The bytes must match lib/handAssets.ts SIMD_PROBE
-// (an earlier copy here used 0xfd 0x0f 0x26, an invalid instruction, which
-// made supportsWasmSimd() return false everywhere and quietly disabled the
-// q8 depth path on every non-WebGPU device).
-const WASM_SIMD_PROBE = new Uint8Array([
-  0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x05, 0x01, 0x60, 0x00,
-  0x01, 0x7b, 0x03, 0x02, 0x01, 0x00, 0x0a, 0x0a, 0x01, 0x08, 0x00, 0x41, 0x00,
-  0xfd, 0x0f, 0xfd, 0x62, 0x0b,
-]);
-
-export function supportsWasmSimd(): boolean {
-  try {
-    return (
-      typeof WebAssembly !== "undefined" &&
-      typeof WebAssembly.validate === "function" &&
-      WebAssembly.validate(WASM_SIMD_PROBE)
-    );
-  } catch {
-    return false;
-  }
-}
+const INFER_W = 192;
+const MIN_INTERVAL_MS = 120; // ~8.3fps cap on fast WebGPU; 0ms idle gap on slower WASM
+const IDLE_RETRY_MS = 120; // retry cadence while paused or waiting for video frames
 
 async function hasWebGPU(): Promise<boolean> {
   const gpu = (
@@ -96,6 +66,7 @@ export type DepthStatus = "off" | "loading" | "live" | "error";
 type WorkerOutMsg =
   | { type: "ready"; device: "webgpu" | "wasm"; dtype: DepthDtype }
   | { type: "error"; msg: string }
+  | { type: "inferError" }
   | {
       type: "map";
       data: Float32Array;
@@ -134,18 +105,20 @@ export class DepthAnythingV2Provider implements DepthProvider {
   private estimator: DepthEstimator | null = null;
   private map: DepthMap | null = null;
   private anchorZ: number | null = null;
+  private anchorSamples = 0;
+  private lastSampledMapT = 0;
   private running = false;
   private paused = false;
+  private inFlight = false;
+  private lastInferStart = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private scratch: HTMLCanvasElement | null = null;
   private scratchCtx: CanvasRenderingContext2D | null = null;
   private infers = 0;
   private fpsT0 = 0;
   private onStatus: ((s: DepthStatus, detail: string) => void) | null = null;
-  // Worker backend (workers/depth.worker.ts): inference off the main thread.
-  // The q8/WASM path on weak devices otherwise freezes the UI ~700ms per
-  // inference. Falls back to the inline estimator when the worker fails.
   private worker: Worker | null = null;
+  private pendingWorker: Worker | null = null;
 
   setStatusListener(fn: (s: DepthStatus, detail: string) => void): void {
     this.onStatus = fn;
@@ -155,6 +128,12 @@ export class DepthAnythingV2Provider implements DepthProvider {
     this.status = s;
     this.detail = detail;
     this.onStatus?.(s, detail);
+  }
+
+  private scheduleNext(delayMs: number): void {
+    if (!this.running) return;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(this.loop, Math.max(0, delayMs));
   }
 
   /** Spawn the worker and wait for pipeline load. false → inline fallback. */
@@ -169,9 +148,17 @@ export class DepthAnythingV2Provider implements DepthProvider {
         resolve(false);
         return;
       }
+      this.pendingWorker = w;
+      let settled = false;
+      const done = (ok: boolean): void => {
+        if (settled) return;
+        settled = true;
+        if (this.pendingWorker === w) this.pendingWorker = null;
+        resolve(ok);
+      };
       const bail = (err: unknown): void => {
         w.terminate();
-        if (!this.worker) resolve(false);
+        done(false);
         console.warn("depth worker failed, using main thread:", err);
       };
       const timeout = setTimeout(
@@ -182,14 +169,23 @@ export class DepthAnythingV2Provider implements DepthProvider {
         const m = e.data as WorkerOutMsg;
         if (m.type === "ready") {
           clearTimeout(timeout);
+          if (!this.running) {
+            w.terminate();
+            done(false);
+            return;
+          }
           this.worker = w;
           w.onmessage = (e2: MessageEvent) => this.onWorkerMsg(e2);
           w.onerror = () => {
-            /* already live inline? terminate and fall back */
+            this.inFlight = false;
             this.worker = null;
             w.terminate();
+            if (this.running) {
+              this.running = false;
+              this.setStatus("error", "depth worker crashed");
+            }
           };
-          resolve(true);
+          done(true);
         } else if (m.type === "error") {
           clearTimeout(timeout);
           bail(new Error(m.msg));
@@ -197,7 +193,8 @@ export class DepthAnythingV2Provider implements DepthProvider {
       };
       w.onerror = () => {
         clearTimeout(timeout);
-        resolve(false);
+        w.terminate();
+        done(false);
       };
       w.postMessage({ type: "init" });
     });
@@ -205,19 +202,28 @@ export class DepthAnythingV2Provider implements DepthProvider {
 
   private onWorkerMsg(e: MessageEvent): void {
     const m = e.data as WorkerOutMsg;
+    if (m.type === "inferError") {
+      this.inFlight = false;
+      this.scheduleNext(IDLE_RETRY_MS);
+      return;
+    }
     if (m.type !== "map") return;
+    this.inFlight = false;
+    const now = performance.now();
     this.map = {
       data: m.data,
       w: m.w,
       h: m.h,
-      t: performance.now(),
+      t: now,
       median: m.median,
       std: m.std,
     };
     this.infers++;
-    if (this.infers % 8 === 1) this.fpsT0 = performance.now();
+    if (this.infers % 8 === 1) this.fpsT0 = now;
     else if (this.infers % 8 === 0 && this.fpsT0 > 0)
-      this.fps = 8000 / Math.max(1, performance.now() - this.fpsT0);
+      this.fps = 8000 / Math.max(1, now - this.fpsT0);
+    const elapsed = now - this.lastInferStart;
+    this.scheduleNext(Math.max(0, MIN_INTERVAL_MS - elapsed));
   }
 
   async start(video: HTMLVideoElement): Promise<void> {
@@ -239,13 +245,17 @@ export class DepthAnythingV2Provider implements DepthProvider {
       constrained: isConstrainedDevice(readDeviceSignals()),
     });
     this.setStatus("loading", `loading depth model (${DEPTH_BYTES[dtype]})…`);
-    // Worker first: keeps every inference (worse on weak devices, ~700ms q8)
-    // off the main thread. Falls back to the inline loop if it fails.
     if (await this.tryWorker()) {
-      this.setStatus("live", "depth AI live");
+      if (!this.running) {
+        this.worker?.terminate();
+        this.worker = null;
+        return;
+      }
+      this.setStatus("live", "depth v2 live");
       void this.loop();
       return;
     }
+    if (!this.running) return;
     try {
       const { pipeline, env } = await import("@huggingface/transformers");
       if (env.backends?.onnx?.wasm) {
@@ -262,13 +272,13 @@ export class DepthAnythingV2Provider implements DepthProvider {
       try {
         est = await load(webgpu ? "webgpu" : "wasm", dtype);
       } catch (err) {
-        if (!webgpu) throw err;
+        if (!webgpu || !supportsWasmSimd()) throw err;
         this.setStatus("loading", `loading depth model (${DEPTH_BYTES.q8})…`);
         est = await load("wasm", "q8");
       }
       if (!this.running) return;
       this.estimator = est;
-      this.setStatus("live", "depth AI live");
+      this.setStatus("live", "depth v2 live");
       void this.loop();
     } catch (err) {
       this.running = false;
@@ -279,75 +289,98 @@ export class DepthAnythingV2Provider implements DepthProvider {
 
   private loop = async (): Promise<void> => {
     if (!this.running) return;
-    if (!this.paused) {
-      try {
-        await this.inferOnce();
-      } catch {
-        /* keep the loop alive; next tick retries */
-      }
+    if (this.paused || this.inFlight) {
+      this.scheduleNext(IDLE_RETRY_MS);
+      return;
     }
-    if (this.running) this.timer = setTimeout(this.loop, INFER_MS);
+    let dispatchedToWorker = false;
+    try {
+      dispatchedToWorker = await this.inferOnce();
+    } catch {
+      this.inFlight = false;
+    }
+    if (!this.running) return;
+    if (!dispatchedToWorker) {
+      const elapsed = performance.now() - this.lastInferStart;
+      this.scheduleNext(
+        this.lastInferStart > 0
+          ? Math.max(0, MIN_INTERVAL_MS - elapsed)
+          : IDLE_RETRY_MS,
+      );
+    }
   };
 
   setPaused(paused: boolean): void {
     this.paused = paused;
   }
 
-  private async inferOnce(): Promise<void> {
+  /** Returns true when a frame was posted to the worker (reply reschedules). */
+  private async inferOnce(): Promise<boolean> {
     const video = this.video;
-    if (!video || video.readyState < 2 || video.videoWidth === 0) return;
+    if (!video || video.readyState < 2 || video.videoWidth === 0) return false;
     if (!this.scratch) {
       this.scratch = document.createElement("canvas");
-      this.scratchCtx =
-        this.scratch.getContext("2d", { willReadFrequently: true });
-      if (!this.scratchCtx) return;
+      this.scratchCtx = this.scratch.getContext("2d", {
+        willReadFrequently: true,
+      });
+      if (!this.scratchCtx) return false;
     }
     const scale = INFER_W / video.videoWidth;
     const w = INFER_W;
     const h = Math.max(16, Math.round(video.videoHeight * scale));
-    // Guard canvas resize: assigning width/height unconditionally reallocates
-    // the backing store and resets 2D context state on every inference tick.
     if (this.scratch.width !== w || this.scratch.height !== h) {
       this.scratch.width = w;
       this.scratch.height = h;
     }
     const g = this.scratchCtx;
-    if (!g) return;
+    if (!g) return false;
     g.drawImage(video, 0, 0, w, h);
+    this.lastInferStart = performance.now();
     if (this.worker) {
-      // Worker path: the crop travels as a transferable ImageBitmap; the
-      // reply (packed map + median/std) lands in onWorkerMsg.
+      this.inFlight = true;
       const bmp = await createImageBitmap(this.scratch);
+      if (!this.worker || !this.running) {
+        bmp.close();
+        this.inFlight = false;
+        return false;
+      }
       this.worker.postMessage({ type: "infer", bitmap: bmp }, [bmp]);
-      return;
+      return true;
     }
     const est = this.estimator;
-    if (!est) return;
-    const out = await est(this.scratch);
-    const dims = out.predicted_depth.dims; // [H, W]
-    const H = dims[0];
-    const W = dims[1];
-    const src = out.predicted_depth.data;
-    const data = src instanceof Float32Array ? src : Float32Array.from(src);
-    // Precompute median & std once per inference instead of sorting 1k floats
-    // on every 30Hz hand-tracking tick.
-    const { median, std } = mapDistribution(data, W, H);
-    this.map = {
-      data,
-      w: W,
-      h: H,
-      t: performance.now(),
-      median,
-      std,
-    };
-    this.infers++;
-    if (this.infers % 8 === 1) this.fpsT0 = performance.now();
-    else if (this.infers % 8 === 0 && this.fpsT0 > 0)
-      this.fps = 8000 / Math.max(1, performance.now() - this.fpsT0);
+    if (!est) return false;
+    this.inFlight = true;
+    try {
+      const out = await est(this.scratch);
+      const dims = out.predicted_depth.dims; // [H, W]
+      const H = dims[0];
+      const W = dims[1];
+      const src = out.predicted_depth.data;
+      const data = src instanceof Float32Array ? src : Float32Array.from(src);
+      const { median, std } = mapDistribution(data, W, H);
+      const now = performance.now();
+      this.map = {
+        data,
+        w: W,
+        h: H,
+        t: now,
+        median,
+        std,
+      };
+      this.infers++;
+      if (this.infers % 8 === 1) this.fpsT0 = now;
+      else if (this.infers % 8 === 0 && this.fpsT0 > 0)
+        this.fps = 8000 / Math.max(1, now - this.fpsT0);
+    } finally {
+      this.inFlight = false;
+    }
+    return false;
   }
 
   resetAnchor(): void {
     this.anchorZ = null;
+    this.anchorSamples = 0;
+    this.lastSampledMapT = 0;
   }
 
   sample(u: number, v: number): DepthSample | null {
@@ -358,7 +391,17 @@ export class DepthAnythingV2Provider implements DepthProvider {
     const z = tipZ(tip, map.median, map.std);
     if (this.anchorZ === null) {
       this.anchorZ = z; // auto-anchor on first sample
+      this.anchorSamples = 1;
+      this.lastSampledMapT = map.t;
       return { dzMeters: 0, confidence: 1, source: "monocular" };
+    }
+    // Fast initial anchor stabilization over the first 3 depth maps,
+    // followed by a very gentle drift so resting depth stays centered.
+    if (map.t !== this.lastSampledMapT) {
+      this.lastSampledMapT = map.t;
+      this.anchorSamples++;
+      const alpha = this.anchorSamples <= 3 ? 0.45 : 0.006;
+      this.anchorZ += (z - this.anchorZ) * alpha;
     }
     return {
       dzMeters: clampDepth((z - this.anchorZ) * MONO_GAIN),
@@ -369,13 +412,18 @@ export class DepthAnythingV2Provider implements DepthProvider {
 
   stop(): void {
     this.running = false;
+    this.inFlight = false;
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
     this.estimator = null;
+    this.pendingWorker?.terminate();
+    this.pendingWorker = null;
     this.worker?.terminate();
     this.worker = null;
     this.map = null;
     this.anchorZ = null;
+    this.anchorSamples = 0;
+    this.lastSampledMapT = 0;
     this.video = null;
     this.scratch = null;
     this.scratchCtx = null;

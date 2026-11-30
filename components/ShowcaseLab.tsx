@@ -733,13 +733,25 @@ function UnifiedLab() {
           </div>
         </header>
 
-        <div className="sc-status" aria-label="Hand status">
+        <div className="sc-status" role="status" aria-label="Hand status">
           <span id="d-hand" className="dot off" ref={dHandRef}></span>
           <span id="t-hand" ref={tHandRef}>none</span>
           <span aria-hidden="true">·</span>
           <span id="t-pinch" ref={tPinchRef}>open</span>
           <span aria-hidden="true">·</span>
           <span><b id="t-count" ref={tCountRef}>0</b> placed</span>
+          {is2D && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span
+                className="sc-fallback-badge"
+                title="Running in 2D / software fallback mode (hardware WebGL unavailable)"
+              >
+                <span className="sc-fallback-badge__dot" aria-hidden="true" />
+                2D fallback
+              </span>
+            </>
+          )}
         </div>
       </div>
 
@@ -895,13 +907,6 @@ function UnifiedLab() {
             <h3 className="solid-math__h">Display</h3>
             <ThemeToggle />
             <AccentSection headingLevel={3} />
-            <h3 className="solid-math__h">Depth AI</h3>
-            <div className="sc-chips">
-              <button type="button" className={"sc-chip" + (ui.depthOn ? " on" : "")} aria-pressed={ui.depthOn} onClick={() => void engineRef.current?.setDepthEnabled?.(!ui.depthOn)}>
-                Depth v2
-              </button>
-            </div>
-            <p className="sc-note">{ui.depth}</p>
             <h3 className="solid-math__h">Scene</h3>
             <div className="sc-chips">
               <button type="button" className="sc-chip" onClick={() => engineRef.current?.saveToStorage()}>

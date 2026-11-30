@@ -11,8 +11,8 @@ import type { DepthSample } from "./types";
 
 export const PALM_GAIN = 45;
 /** Maps a fingertip z-score delta to palm-equivalent cursor units. Tunable. */
-export const MONO_GAIN = 3.0;
-export const MONO_WEIGHT = 0.3;
+export const MONO_GAIN = 3.2;
+export const MONO_WEIGHT = 0.55;
 export const MIN_CONFIDENCE = 0.25;
 
 export function clampDepth(v: number, lo = -9, hi = 9): number {
@@ -65,18 +65,21 @@ export function sampleTip(
   v: number,
   fallback = 0,
 ): number {
-  const fx = Math.min(w - 1.001, Math.max(0, u * w));
-  const fy = Math.min(h - 1.001, Math.max(0, v * h));
+  if (w <= 0 || h <= 0) return fallback;
+  const fx = Math.min(Math.max(0, w - 1), Math.max(0, u * w));
+  const fy = Math.min(Math.max(0, h - 1), Math.max(0, v * h));
   const x0 = Math.floor(fx);
   const y0 = Math.floor(fy);
+  const x1 = Math.min(w - 1, x0 + 1);
+  const y1 = Math.min(h - 1, y0 + 1);
   const tx = fx - x0;
   const ty = fy - y0;
   const row0 = y0 * w;
-  const row1 = (y0 + 1) * w;
+  const row1 = y1 * w;
   const v00 = data[row0 + x0] ?? fallback;
-  const v10 = data[row0 + x0 + 1] ?? fallback;
+  const v10 = data[row0 + x1] ?? fallback;
   const v01 = data[row1 + x0] ?? fallback;
-  const v11 = data[row1 + x0 + 1] ?? fallback;
+  const v11 = data[row1 + x1] ?? fallback;
   const ix0 = v00 + (v10 - v00) * tx;
   const ix1 = v01 + (v11 - v01) * tx;
   return ix0 + (ix1 - ix0) * ty;
@@ -115,7 +118,7 @@ export function fuseDepth(
 ): number {
   if (!mono || !Number.isFinite(mono.dzMeters) || mono.confidence < MIN_CONFIDENCE)
     return palmDz;
-  const w = Math.min(0.6, Math.max(0, weight));
+  const w = Math.min(0.75, Math.max(0, weight));
   return palmDz * (1 - w) + clampDepth(mono.dzMeters) * w;
 }
 

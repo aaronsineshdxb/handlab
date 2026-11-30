@@ -137,8 +137,8 @@ export const initialUiState: UiState = {
   spin: false,
   grid: true,
   cam: "idle",
-  depthOn: false,
-  depth: "depth AI off — enable with 'depth v2' for neural depth",
+  depthOn: true,
+  depth: "depth v2 — starts with webcam",
 };
 
 export const SHAPES: ShapeName[] = [
@@ -453,7 +453,8 @@ export class HandLabEngine {
   private camera: THREE.PerspectiveCamera;
   private controls: OrbitControls;
   private grid: THREE.GridHelper;
-  private clock = new THREE.Clock();
+  private lastFrameMs = 0;
+  private elapsedSec = 0;
   private hemi: THREE.HemisphereLight;
   private rimLight: THREE.DirectionalLight;
   private boundsMat: THREE.LineBasicMaterial;
@@ -653,11 +654,11 @@ export class HandLabEngine {
   private camLive = false;
   private loopStarted = false;
 
-  // depth providers: palm-size baseline (always) + Depth Anything V2 (opt-in)
+  // depth providers: Depth Anything V2 fused with palm-size baseline (always on)
   private palm = new PalmDepthProvider();
   private mono = new DepthAnythingV2Provider();
-  private depthOn = false;
-  private depthStatus = "depth AI off — enable with 'depth v2' for neural depth";
+  private depthOn = true;
+  private depthStatus = "depth v2 — starts with webcam";
 
   // frame / HUD
   private hudCache: Record<string, string> = {};
@@ -717,10 +718,7 @@ export class HandLabEngine {
     const dpr = window.devicePixelRatio || 1;
     this.prNow = Math.min(dpr, PR_MAX_CAP);
     this.PR_MAX = Math.min(dpr, PR_MAX_CAP);
-    if (ipad) {
-      this.depthOn = false;
-      this.depthStatus = "off — tap depth v2 to enable (iPad saves ~50MB)";
-    }
+    // Depth Anything V2 is always enabled by default; caps.ts selects q8 on constrained devices.
 
     /* ---------- renderer / scene ---------- */
     try {
@@ -797,10 +795,12 @@ export class HandLabEngine {
     this.scene.add(floor);
 
     this.boundsMat = new THREE.LineBasicMaterial({ color: initTheme.bounds });
+    const boundsBox = new THREE.BoxGeometry(8.4, 5.4, 8);
     const bounds = new THREE.LineSegments(
-      new THREE.EdgesGeometry(new THREE.BoxGeometry(8.4, 5.4, 8)),
+      new THREE.EdgesGeometry(boundsBox),
       this.boundsMat,
     );
+    boundsBox.dispose();
     this.scene.add(bounds);
 
     /* ---------- floating cursor (the 3-axis pointer) ---------- */
@@ -844,9 +844,9 @@ export class HandLabEngine {
       }),
     );
     this.dropLine.computeLineDistances();
-    this.cursor.add(this.core, this.ring, this.zAxis, this.glow, this.dropLine);
+    this.cursor.add(this.core, this.ring, this.zAxis, this.glow);
     this.cursor.position.set(0, 0, 0);
-    this.scene.add(this.cursor);
+    this.scene.add(this.cursor, this.dropLine);
 
     // Runs after cursor meshes exist so accent re-skin covers zAxis/dropLine.
     this.applySceneTheme(currentTheme());
@@ -1026,10 +1026,12 @@ export class HandLabEngine {
     this.rimLight.intensity = p.rimIntensity;
     this.boundsMat.color.setHex(p.bounds);
     this.floorMat.opacity = p.floorOpacity;
+    const gridWasVisible = this.grid.visible;
     this.scene.remove(this.grid);
     this.grid.geometry.dispose();
     (this.grid.material as THREE.Material).dispose();
     this.grid = new THREE.GridHelper(14, 28, p.gridCenter, p.gridMain);
+    this.grid.visible = gridWasVisible;
     this.scene.add(this.grid);
     this.cursorRest = p.cursor;
     // applySceneTheme runs once before the cursor meshes exist — guard it.
@@ -1109,6 +1111,7 @@ export class HandLabEngine {
       }
       this.scene.remove(o);
     };
+    disposeObj(this.dropLine);
     disposeObj(this.previewLine);
     disposeObj(this.snapMarker);
     disposeObj(this.hoverRing);
@@ -1447,7 +1450,8 @@ export class HandLabEngine {
         !SHAPES.includes(o.s) ||
         typeof o.c !== "string" ||
         !isNum3(o.p) ||
-        !isNum3(o.r)
+        !isNum3(o.r) ||
+        (o.k !== undefined && !isNum3(o.k))
       )
         return bad();
     }
@@ -1456,11 +1460,14 @@ export class HandLabEngine {
         return bad();
     }
     this.clearGhostMeshes();
+    const clampScale = (v: number): number =>
+      Math.min(SCALE_MAX, Math.max(SCALE_MIN, v));
     for (const o of data.objects) {
       const m = new THREE.Mesh(this.geoFor(o.s), this.ghostObjectMat);
+      m.userData.shape = o.s;
       m.position.set(o.p[0], o.p[1], o.p[2]);
       m.rotation.set(o.r[0], o.r[1], o.r[2]);
-      if (o.k) m.scale.set(o.k[0], o.k[1], o.k[2]);
+      if (o.k) m.scale.set(clampScale(o.k[0]), clampScale(o.k[1]), clampScale(o.k[2]));
       m.renderOrder = 5;
       this.ghostGroup.add(m);
     }
@@ -1935,6 +1942,12 @@ export class HandLabEngine {
       const k = Math.max(m.scale.x, m.scale.y, m.scale.z);
       m.userData.hr = this.hrFor(s) * k;
     }
+    for (const child of this.ghostGroup.children) {
+      const s = child.userData.shape as ShapeName | undefined;
+      if (s && (child as THREE.Mesh).isMesh) {
+        (child as THREE.Mesh).geometry = this.geoFor(s);
+      }
+    }
     this.shadowsDirty = true;
   }
 
@@ -2368,7 +2381,7 @@ export class HandLabEngine {
     if (this.ray.ray.intersectPlane(this.camPlane, this._v2)) {
       this.target.copy(this._v2).clamp(this.LIM_MIN, this.LIM_MAX);
     }
-    if (this.mouseDown && this.grabbed) this.onPinchMove();
+    if (this.mouseDown && (this.grabbed || this.grabbedHandle)) this.onPinchMove();
   };
 
   // Zoom disabled: camera stays fixed — wheel does nothing.
@@ -3148,9 +3161,9 @@ export class HandLabEngine {
     const palmS = this.palm.sample();
     let dzRaw = palmS ? palmS.dzMeters : 0;
     if (this.depthOn) dzRaw = fuseDepth(dzRaw, this.mono.sample(tipX, tipY));
-    // rate-limit depth so a lurch toward the camera can't teleport the cursor
-    const dzDelta = THREE.MathUtils.clamp(dzRaw - this.smoothZ, -0.6, 0.6);
-    this.smoothZ += dzDelta * 0.35;
+    // fast responsive depth smoothing while preventing sudden teleports
+    const dzDelta = THREE.MathUtils.clamp(dzRaw - this.smoothZ, -1.1, 1.1);
+    this.smoothZ += dzDelta * 0.52;
     this.target
       .copy(this.anchor.base)
       .addScaledVector(this._camR, dx)
@@ -3247,20 +3260,21 @@ export class HandLabEngine {
       this.wasHidden = true;
       return;
     }
-    if (this.wasHidden) {
-      // Drain the elapsed time accrued while hidden. Without this the first
-      // visible frame reports a 50ms dt (the clamp ceiling), which poisons the
-      // frame-time EMA and can trigger a spurious pixel-ratio step-down.
+    const nowMs = performance.now();
+    if (this.wasHidden || this.lastFrameMs === 0) {
+      // Drain the elapsed time accrued while hidden (or on first frame).
       this.wasHidden = false;
-      this.clock.getDelta();
+      this.lastFrameMs = nowMs;
       this.emaDt = 16;
     }
     // Record the raw frame delta before the clamp: the clamp exists to
     // protect the animation EMA, while perf.render must see real jank.
-    const rawDtMs = this.clock.getDelta() * 1000;
-    perf.render.push(rawDtMs, performance.now());
+    const rawDtMs = Math.max(0, nowMs - this.lastFrameMs);
+    this.lastFrameMs = nowMs;
+    perf.render.push(rawDtMs, nowMs);
     const dt = Math.min(rawDtMs / 1000, 0.05);
-    const t = this.clock.elapsedTime;
+    this.elapsedSec += dt;
+    const t = this.elapsedSec;
     if (this.reducedMotion) {
       // Follow input exactly (no trailing lerp); the decorative ring spin and
       // z-axis pulse below are skipped instead.

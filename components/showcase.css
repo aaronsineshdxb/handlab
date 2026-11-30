@@ -140,21 +140,21 @@
   border: 1px solid var(--color-rule);
 }
 
-/* Rail hugs the left edge, vertically centered (shapes/lines/camera/etc.).
-   Scrolls if the viewport is too short for all seven fabs; leaves the
-   bottom-left clear for .video-dock and .sc-status. */
+/* Bottom horizontal dock (shapes/lines/camera/math/lessons/settings).
+   Centered along the bottom edge; scrolls horizontally on very narrow screens. */
 .sc-rail {
   position: absolute;
-  left: calc(16px + env(safe-area-inset-left, 0px));
-  top: 50%;
-  transform: translateY(-50%);
+  left: 50%;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  align-items: center;
   gap: 6px;
   z-index: var(--z-sticky);
   scrollbar-width: none;
-  max-height: calc(100dvh - 24px);
-  overflow-y: auto;
+  max-width: calc(100vw - 32px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+  overflow-x: auto;
 }
 .sc-fab {
   width: 46px;
@@ -208,7 +208,7 @@
 /* Anchored symmetrically with .solid-math (no translateY(-50%) that motion.aside would clobber) */
 .sc-drawer {
   position: absolute;
-  left: calc(74px + env(safe-area-inset-left, 0px));
+  left: calc(16px + env(safe-area-inset-left, 0px));
   top: calc(92px + env(safe-area-inset-top, 0px));
   width: 300px;
   max-height: calc(100dvh - 184px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
@@ -319,7 +319,7 @@
 .sc-params {
   position: absolute;
   left: 50%;
-  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(74px + env(safe-area-inset-bottom, 0px));
   transform: translateX(-50%);
   display: flex;
   gap: 16px;
@@ -652,6 +652,28 @@
   font-variant-numeric: tabular-nums;
 }
 .sc-status b { color: var(--color-ink); font-variant-numeric: tabular-nums; }
+.sc-fallback-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--color-warn);
+  background: rgba(154, 91, 19, 0.12);
+  background: color-mix(in srgb, var(--color-warn) 14%, transparent);
+  border: 1px solid rgba(154, 91, 19, 0.28);
+  border-color: color-mix(in srgb, var(--color-warn) 32%, transparent);
+}
+.sc-fallback-badge__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-warn);
+  flex-shrink: 0;
+}
 
 /* Dock the camera preview centered on the bottom-left corner column: same
    left gutter as .sc-rail, above .sc-status so they never collide. */
@@ -810,13 +832,20 @@
 }
 
 @media (max-width: 900px) {
-  .sc-params {
+  .sc-rail {
     bottom: calc(8px + env(safe-area-inset-bottom, 0px));
-    border-radius: var(--radius-card);
     max-width: calc(100vw - 16px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
   }
-  /* Rail keeps the desktop treatment at every width: left edge, vertically
-     centered (the base rule) — no bottom-center horizontal variant. */
+  .sc-params {
+    bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+    border-radius: var(--radius-card);
+    padding: 8px 12px;
+    gap: 10px;
+    max-width: calc(100vw - 16px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+  }
+  .sc-slider {
+    min-width: 108px;
+  }
   .sc-drawer,
   .sc-drawer.sc-drawer--compact,
   .solid-math {
@@ -824,7 +853,7 @@
     right: calc(8px + env(safe-area-inset-right, 0px));
     width: auto;
     top: auto;
-    bottom: calc(148px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(144px + env(safe-area-inset-bottom, 0px));
     transform: none;
     max-height: 38dvh;
   }
@@ -840,7 +869,7 @@
   .video-dock.sc-viddock {
     left: calc(10px + env(safe-area-inset-left, 0px));
     right: auto;
-    bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(136px + env(safe-area-inset-bottom, 0px));
     width: 152px;
   }
 }
@@ -856,13 +885,7 @@
   }
 }
 
-/* Short viewports: nudge the centered rail up so its lower fabs clear the
-   bottom-left video dock (they would collide below ~790px of height). */
-@media (max-height: 790px) {
-  .sc-rail {
-    top: 42%;
-  }
-}
+/* Bottom dock needs no vertical nudge on short viewports. */
 
 @media (max-width: 720px) {
   .sc-header {

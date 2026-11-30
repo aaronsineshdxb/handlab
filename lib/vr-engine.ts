@@ -116,7 +116,9 @@ export class VRHandLabEngine {
   private rig = new THREE.Group();
   private controls: OrbitControls | null = null;
   private grid: THREE.GridHelper;
-  private clock = new THREE.Clock();
+  private lastFrameMs = 0;
+  private activeControllerIdx = 0;
+  private controllerCleanups: Array<() => void> = [];
   private hemi: THREE.HemisphereLight;
   private rimLight: THREE.DirectionalLight;
   private boundsMat: THREE.LineBasicMaterial;
@@ -207,6 +209,7 @@ export class VRHandLabEngine {
     // PCFSoftShadowMap was removed in three r186; see lib/engine.ts.
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
     this.renderer.xr.enabled = true;
     this.renderer.xr.setReferenceSpaceType("local-floor");
 
@@ -255,10 +258,12 @@ export class VRHandLabEngine {
     floor.receiveShadow = true;
     this.scene.add(floor);
     this.boundsMat = new THREE.LineBasicMaterial({ color: initTheme.bounds });
+    const boundsBox = new THREE.BoxGeometry(8.4, 5.4, 8);
     const bounds = new THREE.LineSegments(
-      new THREE.EdgesGeometry(new THREE.BoxGeometry(8.4, 5.4, 8)),
+      new THREE.EdgesGeometry(boundsBox),
       this.boundsMat,
     );
+    boundsBox.dispose();
     bounds.position.y = 0.4;
     this.scene.add(bounds);
 
@@ -331,6 +336,7 @@ export class VRHandLabEngine {
     for (let i = 0; i < 2; i++) {
       type XRController = THREE.Group & {
         addEventListener(type: string, listener: () => void): void;
+        removeEventListener(type: string, listener: () => void): void;
       };
       const c = this.renderer.xr.getController(i) as XRController;
       c.add(
@@ -340,13 +346,33 @@ export class VRHandLabEngine {
         ),
       );
       const idx = i;
-      c.addEventListener("connected", () => {
+      const onConnected = () => {
         this.toast(idx === 0 ? "right input connected" : "left input connected");
+      };
+      const onSelectStart = () => {
+        this.activeControllerIdx = idx;
+        this.setCursorFromController(idx);
+        this.onSourceDown(`c${idx}`);
+      };
+      const onSelectEnd = () => this.onSourceUp(`c${idx}`);
+      const onSqueezeStart = () => {
+        this.activeControllerIdx = idx;
+        this.setCursorFromController(idx);
+        this.onGrabStart(`c${idx}`);
+      };
+      const onSqueezeEnd = () => this.onGrabEnd();
+      c.addEventListener("connected", onConnected);
+      c.addEventListener("selectstart", onSelectStart);
+      c.addEventListener("selectend", onSelectEnd);
+      c.addEventListener("squeezestart", onSqueezeStart);
+      c.addEventListener("squeezeend", onSqueezeEnd);
+      this.controllerCleanups.push(() => {
+        c.removeEventListener("connected", onConnected);
+        c.removeEventListener("selectstart", onSelectStart);
+        c.removeEventListener("selectend", onSelectEnd);
+        c.removeEventListener("squeezestart", onSqueezeStart);
+        c.removeEventListener("squeezeend", onSqueezeEnd);
       });
-      c.addEventListener("selectstart", () => this.onSourceDown(`c${idx}`));
-      c.addEventListener("selectend", () => this.onSourceUp(`c${idx}`));
-      c.addEventListener("squeezestart", () => this.onGrabStart(`c${idx}`));
-      c.addEventListener("squeezeend", () => this.onGrabEnd());
       this.rig.add(c);
       this.controllers.push(c);
       this.lasers.push(c.children[0] as THREE.Line);
@@ -409,9 +435,11 @@ export class VRHandLabEngine {
     this.ray.set(this._v1, this._v2.normalize());
     this.ray.far = this.rayLength[idx];
     const hits = this.ray.intersectObjects(this.spawnables, false);
+    const laser = this.lasers[idx];
     if (hits.length > 0) {
       this.cursorPos.copy(hits[0].point);
       this.setHover(hits[0].object as THREE.Mesh);
+      if (laser) laser.scale.z = Math.max(0.05, hits[0].distance);
     } else {
       this.cursorPos
         .copy(this._v1)
@@ -419,6 +447,7 @@ export class VRHandLabEngine {
       const [x, y, z] = clampTarget([this.cursorPos.x, this.cursorPos.y, this.cursorPos.z]);
       this.cursorPos.set(x, y, z);
       this.setHover(this.nearestTo(this.cursorPos, 0.6));
+      if (laser) laser.scale.z = this.rayLength[idx];
     }
   }
 
@@ -453,6 +482,7 @@ export class VRHandLabEngine {
       this.grabbed = null;
     }
     this.pressT.delete(id);
+    this.pressPos.delete(id);
     this.pressMoved.delete(id);
   }
 
@@ -469,6 +499,7 @@ export class VRHandLabEngine {
 
   private onGrabEnd(): void {
     this.grabbed = null;
+    (this.core.material as THREE.MeshBasicMaterial).color.setHex(this.cursorRest);
   }
 
   private tapAction(): void {
@@ -757,7 +788,8 @@ export class VRHandLabEngine {
 
   /* ---------------- per-frame ---------------- */
 
-  private pollHands(): void {
+  private pollHands(): boolean {
+    let handActive = false;
     for (let i = 0; i < this.hands.length; i++) {
       const hand = this.hands[i] as unknown as {
         joints?: Record<string, THREE.Object3D>;
@@ -769,6 +801,8 @@ export class VRHandLabEngine {
       if (!thumb || !index) continue;
       thumb.getWorldPosition(this._v1);
       index.getWorldPosition(this._v2);
+      if (this._v2.lengthSq() === 0 && this._v1.lengthSq() === 0) continue;
+      handActive = true;
       const d = jointDistance(
         { x: this._v1.x, y: this._v1.y, z: this._v1.z },
         { x: this._v2.x, y: this._v2.y, z: this._v2.z },
@@ -777,23 +811,22 @@ export class VRHandLabEngine {
       const now = latchPinch(d, was);
       this.handPinched[i] = now;
       const id = `h${i}`;
+      const [x, y, z] = clampTarget([this._v2.x, this._v2.y, this._v2.z]);
+      this.cursorPos.set(x, y, z);
       if (now && !was) {
-        // index fingertip becomes the cursor
-        this.cursorPos.copy(this._v2);
-        const [x, y, z] = clampTarget([this.cursorPos.x, this.cursorPos.y, this.cursorPos.z]);
-        this.cursorPos.set(x, y, z);
         this.onSourceDown(id);
       } else if (!now && was) {
         this.onSourceUp(id);
       } else if (now) {
-        this.cursorPos.copy(this._v2);
-        const [x, y, z] = clampTarget([this.cursorPos.x, this.cursorPos.y, this.cursorPos.z]);
-        this.cursorPos.set(x, y, z);
         if (this.grabbed) {
           this.grabbed.position.copy(this.cursorPos).add(this.grabOffset);
+          this.renderer.shadowMap.needsUpdate = true;
         }
+      } else {
+        this.setHover(this.nearestTo(this.cursorPos, 0.6));
       }
     }
+    return handActive;
   }
 
   private pollSticks(dt: number): void {
@@ -801,17 +834,21 @@ export class VRHandLabEngine {
     if (!session) return;
     for (const src of session.inputSources) {
       const gp = src.gamepad as Gamepad | null | undefined;
-      if (!gp || gp.axes.length < 4) continue;
-      // right stick Y (axes[3]) adjusts active ray depth
-      const dz = stickToDepthDZ(gp.axes[3] ?? 0, 2.2, dt);
-      if (dz !== 0) {
-        const idx = src.handedness === "left" ? 1 : 0;
-        this.rayLength[idx] = Math.min(6, Math.max(0.8, this.rayLength[idx] + dz));
-      }
-      // left stick Y (axes[1]) dollies the rig for comfort
-      const dy = gp.axes[1] ?? 0;
-      if (Math.abs(dy) > 0.2 && src.handedness === "left") {
-        this.rig.position.y = Math.min(1, Math.max(-1, this.rig.position.y - dy * dt));
+      if (!gp || gp.axes.length < 2) continue;
+      // xr-standard thumbstick Y is axes[3] (fallback axes[1] on 2-axis gamepads)
+      const stickY = gp.axes.length >= 4 ? (gp.axes[3] ?? 0) : (gp.axes[1] ?? 0);
+      if (src.handedness === "left") {
+        // left stick Y dollies the rig vertically for comfort
+        if (Math.abs(stickY) > 0.2) {
+          this.rig.position.y = Math.min(1, Math.max(-1, this.rig.position.y - stickY * dt));
+        }
+      } else {
+        // right stick Y adjusts active ray depth
+        const dz = stickToDepthDZ(stickY, 2.2, dt);
+        if (dz !== 0) {
+          const idx = this.activeControllerIdx;
+          this.rayLength[idx] = Math.min(6, Math.max(0.8, this.rayLength[idx] + dz));
+        }
       }
     }
   }
@@ -819,17 +856,23 @@ export class VRHandLabEngine {
   private tick = (): void => {
     if (this.disposed) return;
     if (document.hidden && !this.presenting) return;
-    const dt = Math.min(this.clock.getDelta(), 0.1);
+    const nowMs = performance.now();
+    const dt = this.lastFrameMs === 0 ? 0.016 : Math.min(Math.max(0, nowMs - this.lastFrameMs) / 1000, 0.1);
+    this.lastFrameMs = nowMs;
     if (this.presenting) {
-      this.setCursorFromController(0);
-      this.pollHands();
+      const handAimed = this.pollHands();
+      if (!handAimed) {
+        this.setCursorFromController(this.activeControllerIdx);
+      }
       this.pollSticks(dt);
       if (this.grabbed) {
         this.grabbed.position.copy(this.cursorPos).add(this.grabOffset);
+        this.renderer.shadowMap.needsUpdate = true;
       }
-      const start = this.pressPos.get("c0");
+      const cid = `c${this.activeControllerIdx}`;
+      const start = this.pressPos.get(cid);
       if (start && start.distanceTo(this.cursorPos) > 0.45)
-        this.pressMoved.set("c0", true);
+        this.pressMoved.set(cid, true);
     } else {
       this.controls?.update();
     }
@@ -853,6 +896,18 @@ export class VRHandLabEngine {
       (e.clientX / window.innerWidth) * 2 - 1,
       -(e.clientY / window.innerHeight) * 2 + 1,
     );
+    this.ray.setFromCamera(this.ndc, this.camera);
+    if (this.grabbed) {
+      const t = -this.ray.ray.origin.z / (this.ray.ray.direction.z || -1);
+      this._v1.copy(this.ray.ray.origin).addScaledVector(this.ray.ray.direction, Math.min(Math.max(t, 1), 8));
+      const [x, y, z] = clampTarget([this._v1.x, this._v1.y, this._v1.z]);
+      this.cursorPos.set(x, y, z);
+      this.grabbed.position.copy(this.cursorPos).add(this.grabOffset);
+      this.renderer.shadowMap.needsUpdate = true;
+    } else {
+      const hits = this.ray.intersectObjects(this.spawnables, false);
+      this.setHover(hits.length > 0 ? (hits[0].object as THREE.Mesh) : null);
+    }
   };
 
   private onPointerDown = (e: PointerEvent): void => {
@@ -884,6 +939,8 @@ export class VRHandLabEngine {
     const downAt = this.pressT.get("mouse") ?? 0;
     const moved = this.mouseDownPos.distanceTo(this.cursorPos);
     this.pressT.delete("mouse");
+    this.pressPos.delete("mouse");
+    this.pressMoved.delete("mouse");
     (this.core.material as THREE.MeshBasicMaterial).color.setHex(this.cursorRest);
     const wasGrabbing = this.grabbed !== null;
     if (isQuickTap(downAt, performance.now(), moved) && !wasGrabbing) this.tapAction();
@@ -912,6 +969,7 @@ export class VRHandLabEngine {
         this.scene.remove(this.hovered);
         this.spawnables = this.spawnables.filter((m) => m !== this.hovered);
         this.setHover(null);
+        this.renderer.shadowMap.needsUpdate = true;
         this.setCount();
         this.emit();
       }
@@ -963,10 +1021,12 @@ export class VRHandLabEngine {
     this.rimLight.intensity = p.rimIntensity;
     this.boundsMat.color.setHex(p.bounds);
     this.floorMat.opacity = p.floorOpacity;
+    const gridWasVisible = this.grid.visible;
     this.scene.remove(this.grid);
     this.grid.geometry.dispose();
     (this.grid.material as THREE.Material).dispose();
     this.grid = new THREE.GridHelper(14, 28, p.gridCenter, p.gridMain);
+    this.grid.visible = gridWasVisible;
     this.scene.add(this.grid);
     // Guarded: applySceneTheme now runs after cursor creation, but keep this
     // safe against future reorderings.
@@ -1026,6 +1086,9 @@ export class VRHandLabEngine {
       this.scene.remove(o);
     }
     this.scene.remove(this.cursor);
+    this.scene.remove(this.grid);
+    this.grid.geometry.dispose();
+    (this.grid.material as THREE.Material).dispose();
     this.floorMat.dispose();
     this.boundsMat.dispose();
     this.scene.traverse((o) => {
@@ -1040,11 +1103,13 @@ export class VRHandLabEngine {
         mesh.geometry.dispose();
       }
     });
-    // Lasers share one BufferGeometry across both controllers.
+    // Remove XR controller listeners and dispose shared laser geometry.
+    for (const off of this.controllerCleanups) off();
+    this.controllerCleanups.length = 0;
     const laserGeo = this.lasers[0]?.geometry as THREE.BufferGeometry | undefined;
     for (const l of this.lasers) {
       (l.material as THREE.Material)?.dispose?.();
-      this.scene.remove(l);
+      l.parent?.remove(l);
     }
     laserGeo?.dispose?.();
     // XR hand meshes are owned by XRHandModelFactory.
