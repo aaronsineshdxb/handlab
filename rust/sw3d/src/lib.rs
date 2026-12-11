@@ -12,6 +12,7 @@
 //!   via addition in the inner pixel loop rather than per-pixel multiplies.
 //! - Object rotation sin/cos hoisted out of the per-triangle loop (`rot_xy`).
 
+use std::cell::UnsafeCell;
 use std::f32::consts::PI;
 
 const TAU: f32 = PI * 2.0;
@@ -1124,6 +1125,11 @@ pub struct Renderer {
     /// (sw3d_line_scratch / sw3d_push_line_pts) — one FFI round-trip per
     /// polyline instead of one per vertex.
     line_scratch: Vec<f32>,
+    /// Length of the current scratch allocation. The length that
+    /// sw3d_push_line_pts receives comes from JS, so it is checked against
+    /// this before the slice is built — otherwise a wrong pointer/length
+    /// pair reads out of bounds.
+    line_scratch_len: usize,
 }
 
 impl Renderer {
@@ -1135,6 +1141,7 @@ impl Renderer {
             objs: Vec::with_capacity(64),
             lines: Vec::with_capacity(16),
             line_scratch: Vec::new(),
+            line_scratch_len: 0,
         }
     }
 
@@ -1162,10 +1169,27 @@ impl Renderer {
 
 /* ---------- global singleton + C ABI for WASM ---------- */
 
-static mut STATE: Option<Renderer> = None;
+/// Cap on the packed polyline scratch (f32 values). A 100k-point chain is
+/// 300k values; the cap keeps a buggy caller from allocating without bound.
+const MAX_SCRATCH_FLOATS: usize = 1_000_000;
+
+/// The wasm instance is single-threaded: every call comes from the JS thread
+/// that owns it, and no reference to the inner Renderer escapes this module.
+/// UnsafeCell + addr_of_mut! is the sanctioned way to hold mutable state in
+/// a static — `static mut` is an error from Rust 2024 on, and the compiler
+/// warns that creating a mutable reference to it is undefined behaviour.
+struct GlobalState(UnsafeCell<Option<Renderer>>);
+
+// SAFETY: the module never shares the state across threads (see above).
+unsafe impl Sync for GlobalState {}
+
+static STATE: GlobalState = GlobalState(UnsafeCell::new(None));
 
 fn state() -> &'static mut Renderer {
-    unsafe { STATE.get_or_insert_with(Renderer::new) }
+    // SAFETY: single-threaded access with no re-entrancy — the exported
+    // functions never call back into `state()` while a borrow is alive.
+    let opt = unsafe { &mut *STATE.0.get() };
+    opt.get_or_insert_with(Renderer::new)
 }
 
 #[no_mangle]
@@ -1277,8 +1301,10 @@ pub extern "C" fn sw3d_push_line_pt(x: f32, y: f32, z: f32) {
 #[no_mangle]
 pub extern "C" fn sw3d_line_scratch(n: usize) -> *const f32 {
     let s = state();
+    let n = n.min(MAX_SCRATCH_FLOATS);
     s.line_scratch.clear();
     s.line_scratch.resize(n, 0.0);
+    s.line_scratch_len = s.line_scratch.len();
     s.line_scratch.as_ptr()
 }
 
@@ -1292,7 +1318,13 @@ pub unsafe extern "C" fn sw3d_push_line_pts(ptr: *const f32, len: usize) {
     if ptr.is_null() || len < 3 {
         return;
     }
-    if let Some(l) = state().lines.last_mut() {
+    // The length comes from JS: accept only what the scratch actually holds,
+    // so a wrong pointer/length pair cannot read out of bounds.
+    let s = state();
+    if len > s.line_scratch_len {
+        return;
+    }
+    if let Some(l) = s.lines.last_mut() {
         let pts = std::slice::from_raw_parts(ptr, len);
         l.pts.reserve(pts.len() / 3);
         for c in pts.chunks_exact(3) {

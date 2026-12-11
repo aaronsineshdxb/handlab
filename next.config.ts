@@ -1,4 +1,7 @@
 import type { NextConfig } from "next";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 
 // Audit §2.2: defensive headers. HandLab requests webcam + WebXR, so
 // framing (clickjacking/permission-jacking) and over-broad permissions
@@ -44,7 +47,33 @@ const CSP = [
   "base-uri 'self'",
 ].join("; ");
 
+/**
+ * Content hash of a vendored asset, used to version the URL it is served at.
+ *
+ * public/wasm/handlab_sw3d.wasm is compiled from rust/sw3d and committed, so
+ * its bytes change whenever the Rust source changes — while its URL does not.
+ * /wasm/* is served immutable for a year, so a browser that cached the old
+ * binary would keep running that old rasterizer indefinitely. The hash rides
+ * along as a query string: a new build means a new URL, which keeps the
+ * immutable cache correct instead of stale.
+ */
+function assetVersion(relPath: string): string {
+  try {
+    const abs = join(__dirname, relPath);
+    if (!existsSync(abs)) return "";
+    return createHash("sha256").update(readFileSync(abs)).digest("hex").slice(0, 12);
+  } catch {
+    return "";
+  }
+}
+
 const nextConfig: NextConfig = {
+  // Inlined into the client bundle at build time (lib/sw3d.ts stamps it onto
+  // the wasm URL). Empty when the binary is missing — the URL then stays
+  // unversioned and the plain file is served.
+  env: {
+    NEXT_PUBLIC_SW3D_WASM_VERSION: assetVersion("public/wasm/handlab_sw3d.wasm"),
+  },
   // The home directory holds a stray package-lock.json, so Next.js would
   // otherwise infer the workspace root as ~ and run output file tracing from
   // there. Pin the root to this file's directory instead.

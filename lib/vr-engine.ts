@@ -384,6 +384,12 @@ export class VRHandLabEngine {
       const hand = this.renderer.xr.getHand(i) as THREE.Group;
       try {
         const factory = new XRHandModelFactory();
+        // three's default hand profile path is a jsdelivr CDN URL, which this
+        // app's CSP (connect-src 'self') blocks — and the load happens on the
+        // controller's "connected" event, long after this try/catch, so a
+        // blocked fetch fails silently. The generic hand meshes are vendored
+        // under /models/hand/ instead.
+        factory.setPath("/models/hand/");
         hand.add(factory.createHandModel(hand, "mesh"));
       } catch {
         /* hand mesh optional — joints still tracked */
@@ -394,12 +400,25 @@ export class VRHandLabEngine {
   }
 
   async enterVR(): Promise<boolean> {
+    let session: XRSession | null = null;
     try {
-      const session = await requestVRSession();
+      session = await requestVRSession();
+      // "local-floor" is requested as an OPTIONAL feature, so the session can
+      // start without it — and three asks for the reference space by type,
+      // so a UA that cannot grant it rejects *after* the session exists.
+      // Use the reference space the UA actually granted.
+      const granted = (session as XRSession & { enabledFeatures?: string[] })
+        .enabledFeatures;
+      if (granted && !granted.includes("local-floor")) {
+        this.renderer.xr.setReferenceSpaceType("local");
+      }
       await this.renderer.xr.setSession(session);
       return true;
     } catch (err) {
       console.error(err);
+      // End the session we started: a failed setSession leaves it alive, and
+      // the user would be stuck in the headset with a black screen.
+      if (session) await session.end().catch(() => undefined);
       this.toast("VR session failed — HTTPS + headset browser required");
       return false;
     }
@@ -421,6 +440,14 @@ export class VRHandLabEngine {
   private onSessionEnd = (): void => {
     this.presenting = false;
     this.grabbed = null;
+    // Reset everything a session can leave latched: the left-stick dolly
+    // (rig height) would otherwise carry into the desktop preview and the
+    // next session, and a pinch held at exit stays latched.
+    this.rig.position.y = 0;
+    this.handPinched = [false, false];
+    this.pressT.clear();
+    this.pressPos.clear();
+    this.pressMoved.clear();
     if (this.controls) this.controls.enabled = true;
     this.emit("desktop preview — Enter VR on a headset for hand tracking");
   };
