@@ -14,7 +14,7 @@ import {
   teacherState,
 } from "./store";
 import { CODE_LENGTH } from "./constants";
-import { MAX_SESSIONS, type ClassSession } from "./types";
+import { MAX_PROGRESS_ENTRIES, MAX_SESSIONS, type ClassSession } from "./types";
 
 const minimalLesson = {
   id: "class-lesson",
@@ -221,6 +221,45 @@ describe("storage failure and TTL", () => {
     expect("error" in result).toBe(true);
     if (!("error" in result)) return unreachable();
     expect(result.error).toContain(`limit ${MAX_SESSIONS}`);
+  });
+
+  it("rejects student ids that name Object.prototype members", () => {
+    // "__proto__" writes through to the prototype (the student vanishes from
+    // the roster); "toString" reads back as an inherited function instead of
+    // a student. Both are rejected outright.
+    const hosted = hostSession(null);
+    if ("error" in hosted) return unreachable();
+    for (const id of ["__proto__", "toString", "constructor"]) {
+      const joined = joinSession(hosted.code, id, "Ada");
+      expect(joined.ok, `${id} must be rejected`).toBe(false);
+    }
+    const state = teacherState(hosted.code, hosted.token);
+    expect(state.ok).toBe(true);
+    if (!state.ok) return unreachable();
+    expect(state.state.students).toHaveLength(0);
+  });
+
+  it("caps the progress records a student can pile up", () => {
+    const hosted = hostSession(null);
+    if ("error" in hosted) return unreachable();
+    expect(joinSession(hosted.code, "abcd1234abcd", "Ada").ok).toBe(true);
+    for (let i = 0; i < MAX_PROGRESS_ENTRIES + 25; i++) {
+      const result = recordProgress(hosted.code, "abcd1234abcd", {
+        lessonId: `lesson-${i}`,
+        stepIdx: 0,
+        done: true,
+        score: 1,
+        updatedAt: Date.now(),
+      });
+      expect(result.ok).toBe(true);
+    }
+    const state = teacherState(hosted.code, hosted.token);
+    expect(state.ok).toBe(true);
+    if (!state.ok) return unreachable();
+    const student = state.state.students[0];
+    expect(Object.keys(student.progress).length).toBeLessThanOrEqual(
+      MAX_PROGRESS_ENTRIES,
+    );
   });
 
   it("leaves no temp files behind after writes", () => {

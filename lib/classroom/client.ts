@@ -127,9 +127,11 @@ export async function fetchClassState(
   code: string,
   token: string,
 ): Promise<ClassState> {
-  const res = await fetch(
-    `/api/class/state?code=${encodeURIComponent(code)}&token=${encodeURIComponent(token)}`,
-  );
+  const res = await fetch(`/api/class/state?code=${encodeURIComponent(code)}`, {
+    // The token rides in a header: a query string would land in server
+    // access logs, browser history and the Referer header.
+    headers: { "x-host-token": token },
+  });
   const data: unknown = await res.json().catch(() => null);
   if (!res.ok) {
     const message =

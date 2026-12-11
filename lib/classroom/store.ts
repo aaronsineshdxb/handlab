@@ -7,12 +7,13 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { randomUUID } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
 import { CODE_ALPHABET, CODE_LENGTH } from "./constants";
 import type { Lesson } from "../lessons/types";
 import {
   MAX_CLASS_NAME_LENGTH,
+  MAX_PROGRESS_ENTRIES,
   MAX_SESSIONS,
   MAX_STUDENTS,
   type ClassProgressEntry,
@@ -65,7 +66,41 @@ export function sanitizeName(value: unknown): string | null {
 }
 
 function isStudentId(value: unknown): value is string {
-  return typeof value === "string" && /^[a-zA-Z0-9_-]{8,64}$/.test(value);
+  if (typeof value !== "string") return false;
+  if (!/^[a-zA-Z0-9_-]{8,64}$/.test(value)) return false;
+  // The session file is plain JSON, so its maps carry Object.prototype. A
+  // student id naming an Object.prototype member ("__proto__", "toString")
+  // would either write through to the prototype — losing the student — or
+  // read back as an inherited function instead of a student. Real ids are
+  // UUIDs, so rejecting those names costs nothing.
+  if (Object.hasOwn(Object.prototype, value)) return false;
+  return true;
+}
+
+/**
+ * Write a key without triggering Object.prototype setters.
+ *
+ * "map[key] = value" on a plain object with a "__proto__" key changes the
+ * map's prototype instead of adding an entry, so the record silently
+ * disappears. defineProperty writes a plain own data property, so the key is
+ * stored exactly as given.
+ */
+function setOwn(map: Record<string, unknown>, key: string, value: unknown): void {
+  Object.defineProperty(map, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+}
+
+/** Constant-time token comparison. The token is an unguessable UUIDv4, but a
+ *  plain "!==" leaks its bytes through timing and the fix is free. */
+function tokenMatches(a: string, b: string): boolean {
+  const ab = Buffer.from(a, "utf8");
+  const bb = Buffer.from(b, "utf8");
+  if (ab.length !== bb.length) return false;
+  return timingSafeEqual(ab, bb);
 }
 
 export function isValidCode(value: unknown): value is string {
@@ -111,8 +146,22 @@ function saveSession(session: ClassSession): boolean {
     // file, which would read back as "no class with that code is live"
     // for every student mid-lesson. renameSync is atomic on POSIX.
     const path = sessionPath(session.code);
-    writeFileSync(`${path}.tmp`, JSON.stringify(session), "utf8");
-    renameSync(`${path}.tmp`, path);
+    // Unique temp name per write: a shared "${path}.tmp" means two
+    // concurrent writers clobber each other — one renames the other's bytes
+    // into place, the second rename then fails with ENOENT, and the class
+    // reports "classroom storage unavailable" on a perfectly healthy disk.
+    const tmp = `${path}.${process.pid}.${randomUUID()}.tmp`;
+    try {
+      writeFileSync(tmp, JSON.stringify(session), "utf8");
+      renameSync(tmp, path);
+    } catch (err) {
+      try {
+        unlinkSync(tmp);
+      } catch {
+        /* nothing to clean up */
+      }
+      throw err;
+    }
     return true;
   } catch {
     // Read-only filesystem (e.g. serverless) — hosting is unavailable here.
@@ -128,46 +177,64 @@ export function deleteSession(code: string): void {
   }
 }
 
-/** Opportunistic TTL sweep; called before hosting a new class. */
-export function pruneExpired(now: number = Date.now()): void {
+/**
+ * Opportunistic TTL sweep; called before hosting a new class.
+ *
+ * Returns how many session files count against the host cap. Closed classes
+ * keep their records for the teacher and do not count — otherwise a handful
+ * of finished classes would lock the teacher out of hosting for the whole
+ * TTL. Everything else still counts: a live class occupies the disk, and so
+ * does a file that is not a valid session (junk or a torn write).
+ */
+export function pruneExpired(now: number = Date.now()): number {
   let dir: string;
   try {
     dir = classDir();
   } catch {
-    return;
+    return 0;
   }
   let entries: string[];
   try {
     entries = readdirSync(dir);
   } catch {
-    return;
+    return 0;
   }
+  let occupying = 0;
   for (const entry of entries) {
     if (!entry.endsWith(".json")) continue;
     try {
       const raw = readFileSync(join(dir, entry), "utf8");
       const parsed: unknown = JSON.parse(raw);
-      if (isSession(parsed) && now - parsed.createdAt > CLASS_TTL_MS) {
-        unlinkSync(join(dir, entry));
+      if (isSession(parsed)) {
+        if (now - parsed.createdAt > CLASS_TTL_MS) {
+          unlinkSync(join(dir, entry));
+        } else if (!parsed.closed) {
+          occupying++;
+        }
+        continue;
       }
+      // Not a valid session (junk or a torn write): it still occupies disk,
+      // so it counts toward the cap.
+      occupying++;
     } catch {
       /* unreadable file — leave it */
     }
   }
+  return occupying;
 }
 
 export function hostSession(
   lesson: Lesson | null,
   rng: () => number = Math.random,
 ): { code: string; token: string } | { error: string } {
-  pruneExpired();
+  // Closed classes keep their records for the teacher and do not count
+  // toward the cap; everything else on disk does.
+  const liveSessions = pruneExpired();
   const dir = classDir();
-  let sessionFiles = 0;
   try {
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
     // Probe writability before committing to a code.
     writeFileSync(join(dir, ".probe"), "ok");
-    sessionFiles = readdirSync(dir).filter((e) => e.endsWith(".json")).length;
   } catch {
     return {
       error: "hosting needs a persistent server — run `npm start` (or `npm run dev`) on the teacher machine, then students join over the classroom network",
@@ -175,7 +242,7 @@ export function hostSession(
   }
   // Host is the only unauthenticated write endpoint; without a cap, a
   // scripted loop of POSTs fills the teacher machine's disk.
-  if (sessionFiles >= MAX_SESSIONS) {
+  if (liveSessions >= MAX_SESSIONS) {
     return {
       error: `too many saved classes (limit ${MAX_SESSIONS}) — old class records expire 12 h after they start`,
     };
@@ -227,7 +294,11 @@ export function joinSession(
     return { ok: false, status: 410, error: "this class has ended" };
   }
   const now = Date.now();
-  const existing = session.students[studentId];
+  // hasOwn, not a bare read: a bare read finds inherited members
+  // ("toString") and treats them as an existing student.
+  const existing = Object.hasOwn(session.students, studentId)
+    ? session.students[studentId]
+    : undefined;
   if (!existing && Object.keys(session.students).length >= MAX_STUDENTS) {
     return { ok: false, status: 409, error: "this class is full" };
   }
@@ -235,7 +306,7 @@ export function joinSession(
   const student: ClassStudent = existing
     ? { ...existing, name: cleanName, updatedAt: now }
     : { id: studentId, name: cleanName, joinedAt: now, updatedAt: now, progress: {} };
-  session.students[studentId] = student;
+  setOwn(session.students, studentId, student);
   if (!saveSession(session)) {
     return { ok: false, status: 500, error: "classroom storage unavailable" };
   }
@@ -285,7 +356,9 @@ export function recordProgress(
   if (session.closed) {
     return { ok: false, status: 410, error: "this class has ended" };
   }
-  const student = session.students[studentId];
+  const student = Object.hasOwn(session.students, studentId)
+    ? session.students[studentId]
+    : undefined;
   if (!student) {
     return { ok: false, status: 404, error: "join the class first" };
   }
@@ -296,21 +369,41 @@ export function recordProgress(
     // on each student's device clock being right.
     updatedAt: Date.now(),
   };
-  const prev = student.progress[cleanEntry.lessonId];
+  const prev = Object.hasOwn(student.progress, cleanEntry.lessonId)
+    ? student.progress[cleanEntry.lessonId]
+    : undefined;
+  // Keep the map bounded: a client may post an entry for any lesson id, so
+  // without a ceiling one student could grow the session file without limit
+  // (and every later write re-reads and rewrites the whole file).
+  if (!prev && Object.keys(student.progress).length >= MAX_PROGRESS_ENTRIES) {
+    let oldestId: string | null = null;
+    let oldestAt = Infinity;
+    for (const [id, e] of Object.entries(student.progress)) {
+      if (e.updatedAt < oldestAt) {
+        oldestAt = e.updatedAt;
+        oldestId = id;
+      }
+    }
+    if (oldestId !== null) delete student.progress[oldestId];
+  }
   // Merge, don't replace: hint/ghost events ride the same endpoint as
   // completions, and a step-0 hint must never regress a completed record.
   // Completion is monotonic (best attempt so far); only hints + timestamp
   // are taken unconditionally.
-  student.progress[cleanEntry.lessonId] = prev
-    ? {
-        lessonId: cleanEntry.lessonId,
-        stepIdx: Math.max(prev.stepIdx, cleanEntry.stepIdx),
-        done: prev.done || cleanEntry.done,
-        score: Math.max(prev.score, cleanEntry.score),
-        updatedAt: cleanEntry.updatedAt,
-        hintsUsed: Math.max(prev.hintsUsed ?? 0, cleanEntry.hintsUsed ?? 0),
-      }
-    : cleanEntry;
+  setOwn(
+    student.progress,
+    cleanEntry.lessonId,
+    prev
+      ? {
+          lessonId: cleanEntry.lessonId,
+          stepIdx: Math.max(prev.stepIdx, cleanEntry.stepIdx),
+          done: prev.done || cleanEntry.done,
+          score: Math.max(prev.score, cleanEntry.score),
+          updatedAt: cleanEntry.updatedAt,
+          hintsUsed: Math.max(prev.hintsUsed ?? 0, cleanEntry.hintsUsed ?? 0),
+        }
+      : cleanEntry,
+  );
   student.updatedAt = Date.now();
   if (!saveSession(session)) {
     return { ok: false, status: 500, error: "classroom storage unavailable" };
@@ -326,7 +419,7 @@ export function teacherState(
     return { ok: false, status: 400, error: "invalid code or token" };
   }
   const session = loadSession(code);
-  if (!session || session.token !== token) {
+  if (!session || !tokenMatches(session.token, token)) {
     return { ok: false, status: 404, error: "class not found" };
   }
   return {
@@ -354,7 +447,7 @@ export function closeSession(code: unknown, token: unknown): CloseResult {
     return { ok: false, status: 400, error: "invalid code or token" };
   }
   const session = loadSession(code);
-  if (!session || session.token !== token) {
+  if (!session || !tokenMatches(session.token, token)) {
     return { ok: false, status: 404, error: "class not found" };
   }
   session.closed = true;

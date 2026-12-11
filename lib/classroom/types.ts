@@ -58,6 +58,11 @@ export interface ClassState {
 
 export const MAX_CLASS_NAME_LENGTH = 40;
 export const MAX_STUDENTS = 60;
+/** Progress records kept per student. A client may post an entry for any
+ *  lesson id, so the map needs a ceiling — otherwise one student can grow
+ *  the session file without bound (and every later write re-reads and
+ *  rewrites the whole file). */
+export const MAX_PROGRESS_ENTRIES = 50;
 /** Session files on disk at once (live + closed records awaiting TTL sweep);
  *  caps disk use since POST /api/class/host needs no auth. */
 export const MAX_SESSIONS = 100;

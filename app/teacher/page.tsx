@@ -11,6 +11,7 @@ import {
   fetchClassState,
   hostClass,
 } from "../../lib/classroom/client";
+import { rosterCsv } from "../../lib/classroom/csv";
 import type { ClassState } from "../../lib/classroom/types";
 
 /**
@@ -27,28 +28,6 @@ function relativeTime(ts: number): string {
   if (s < 60) return `${s}s ago`;
   if (s < 3600) return `${Math.floor(s / 60)}m ago`;
   return `${Math.floor(s / 3600)}h ago`;
-}
-
-function rosterCsv(state: ClassState): string {
-  const esc = (v: string | number | boolean): string => {
-    const s = String(v);
-    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  };
-  const lessonId = state.lesson?.id ?? "";
-  const header = "name,lesson,step,done,score,hints,updated";
-  const rows = state.students.map((st) => {
-    const p = st.progress[lessonId];
-    return [
-      st.name,
-      lessonId,
-      p ? p.stepIdx + 1 : 0,
-      p ? p.done : false,
-      p ? p.score : 0,
-      p?.hintsUsed ?? 0,
-      new Date(p?.updatedAt ?? st.updatedAt).toISOString(),
-    ].map(esc).join(",");
-  });
-  return [header, ...rows].join("\n");
 }
 
 export default function TeacherPage() {
