@@ -4,7 +4,7 @@ import type {
   HandLandmarker,
   NormalizedLandmark,
 } from "@mediapipe/tasks-vision";
-import { fuseDepth } from "./depth/fusion";
+import { DEPTH_RANGE, fuseDepth } from "./depth/fusion";
 import { DepthAnythingV2Provider } from "./depth/monocular";
 import { PalmDepthProvider } from "./depth/palm";
 import {
@@ -597,8 +597,8 @@ export class HandLabEngine {
   private ray = new THREE.Raycaster();
   private ndc = new THREE.Vector2();
   private camPlane = new THREE.Plane();
-  private LIM_MIN = new THREE.Vector3(-4.2, -2.6, -4);
-  private LIM_MAX = new THREE.Vector3(4.2, 2.6, 4);
+  private LIM_MIN = new THREE.Vector3(-4.2, -2.6, -DEPTH_RANGE);
+  private LIM_MAX = new THREE.Vector3(4.2, 2.6, DEPTH_RANGE);
   private PLACE_MIN = new THREE.Vector3(-4, -2.5, -3.9);
   private PLACE_MAX = new THREE.Vector3(4, 2.5, 3.9);
   private mouseDown = false;
@@ -3204,8 +3204,12 @@ export class HandLabEngine {
     const palmS = this.palm.sample();
     let dzRaw = palmS ? palmS.dzMeters : 0;
     if (this.depthOn) dzRaw = fuseDepth(dzRaw, this.mono.sample(tipX, tipY));
-    // fast responsive depth smoothing while preventing sudden teleports
-    const dzDelta = THREE.MathUtils.clamp(dzRaw - this.smoothZ, -1.1, 1.1);
+    // Fast responsive depth smoothing while preventing sudden teleports.
+    // The per-frame cap is a fraction of the usable range (1.1 of the old
+    // ±9 clamp), so retuning the gains changes how far the cursor travels,
+    // not how fast it gets there.
+    const dzStep = DEPTH_RANGE * 0.122;
+    const dzDelta = THREE.MathUtils.clamp(dzRaw - this.smoothZ, -dzStep, dzStep);
     this.smoothZ += dzDelta * 0.52;
     this.target
       .copy(this.anchor.base)
@@ -3221,7 +3225,8 @@ export class HandLabEngine {
         .copy(this.anchor.base)
         .addScaledVector(this._camR, dx)
         .addScaledVector(this._camU, dy)
-        .addScaledVector(this._camF, (0.5 - fOy) * 8);
+        // the hand's height spans the full 0..1 frame -> the full range
+        .addScaledVector(this._camF, (0.5 - fOy) * 2 * DEPTH_RANGE);
       // Zoom disabled: two-hand spread no longer moves the camera.
     }
     this.target.clamp(this.LIM_MIN, this.LIM_MAX);

@@ -37,6 +37,7 @@ import {
 import { shouldDetect } from "./handRate";
 import { perf } from "./perf/recorder";
 import { PalmDepthProvider } from "./depth/palm";
+import { DEPTH_RANGE } from "./depth/fusion";
 import type { HandTracker, TrackerResult } from "./handTracker";
 import {
   SCALE_MAX,
@@ -1542,11 +1543,17 @@ export class HandLabFallbackEngine {
     this.palm.observe(this.fSize);
     const palmS = this.palm.sample();
     const dzRaw = palmS ? palmS.dzMeters : 0;
-    const dzDelta = Math.max(-0.6, Math.min(0.6, dzRaw - this.smoothZ));
+    // The per-frame cap is a fraction of the usable range (0.6 of the old
+    // ±9 clamp), so retuning the gains changes how far the cursor travels,
+    // not how fast it gets there.
+    const dzStep = DEPTH_RANGE * 0.0667;
+    const dzDelta = Math.max(-dzStep, Math.min(dzStep, dzRaw - this.smoothZ));
     this.smoothZ += dzDelta * 0.35;
     const bothHeld = !!(other && this.pinchState && this.pinchState2);
-    const z = other && !bothHeld ? (0.5 - other[8].y) * 8 : this.smoothZ;
-    this.cursor.z = Math.max(-4, Math.min(4, z));
+    // the hand's height spans the full 0..1 frame -> the full range
+    const z =
+      other && !bothHeld ? (0.5 - other[8].y) * 2 * DEPTH_RANGE : this.smoothZ;
+    this.cursor.z = Math.max(-DEPTH_RANGE, Math.min(DEPTH_RANGE, z));
 
     const d = Math.hypot(thumb.x - tip.x, thumb.y - tip.y);
     // second-hand pinch (same absolute thresholds as the 2D main latch)

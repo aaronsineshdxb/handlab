@@ -3,19 +3,48 @@ import type { DepthSample } from "./types";
 /**
  * Pure depth-fusion helpers (DOM-free, unit-tested).
  *
- * Units: the engine drives cursor depth in "palm-equivalent" cursor units,
- * where the classic palm-size baseline yields `(size - anchor) * PALM_GAIN`.
- * The monocular provider converts its z-score deltas with MONO_GAIN so both
+ * Units: cursor depth is measured in WORLD units along the camera's forward
+ * axis, because that is how the engine applies it
+ * (`addScaledVector(camForward, -smoothZ)`) and how the scene box limits
+ * it. The classic palm-size baseline yields `(size - anchor) * PALM_GAIN`;
+ * the monocular provider converts its z-score deltas with MONO_GAIN so both
  * samples share the same scale and can be blended directly.
  */
 
-export const PALM_GAIN = 45;
-/** Maps a fingertip z-score delta to palm-equivalent cursor units. Tunable. */
-export const MONO_GAIN = 3.2;
+/**
+ * Usable cursor-depth range, in world units.
+ *
+ * The cursor is clamped to the scene box (z: -4..4) and the second-hand
+ * height slider spans exactly this range, so it is also the depth the
+ * palm/monocular providers can actually deliver. Everything below is scaled
+ * against this number: a gain that over-drives it just pins the cursor
+ * against the wall (the old ±9 clamp against a ±4 box did exactly that —
+ * depth read as a near/far switch instead of a slider).
+ */
+export const DEPTH_RANGE = 4;
+
+/**
+ * Palm-size delta to cursor-depth gain.
+ *
+ * The palm scale runs ~.12 (far) to ~.32 (near) — a span of 0.2. Mapping
+ * that whole span onto the usable range gives 4 / 0.2 = 20: a hand pushed
+ * all the way from far to near travels the full depth, and nothing over-
+ * drives it. The old gain of 45 pushed the same span to 9 units, i.e. 2.25x
+ * more than the box allows, so half the gesture was dead zone.
+ */
+export const PALM_GAIN = 20;
+
+/**
+ * Maps a fingertip z-score delta to cursor-depth units. Tunable.
+ *
+ * A normal push toward the camera moves the fingertip z-score by ~1.5, which
+ * should travel about half the range; ~3 (a big lunge) reaches the limit.
+ */
+export const MONO_GAIN = 1.3;
 export const MONO_WEIGHT = 0.55;
 export const MIN_CONFIDENCE = 0.25;
 
-export function clampDepth(v: number, lo = -9, hi = 9): number {
+export function clampDepth(v: number, lo = -DEPTH_RANGE, hi = DEPTH_RANGE): number {
   return Math.min(hi, Math.max(lo, v));
 }
 

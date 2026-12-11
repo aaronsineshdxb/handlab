@@ -187,16 +187,23 @@ The toolbar's SCENE section:
   depth AI pulls ~20MB less. The worker probes the sibling once and falls back
   to the plain file when it is missing.
   The
-  fingertip z-score delta vs its anchor is fused 70/30 with the palm-size
-  baseline; stale/low-confidence neural samples are ignored, so worst case is
-  pure palm baseline. Inference pauses while the tab is hidden. It loads only
-  when you enable it — the palm-size baseline runs alone otherwise.
+  fingertip z-score delta vs its anchor is fused 55/45 (monocular-weighted)
+  with the palm-size baseline; stale/low-confidence neural samples are
+  ignored, so worst case is pure palm baseline. Inference pauses while the
+  tab is hidden. It loads only when you enable it — the palm-size baseline
+  runs alone otherwise.
   Unavailable in 2D fallback mode.
 - Cursor depth: push your hand toward the camera (palm-size delta) or raise /
   lower a second un-pinched hand as a depth slider — in both engines. The 2D
   fallback places solids off the z=0 plane in Rust/WASM 3D mode (the plain
   top-down canvas path stays 2D by design); mouse placement always lands on
   the z=0 plane.
+  Both inputs are scaled to the same usable range (`DEPTH_RANGE` = ±4 world
+  units, the depth of the scene box): the palm baseline maps the documented
+  palm span (~.12 far … .32 near) onto that whole range, and the second
+  hand's height maps its 0..1 frame position onto it. A gain that
+  over-drives the range only pins the cursor against the box, so depth reads
+  as a near/far switch instead of a slider.
 - Hand tracking: MediaPipe HandLandmarker, loaded on demand when you click
   Enable webcam. MediaPipe inference runs in a dedicated Web Worker
   (`workers/handDetector.worker.ts`, client `lib/handTracker.ts`) so the main
