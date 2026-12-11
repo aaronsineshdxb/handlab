@@ -40,6 +40,13 @@ const TARGETS = [
   ],
   ["models/hand_landmarker.task", "models/gz/hand_landmarker.task"],
   ["wasm/handlab_sw3d.wasm", "wasm/gz/handlab_sw3d.wasm"],
+  // The ONNX Runtime wasm: 25MB raw -> ~6MB gzipped. ORT fetches it through
+  // the wasmPaths override in workers/depth.worker.ts; the browser decodes
+  // the gzip transparently, so ORT still receives the raw binary.
+  [
+    "ort/ort-wasm-simd-threaded.asyncify.wasm",
+    "ort/gz/ort-wasm-simd-threaded.asyncify.wasm",
+  ],
 ];
 
 let wrote = 0;

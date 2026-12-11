@@ -26,6 +26,7 @@ import { isConstrainedDevice, pickDepthDtype, readDeviceSignals } from "../lib/c
 import {
   DA_V2_MODEL_ID,
   DEPTH_ENV_OVERRIDES,
+  ORT_WASM_GZ_PATHS,
   ORT_WASM_PATHS,
   supportsWasmSimd,
 } from "../lib/depth/config";
@@ -86,6 +87,24 @@ async function hasWebGPU(): Promise<boolean> {
   }
 }
 
+/**
+ * Prefer the precompressed ONNX Runtime (25MB -> ~6MB over the wire).
+ *
+ * next.config.ts serves /ort/gz/* with Content-Encoding: gzip, so the
+ * browser decodes it transparently and ORT still receives the raw binary.
+ * The generated sibling is missing on a checkout that never ran
+ * scripts/compress-assets.mjs, so probe once and fall back to the plain file.
+ */
+async function ortWasmPaths(): Promise<typeof ORT_WASM_PATHS> {
+  try {
+    const res = await fetch(ORT_WASM_GZ_PATHS.wasm, { method: "HEAD" });
+    if (res.ok) return ORT_WASM_GZ_PATHS;
+  } catch {
+    /* fall through to the plain runtime */
+  }
+  return ORT_WASM_PATHS;
+}
+
 async function init(): Promise<void> {
   const webgpu = await hasWebGPU();
   if (!webgpu && !supportsWasmSimd()) {
@@ -101,7 +120,7 @@ async function init(): Promise<void> {
   });
   const { pipeline, env } = await import("@huggingface/transformers");
   if (env.backends?.onnx?.wasm) {
-    env.backends.onnx.wasm.wasmPaths = ORT_WASM_PATHS;
+    env.backends.onnx.wasm.wasmPaths = await ortWasmPaths();
     env.backends.onnx.wasm.numThreads = 1;
   }
   Object.assign(env, DEPTH_ENV_OVERRIDES);

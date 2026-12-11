@@ -11,6 +11,7 @@ import {
   DEPTH_BYTES,
   DEPTH_ENV_OVERRIDES,
   DEPTH_LOCAL_MODEL_PATH,
+  ORT_WASM_GZ_PATHS,
   ORT_WASM_PATHS,
   supportsWasmSimd,
 } from "./config";
@@ -27,6 +28,7 @@ export {
   DEPTH_BYTES,
   DEPTH_ENV_OVERRIDES,
   DEPTH_LOCAL_MODEL_PATH,
+  ORT_WASM_GZ_PATHS,
   ORT_WASM_PATHS,
   supportsWasmSimd,
 };

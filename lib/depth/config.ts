@@ -22,6 +22,19 @@ export const ORT_WASM_PATHS = {
   wasm: "/ort/ort-wasm-simd-threaded.asyncify.wasm",
 };
 
+/**
+ * Precompressed ONNX Runtime build (scripts/compress-assets.mjs).
+ *
+ * The runtime is 25MB raw and ~6MB gzipped; next.config.ts serves the
+ * /ort/gz/ tree with Content-Encoding: gzip, so the browser decodes it
+ * transparently and ORT still gets the raw binary. Only the .wasm is worth
+ * compressing — the .mjs glue loader is 52KB.
+ */
+export const ORT_WASM_GZ_PATHS = {
+  mjs: ORT_WASM_PATHS.mjs,
+  wasm: "/ort/gz/ort-wasm-simd-threaded.asyncify.wasm",
+};
+
 // Minimal valid WASM module using a v128 instruction — instantiates iff the
 // engine has wasm SIMD. Matches lib/handAssets.ts SIMD_PROBE.
 const WASM_SIMD_PROBE = new Uint8Array([
