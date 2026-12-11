@@ -39,6 +39,11 @@ const eslintConfig = [
       "public/**",
       "next-env.d.ts",
       "tsconfig.tsbuildinfo",
+      // gitignored trees: lint output (dogfood probes) and the Rust build
+      // directory are not project source, but ESLint does not read .gitignore.
+      "dogfood-output/**",
+      ".handlab-classroom/**",
+      "rust/sw3d/target/**",
     ],
   },
 ];

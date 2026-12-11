@@ -83,6 +83,11 @@ the code is the join capability, the host token (kept in the teacher browser)
 gates roster/close endpoints, and sessions expire after 12 h. On serverless
 hosts (e.g. Vercel) hosting reports that it needs a persistent machine;
 the rest of the app is unaffected.
+The host endpoint is the only unauthenticated write, so it is same-origin
+only (`Sec-Fetch-Site` / `Origin` check): a page the teacher visits cannot
+create classes behind their back. The host token travels in the
+`x-host-token` header rather than the query string, so it never lands in
+server access logs, browser history or the `Referer` header.
 
 ## Structure
 
@@ -176,6 +181,11 @@ The toolbar's SCENE section:
   jsdelivr — which our CSP blocks — and depth AI fails with a bare network
   error. Re-vendor with
   `cp node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.asyncify.* public/ort/`.
+  The runtime is 26.9MB raw and ~6.6MB gzipped; `scripts/compress-assets.mjs`
+  writes the gzip sibling under `/ort/gz/`, which `next.config.ts` serves with
+  `Content-Encoding: gzip` (the browser decodes it transparently), so enabling
+  depth AI pulls ~20MB less. The worker probes the sibling once and falls back
+  to the plain file when it is missing.
   The
   fingertip z-score delta vs its anchor is fused 70/30 with the palm-size
   baseline; stale/low-confidence neural samples are ignored, so worst case is
@@ -222,7 +232,13 @@ The toolbar's SCENE section:
   are served `immutable` and cached for a year; `scripts/compress-assets.mjs`
   (run by `prebuild`/`predev`) generates gzip siblings under `/gz/` that
   `next.config.ts` serves with `Content-Encoding: gzip` — the hand-tracking
-  payload transfers ~19.9MB → ~9.3MB cold.
+  payload transfers ~19.9MB → ~9.3MB cold, and the ONNX Runtime (26.9MB →
+  ~6.6MB) rides the same path when depth AI is enabled.
+  `public/wasm/handlab_sw3d.wasm` is compiled from `rust/sw3d` and committed,
+  so the build stamps its content hash onto the URL (`?v=<hash>`): a new
+  binary is a new URL, and the year-long `immutable` cache can never hand out
+  a stale rasterizer. Rebuild it with `npm run build:wasm` (the Rust
+  toolchain is pinned in `rust/sw3d/rust-toolchain.toml`).
 - Scene changes are coalesced to one React update per 100ms
   (`lib/sceneSync.ts`). Reconciling the HUD once per animation frame, with a
   full scene export each time, was the single largest source of drag jank.
