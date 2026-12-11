@@ -611,6 +611,18 @@ export class HandLabFallbackEngine {
         30000,
         "camera",
       );
+      // The request can go stale (cancel/dispose) while getUserMedia is still
+      // pending: the stream then resolves with nobody holding it and the
+      // camera LED stays on for a session that will never use it. Release the
+      // tracks as soon as they arrive.
+      void streamPromise.then(
+        (s) => {
+          if (stale() || this.disposed) s.getTracks().forEach((t) => t.stop());
+        },
+        () => {
+          /* denied or timed out — nothing to release */
+        },
+      );
       // Preferred: worker-backed detector (same rationale as the WebGL
       // engine); any failure degrades to inline CPU detection below.
       let nextTracker = this.opts.trackerFactory?.() ?? null;
@@ -719,7 +731,16 @@ export class HandLabFallbackEngine {
       const video = this.opts.video;
       video.srcObject = stream;
       await video.play();
-      if (stale() || this.disposed) return;
+      if (stale() || this.disposed) {
+        // Superseded while the video was starting: stop the tracks we just
+        // acquired, or the camera LED stays on with nothing consuming them.
+        stream.getTracks().forEach((t) => t.stop());
+        if (this.stream === stream) {
+          this.stream = null;
+          video.srcObject = null;
+        }
+        return;
+      }
       this.camLive = true;
       this.setText("t-model", "hand model: live (2D)");
       this.emitCam("live");
@@ -1338,29 +1359,40 @@ export class HandLabFallbackEngine {
       !shouldDetect(now, this.lastDetectAt)
     )
       return;
-    this.lastVideoT = video.currentTime;
-    this.lastDetectAt = now;
     if (this.tracker) {
       // Worker path: one bitmap in flight, results arrive in onTrackerResult.
       if (this.bmpInFlight) return;
+      // Stamp the rate limiter only when a frame is really submitted: a frame
+      // skipped because the worker is still busy must not consume the
+      // detection window, or every skipped frame postpones the next detection.
+      this.lastVideoT = video.currentTime;
+      this.lastDetectAt = now;
       this.bmpInFlight = true;
+      let bmp: ImageBitmap | null = null;
       void createImageBitmap(video)
-        .then((bmp) => {
+        .then((b) => {
+          bmp = b;
           // The tracker can be disposed/swapped while the bitmap decodes;
           // submitting to a dead tracker (or leaking the bitmap) would wedge
           // bmpInFlight forever.
           if (this.disposed || !this.tracker) {
-            bmp.close();
+            b.close();
             this.bmpInFlight = false;
             return;
           }
-          this.tracker.submit(bmp, now);
+          this.tracker.submit(b, now);
         })
         .catch(() => {
+          // submit() itself can throw (e.g. DataCloneError) — the bitmap has
+          // to be released or every failure leaks GPU memory.
+          bmp?.close();
           this.bmpInFlight = false;
         });
       return;
     }
+    // Inline path: detection happens right here, so stamp the rate limiter.
+    this.lastVideoT = video.currentTime;
+    this.lastDetectAt = now;
     let res: {
       landmarks?: NormalizedLandmark[][];
       handednesses?: { categoryName?: string }[][];

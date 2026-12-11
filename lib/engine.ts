@@ -1684,7 +1684,19 @@ export class HandLabEngine {
       const video = this.opts.video;
       video.srcObject = stream;
       await video.play();
-      if (stale() || this.disposed) return;
+      if (stale() || this.disposed) {
+        // Superseded (or disposed) while the video was starting: the tracks
+        // just acquired would keep the camera LED on with nothing consuming
+        // them, and the UI would report "camera unavailable". Stop them — but
+        // only clear this.stream when it still points at THIS stream, since a
+        // newer request may already have installed its own.
+        stream.getTracks().forEach((t) => t.stop());
+        if (this.stream === stream) {
+          this.stream = null;
+          video.srcObject = null;
+        }
+        return;
+      }
       this.camLive = true;
       // Background work: the depth model runs on setTimeout, which browsers do
       // NOT throttle when a tab is hidden, so pause it explicitly.
@@ -2872,31 +2884,44 @@ export class HandLabEngine {
       !shouldDetect(now, this.lastDetectAt)
     )
       return;
-    this.lastVideoT = video.currentTime;
-    this.lastDetectAt = now;
     if (this.tracker) {
       // Worker path: inference runs off the main thread. Submit the newest
       // frame as a transferable ImageBitmap; results land in onTrackerResult.
       // One bitmap in flight = a slow worker skips frames instead of lagging.
       if (this.bmpInFlight) return;
+      // Stamp the rate limiter only when a frame is really submitted: a frame
+      // skipped because the worker is still busy must not consume the detection
+      // window, or every skipped frame postpones the next detection and the
+      // effective detect rate roughly halves.
+      this.lastVideoT = video.currentTime;
+      this.lastDetectAt = now;
       this.bmpInFlight = true;
+      let bmp: ImageBitmap | null = null;
       void createImageBitmap(video)
-        .then((bmp) => {
+        .then((b) => {
+          bmp = b;
           // The tracker can be disposed/swapped while the bitmap decodes;
           // submitting to a dead tracker (or leaking the bitmap) would wedge
           // bmpInFlight forever.
           if (this.disposed || !this.tracker) {
-            bmp.close();
+            b.close();
             this.bmpInFlight = false;
             return;
           }
-          this.tracker.submit(bmp, now);
+          this.tracker.submit(b, now);
         })
         .catch(() => {
+          // submit() itself can throw (e.g. DataCloneError) — the bitmap has
+          // to be released or every failure leaks GPU memory.
+          bmp?.close();
           this.bmpInFlight = false;
         });
       return;
     }
+    // Inline path: the landmarker runs on this thread, so this frame is
+    // detected right away — stamp the rate limiter here.
+    this.lastVideoT = video.currentTime;
+    this.lastDetectAt = now;
     let res: {
       landmarks?: NormalizedLandmark[][];
       handednesses?: { categoryName?: string }[][];
@@ -2932,6 +2957,13 @@ export class HandLabEngine {
         this.smoothZ = 0;
         this.filtInit = false;
         this.fistFrames = 0;
+        // The depth providers keep their own anchors: the palm baseline and
+        // the monocular z-score are measured against the distance the hand had
+        // when it was last seen. Re-acquiring the hand at a different distance
+        // would otherwise report a stale delta and lunge the cursor in Z.
+        // Same reset as recenter().
+        this.palm.reset();
+        this.mono.resetAnchor();
       }
       return;
     }
@@ -3135,7 +3167,18 @@ export class HandLabEngine {
       if (this.pinchState2 && this.twoHandScaling) this.endTwoHandScale();
       this.pinchState2 = false;
     }
-    const bothHeld = !!(other && this.pinchState && this.pinchState2);
+    // `this.pinchState` still holds the PREVIOUS frame's value here (the
+    // pinch block below updates it), so a two-hand pinch landing on this frame
+    // would still let the second-hand depth slider override the target for one
+    // frame. Derive the main-hand pinch from this frame's ratio so the
+    // two-hand scale gesture wins immediately.
+    const mainPd = dist(main[4], main[8]);
+    const mainRatio = mainPd / size;
+    const mainFarGate = size > 0.035;
+    const mainPinching = this.pinchState
+      ? !(mainRatio > 0.42 || !mainFarGate)
+      : mainFarGate && mainRatio < 0.32;
+    const bothHeld = !!(other && mainPinching && this.pinchState2);
 
     // CAMERA-RELATIVE control: displacement from the anchored hand pose,
     // projected onto the camera's own right / up / view axes.
@@ -3185,9 +3228,9 @@ export class HandLabEngine {
 
     // pinch: thumb-index distance NORMALIZED by palm size, with hysteresis.
     // Survives near/far hands where absolute thresholds fail.
-    const pd = dist(main[4], main[8]);
-    const ratio = pd / size;
-    const farGate = size > 0.035;
+    // (mainRatio / mainFarGate were computed above for bothHeld.)
+    const ratio = mainRatio;
+    const farGate = mainFarGate;
     if (!this.pinchState && farGate && ratio < 0.32) {
       this.pinchState = true;
       this.shiftAtDown = false; // hand taps never carry the mouse Shift modifier
