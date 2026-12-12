@@ -87,10 +87,16 @@ export function prefetchHandAssets(fetchImpl: typeof fetch = fetch): void {
     typeof window !== "undefined"
       ? (
           window as {
-            requestIdleCallback?: (cb: () => void) => number;
+            requestIdleCallback?: (
+              cb: () => void,
+              opts?: { timeout: number },
+            ) => number;
           }
         ).requestIdleCallback
       : undefined;
-  if (typeof ric === "function") ric(() => run());
+  // The timeout matters: under a busy render loop or in a throttled tab the
+  // browser may never report idle, and a bare requestIdleCallback then
+  // starves the prefetch for the whole session.
+  if (typeof ric === "function") ric(() => run(), { timeout: 3000 });
   else run();
 }

@@ -13,7 +13,9 @@ import { CODE_ALPHABET, CODE_LENGTH } from "./constants";
 import type { Lesson } from "../lessons/types";
 import {
   MAX_CLASS_NAME_LENGTH,
+  MAX_HINTS,
   MAX_PROGRESS_ENTRIES,
+  MAX_PROGRESS_STEP,
   MAX_SESSIONS,
   MAX_STUDENTS,
   type ClassProgressEntry,
@@ -317,6 +319,10 @@ export type ProgressResult =
   | { ok: true; session: ClassSession }
   | { ok: false; status: number; error: string };
 
+/** A finite float from a client, as a count: non-negative integer, capped. */
+const boundedInt = (value: number, max: number): number =>
+  Math.min(Math.max(0, Math.floor(value)), max);
+
 const isEntry = (value: unknown): value is ClassProgressEntry => {
   if (!value || typeof value !== "object") return false;
   const e = value as Partial<ClassProgressEntry>;
@@ -362,13 +368,21 @@ export function recordProgress(
   if (!student) {
     return { ok: false, status: 404, error: "join the class first" };
   }
+  // Built field by field. A spread would copy every extra key the client
+  // sent into the session file (isEntry only checks the known ones), and
+  // the numbers are clamped so one upload cannot put 1e308 on the roster.
   const cleanEntry: ClassProgressEntry = {
-    ...entry,
-    stepIdx: Math.max(0, Math.floor(entry.stepIdx)),
+    lessonId: entry.lessonId,
+    stepIdx: boundedInt(entry.stepIdx, MAX_PROGRESS_STEP),
+    done: entry.done,
+    score: Math.min(Math.max(entry.score, 0), 1),
     // Server clock — the teacher's "last activity" column must not depend
     // on each student's device clock being right.
     updatedAt: Date.now(),
   };
+  if (entry.hintsUsed !== undefined) {
+    cleanEntry.hintsUsed = boundedInt(entry.hintsUsed, MAX_HINTS);
+  }
   const prev = Object.hasOwn(student.progress, cleanEntry.lessonId)
     ? student.progress[cleanEntry.lessonId]
     : undefined;

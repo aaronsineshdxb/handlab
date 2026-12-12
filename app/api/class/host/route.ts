@@ -1,15 +1,11 @@
 import { NextResponse } from "next/server";
 import { isLesson } from "@/lib/lessons/validation";
 import { hostSession } from "@/lib/classroom/store";
+import { MAX_LESSON_BODY_BYTES, readJsonBody } from "@/lib/classroom/http";
 
 // Classroom sessions live on the server's filesystem (see lib/classroom/
 // store.ts), so route handlers must never be statically optimized.
 export const dynamic = "force-dynamic";
-
-/** Validated lessons are far smaller; this only stops a giant raw body from
- *  being parsed before validation. Other routes take small fixed-shape
- *  bodies, so they rely on their field-level validation instead. */
-const MAX_BODY_BYTES = 2_000_000;
 
 /**
  * The host endpoint is unauthenticated (the teacher desk has no account), so
@@ -34,64 +30,6 @@ function isSameOrigin(req: Request): boolean {
   return true;
 }
 
-function concat(chunks: Uint8Array[]): Uint8Array {
-  const out = new Uint8Array(chunks.reduce((n, c) => n + c.byteLength, 0));
-  let at = 0;
-  for (const c of chunks) {
-    out.set(c, at);
-    at += c.byteLength;
-  }
-  return out;
-}
-
-/**
- * Read and parse the body with a hard byte cap.
- *
- * A chunked request carries no content-length, so the header guard alone can
- * be bypassed and the whole body is buffered before validation runs. Reading
- * the stream ourselves stops at the cap no matter how the request is framed.
- */
-async function readJsonBody(
-  req: Request,
-  maxBytes: number,
-): Promise<{ value: unknown } | { error: string; status: number }> {
-  const declared = Number(req.headers.get("content-length"));
-  if (Number.isFinite(declared) && declared > maxBytes) {
-    return { error: "lesson JSON too large", status: 413 };
-  }
-  const body = req.body;
-  if (!body) {
-    try {
-      return { value: await req.json() };
-    } catch {
-      return { error: "body must be JSON", status: 400 };
-    }
-  }
-  const reader = body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (!value) continue;
-      total += value.byteLength;
-      if (total > maxBytes) {
-        await reader.cancel().catch(() => {});
-        return { error: "lesson JSON too large", status: 413 };
-      }
-      chunks.push(value);
-    }
-  } catch {
-    return { error: "body must be JSON", status: 400 };
-  }
-  try {
-    return { value: JSON.parse(new TextDecoder().decode(concat(chunks))) };
-  } catch {
-    return { error: "body must be JSON", status: 400 };
-  }
-}
-
 /** Teacher hosts a class: POST { lesson } → { code, token }. The token is
  *  kept server-side in the session file and client-side on the teacher
  *  machine only; it gates the state/close endpoints. */
@@ -102,7 +40,7 @@ export async function POST(req: Request): Promise<NextResponse> {
       { status: 403 },
     );
   }
-  const parsed = await readJsonBody(req, MAX_BODY_BYTES);
+  const parsed = await readJsonBody(req, MAX_LESSON_BODY_BYTES, "lesson JSON");
   if ("error" in parsed) {
     return NextResponse.json(
       { error: parsed.error },

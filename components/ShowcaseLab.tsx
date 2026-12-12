@@ -26,7 +26,7 @@ import { AccentSection } from "./bits/AccentPicker";
 import ColorWell from "./bits/ColorWell";
 import SegmentedControl from "./bits/SegmentedControl";
 import DomainSwitcher from "./DomainSwitcher";
-import LessonPanel from "./LessonPanel";
+import LessonPanel, { type LessonPanelView } from "./LessonPanel";
 import {
   CameraIcon,
   CloseXIcon,
@@ -47,9 +47,10 @@ import {
   UploadIcon,
 } from "./icons";
 import { LESSONS } from "../lib/lessons/lessons.geometry";
-import { loadProgress, saveStep } from "../lib/lessons/store";
+import { clearStep, loadProgress, saveStep } from "../lib/lessons/store";
 import { addImportedLesson } from "../lib/lessons/validation";
 import { PLAYLISTS } from "../lib/lessons/playlists";
+import { progressAt, progressWithHints } from "../lib/lessons/progress";
 import {
   ensureRolls,
   instantiateLesson,
@@ -61,7 +62,7 @@ import type {
   Progress,
   QuizCheck,
 } from "../lib/lessons/types";
-import type { SceneSnap } from "../lib/lessons/checks";
+import { evalChecks, type SceneSnap } from "../lib/lessons/checks";
 import {
   clearJoinState,
   loadJoinState,
@@ -123,6 +124,7 @@ function UnifiedLab() {
   const [is2D, setIs2D] = useState(false);
   const [fatal, setFatal] = useState<string | null>(null);
   const [engineRev, setEngineRev] = useState(0);
+  const camLoadingAtRef = useRef(0);
   // ---- lessons: seed data, active lesson/step, persisted progress ----
   const [lessons, setLessons] = useState<Lesson[]>(LESSONS);
   const lessonsRef = useRef<Lesson[]>(LESSONS);
@@ -138,6 +140,11 @@ function UnifiedLab() {
   // along with classroom progress uploads.
   const [classState, setClassState] = useState<JoinState | null>(() => loadJoinState());
   const hintsRef = useRef<Record<string, number>>({});
+  // The class assignment already started on this page (`code:lessonId`).
+  const appliedClassRef = useRef<string | null>(null);
+  // Lessons/Courses tab. The drawer unmounts LessonPanel whenever it closes,
+  // so the tab lives here or it snaps back to "Lessons" on every reopen.
+  const [lessonView, setLessonView] = useState<LessonPanelView>("lessons");
   const ghostFileRef = useRef<HTMLInputElement>(null);
   const [sceneTick, setSceneTick] = useState(0);
   const engineRef = useRef<LabEngine | null>(null);
@@ -217,7 +224,14 @@ function UnifiedLab() {
       onCamLive: () => {
         if (isNarrowViewport()) { setDrawer(null); setMathOpen(false); } setPreviewOpen(true);
       },
-      onFatal: (msg: string) => setFatal(msg),
+      // A fatal engine (lost WebGL context) is replaced by the fatal view:
+      // stop its loops and listeners now rather than at unmount.
+      onFatal: (msg: string) => {
+        engine?.dispose();
+        engine = null;
+        engineRef.current = null;
+        setFatal(msg);
+      },
       onScene: (): void => { sceneSync(); },
       // Worker-backed MediaPipe: inference off the main thread. The engines
       // fall back to inline detection when the worker path is unavailable.
@@ -472,6 +486,16 @@ function UnifiedLab() {
     if (!template?.vars) return;
     rerollLesson(template);
     quizRef.current = {};
+    // A new roll is a new attempt: every question changed, so the record of
+    // the last attempt must not let the steps pass unanswered.
+    clearStep(lessonId);
+    hintsRef.current[lessonId] = 0;
+    setProgressMap((cur) => {
+      const next = { ...cur };
+      delete next[lessonId];
+      return next;
+    });
+    setLessonStep(0);
     setRollsVersion((v) => v + 1);
   }, [lessonId]);
 
@@ -498,36 +522,42 @@ function UnifiedLab() {
     hintsRef.current[lessonId] = hints;
     const cls = classState;
     if (cls && cls.lessonId === lessonId) {
-      postProgress(cls.code, cls.studentId, {
-        lessonId,
-        stepIdx: lessonStep,
-        done: false,
-        score: 0,
-        updatedAt: Date.now(),
-        hintsUsed: hints,
-      });
+      postProgress(
+        cls.code,
+        cls.studentId,
+        progressWithHints(lessonId, progressMap[lessonId], hints),
+      );
     }
-  }, [lessonId, lessonStep, classState]);
+  }, [lessonId, classState, progressMap]);
 
   const handleClassJoined = useCallback(
     (state: JoinState, lesson: Lesson | null) => {
       setClassState(state);
-      if (lesson) {
-        const next = addImportedLesson(lessonsRef.current, lesson);
-        if (next !== lessonsRef.current) {
-          lessonsRef.current = next;
-          setLessons(next);
-        }
-        // Class assignments always start the student at step 0.
-        quizRef.current = {};
-        setLessonId(lesson.id);
-        setLessonStep(0);
+      if (!lesson) {
+        appliedClassRef.current = null;
+        return;
       }
+      const next = addImportedLesson(lessonsRef.current, lesson);
+      if (next !== lessonsRef.current) {
+        lessonsRef.current = next;
+        setLessons(next);
+      }
+      // Start the assignment at step 0 only when it is new to this page — a
+      // page load, or a lesson the teacher just reassigned. ClassCard
+      // re-joins every time the Lessons drawer opens, and resetting there
+      // threw the student back to step 1 in the middle of a lesson.
+      const key = `${state.code}:${lesson.id}`;
+      if (appliedClassRef.current === key) return;
+      appliedClassRef.current = key;
+      quizRef.current = {};
+      setLessonId(lesson.id);
+      setLessonStep(0);
     },
     [],
   );
 
   const handleClassLeft = useCallback(() => {
+    appliedClassRef.current = null;
     setClassState(null);
     clearJoinState();
   }, []);
@@ -549,56 +579,60 @@ function UnifiedLab() {
     [lessonId, lessons, progressMap],
   );
 
+  /** A step's checks just passed: persist the record and let the class know. */
   const bumpProgress = useCallback(
     (stepIdx: number) => {
       if (!lessonId) return;
-      const next: Progress = {
+      const steps =
+        lessonsRef.current.find(({ id }) => id === lessonId)?.steps.length ?? 1;
+      const next = progressAt(
         lessonId,
+        steps,
         stepIdx,
-        done: true,
-        score: 1,
-        updatedAt: Date.now(),
-        hintsUsed: hintsRef.current[lessonId] ?? 0,
-      };
+        progressMap[lessonId],
+        hintsRef.current[lessonId] ?? 0,
+      );
       saveStep(next);
       setProgressMap((cur) => ({ ...cur, [lessonId]: next }));
-      // Fire-and-forget classroom upload when this lesson was assigned.
       const cls = classState;
       if (cls && cls.lessonId === lessonId) {
-        postProgress(cls.code, cls.studentId, {
-          lessonId,
-          stepIdx,
-          done: true,
-          score: 1,
-          updatedAt: next.updatedAt,
-          hintsUsed: next.hintsUsed,
-        });
+        postProgress(cls.code, cls.studentId, next);
       }
     },
-    [lessonId, classState],
+    [lessonId, classState, progressMap],
   );
 
+  // A step is recorded the moment all of its checks pass against the live
+  // scene. Quiz and numeric answers ride in the snapshot, so answered steps
+  // record exactly as before — and scene-driven steps (place-count,
+  // chain-closed, …) now record too. They never did, so "Measure & Close" and
+  // the last step of "Estimate Then Verify" could not be completed at all.
+  useEffect(() => {
+    if (!lessonId || !engineSnap) return;
+    const step = rolledLessons.find(({ id }) => id === lessonId)?.steps[lessonStep];
+    if (!step || step.checks.length === 0) return;
+    // Already at or past this step (resumed, or revisited via Back).
+    if ((progressMap[lessonId]?.stepIdx ?? -1) >= lessonStep) return;
+    if (!evalChecks(step.checks, engineSnap)) return;
+    bumpProgress(lessonStep);
+  }, [lessonId, lessonStep, engineSnap, rolledLessons, progressMap, bumpProgress]);
+
+  // Answers only land in the snapshot; the effect above records the step.
   const handleQuizAnswer = useCallback(
     (check: QuizCheck, answerIndex: number) => {
       if (answerIndex !== check.answer || !lessonId) return;
       quizRef.current[check.question] = answerIndex;
       setSceneTick((t) => t + 1);
-      bumpProgress(lessonStep);
     },
-    [lessonId, lessonStep, bumpProgress],
+    [lessonId],
   );
 
   const handleNumericAnswer = useCallback(
     (check: NumericCheck, value: number) => {
       quizRef.current[check.question] = value;
       setSceneTick((t) => t + 1);
-      if (
-        Number.isFinite(value) &&
-        Math.abs(value - Number(check.answer)) <= Number(check.tolerance)
-      )
-        bumpProgress(lessonStep);
     },
-    [lessonStep, bumpProgress],
+    [],
   );
 
   const onLessonExport = useCallback(() => {
@@ -719,11 +753,18 @@ function UnifiedLab() {
             <button
               type="button"
               className="sc-btn"
+              // Every handler below is a no-op until the engine exists (it is
+              // built after a dynamic import), so an early click was dropped.
+              disabled={engineRev === 0}
               onClick={() => {
                 if (ui.cam === "loading") {
+                  // The label flips to "Cancel" the moment a start begins, so
+                  // the second click of a double-click cancelled its own start.
+                  if (performance.now() - camLoadingAtRef.current < 500) return;
                   engineRef.current?.cancelWebcamLoad();
                 } else {
-                  engineRef.current?.enableWebcam();
+                  camLoadingAtRef.current = performance.now();
+                  void engineRef.current?.enableWebcam();
                 }
               }}
             >
@@ -1079,6 +1120,8 @@ function UnifiedLab() {
               onReroll={handleReroll}
               onShowSolution={handleShowSolution}
               onHintUsed={handleHintUsed}
+              view={lessonView}
+              onViewChange={setLessonView}
             />
             <ClassCard
               classState={classState}

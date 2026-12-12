@@ -22,6 +22,9 @@ import {
 
 export type LessonLevelMode = "intro" | "advanced" | "both";
 
+/** Which list the panel browses: every lesson, or the ordered courses. */
+export type LessonPanelView = "lessons" | "courses";
+
 /** Plain-language description of a scene check, shown as a live checklist so
  *  a blocked step explains what the student still has to do. */
 export function describeCheck(check: CheckKind): string {
@@ -84,9 +87,12 @@ export interface LessonPanelProps {
   onShowSolution?: (json: string | null) => boolean | void;
   /** Fires whenever the student reveals a hint or a solution ghost. */
   onHintUsed?: () => void;
+  /** Lessons/Courses tab. Uncontrolled unless `view` is given: the lab
+   *  owns it because closing its drawer unmounts this panel, which would
+   *  otherwise reset the tab to "lessons" every time it reopens. */
+  view?: LessonPanelView;
+  onViewChange?: (view: LessonPanelView) => void;
 }
-
-type PanelView = "lessons" | "courses";
 
 function LessonPanel({
   lessons,
@@ -106,10 +112,14 @@ function LessonPanel({
   onReroll,
   onShowSolution,
   onHintUsed,
+  view: viewProp,
+  onViewChange,
 }: LessonPanelProps) {
   const lesson = lessons.find(({ id }) => id === active);
   const [levelMode, setLevelMode] = useState<LessonLevelMode>("both");
-  const [view, setView] = useState<PanelView>("lessons");
+  const [ownView, setOwnView] = useState<LessonPanelView>("lessons");
+  const view = viewProp ?? ownView;
+  const setView = onViewChange ?? setOwnView;
   const [completedQuizKey, setCompletedQuizKey] = useState<string | null>(null);
   const [completedNumericKey, setCompletedNumericKey] = useState<string | null>(null);
   const [quizIncorrect, setQuizIncorrect] = useState(false);
@@ -176,12 +186,24 @@ function LessonPanel({
     };
   }, [active, stepIdx, step?.id, ghostOn, onShowSolution]);
 
+  // A wrong attempt reveals the hint, so it is a hint used exactly as if
+  // "Show hint" was pressed — and like it, counted once per step. Only when
+  // the step has one: the ladder shows nothing otherwise.
+  const countRevealedHint = (): void => {
+    if (!step?.hint || hintRevealed) return;
+    setHintRevealed(true);
+    onHintUsed?.();
+  };
+
   const handleQuizAnswer = (answerIndex: number) => {
     if (quizCheck?.kind !== "quiz") return;
     const correct = answerIndex === quizCheck.answer;
     setCompletedQuizKey(correct ? quizKey : null);
     setQuizIncorrect(!correct);
-    if (!correct) setFails((f) => f + 1);
+    if (!correct) {
+      setFails((f) => f + 1);
+      countRevealedHint();
+    }
     onQuizAnswer?.(quizCheck, answerIndex);
   };
 
@@ -193,14 +215,17 @@ function LessonPanel({
       Math.abs(value - Number(numericCheck.answer)) <= Number(numericCheck.tolerance);
     setCompletedNumericKey(correct ? numericKey : null);
     setQuizIncorrect(!correct);
-    if (!correct) setFails((f) => f + 1);
+    if (!correct) {
+      setFails((f) => f + 1);
+      countRevealedHint();
+    }
     onNumericAnswer?.(numericCheck, value);
   };
 
-  const isPreviouslyCompleted =
-    !!progress &&
-    (progress.stepIdx > stepIdx ||
-      (progress.stepIdx === stepIdx && progress.done));
+  // Furthest step reached, so this step was completed on an earlier visit.
+  // `done` is lesson-wide (lib/lessons/progress.ts) and says nothing about
+  // the step itself.
+  const isPreviouslyCompleted = !!progress && progress.stepIdx >= stepIdx;
   const quizComplete =
     (quizCheck?.kind === "quiz" && completedQuizKey === quizKey) ||
     isPreviouslyCompleted;

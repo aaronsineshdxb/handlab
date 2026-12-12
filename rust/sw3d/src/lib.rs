@@ -80,6 +80,12 @@ fn rot_xy(v: Vec3, srx: f32, crx: f32, sry: f32, cry: f32) -> Vec3 {
     Vec3::new(v.x * cry + z1 * sry, y, -v.x * sry + z1 * cry)
 }
 
+/// A procedural solid: shared vertices with outward normals.
+///
+/// Triangles are counter-clockwise seen from outside the solid. `draw_mesh`
+/// back-face culls on that (it drops any triangle whose screen-space area is
+/// >= 0), so a mesh wound the other way renders its inside instead — which is
+/// how the sphere, torus, knot, capsule and dome once shipped hollow.
 struct Mesh {
     verts: Vec<Vec3>,
     norms: Vec<Vec3>,
@@ -193,10 +199,10 @@ fn build_sphere(r: f32, u_segs: u32, v_segs: u32, max_phi: f32) -> Mesh {
             let c = a + stride;
             let d = c + 1;
             if iy > 0 {
-                m.tris.push([a, d, b]);
+                m.tris.push([a, b, d]);
             }
             if iy + 1 < v_segs || max_phi < PI - 0.01 {
-                m.tris.push([a, c, d]);
+                m.tris.push([a, d, c]);
             }
         }
     }
@@ -300,8 +306,8 @@ fn build_torus(major: f32, minor: f32, u_segs: u32, v_segs: u32) -> Mesh {
             let b = a + 1;
             let c = a + stride;
             let d = c + 1;
-            m.tris.push([a, b, d]);
-            m.tris.push([a, d, c]);
+            m.tris.push([a, d, b]);
+            m.tris.push([a, c, d]);
         }
     }
     m
@@ -344,8 +350,8 @@ fn build_torus_knot(major: f32, tube: f32, u_segs: u32, v_segs: u32) -> Mesh {
             let b = a + stride;
             let c = a + 1;
             let d = b + 1;
-            m.tris.push([a, b, d]);
-            m.tris.push([a, d, c]);
+            m.tris.push([a, d, b]);
+            m.tris.push([a, c, d]);
         }
     }
     m
@@ -463,8 +469,8 @@ fn build_capsule(r: f32, half_cyl: f32, u_segs: u32, cap_rings: u32) -> Mesh {
             let b = a + 1;
             let c = a + stride;
             let d = c + 1;
-            m.tris.push([a, d, b]);
-            m.tris.push([a, c, d]);
+            m.tris.push([a, b, d]);
+            m.tris.push([a, d, c]);
         }
     }
     m
@@ -733,14 +739,51 @@ impl Canvas {
             Some(p) => p,
             None => return,
         };
+        // Clip to the viewport BEFORE stepping. A near-clipped endpoint sits
+        // centimetres from the camera and projects thousands of pixels
+        // off-screen; stepping that invisible length left the visible part as
+        // scattered dots (the floor grid lost its depth lines whenever the
+        // camera was close enough to sit inside it).
+        let (xa, ya, za) = (x0, y0, z0);
+        let (xb, yb, zb) = (x1, y1, z1);
+        let (mut t0, mut t1) = (0.0_f32, 1.0_f32);
+        let m = 2.0_f32;
+        let w = self.width as f32;
+        let h = self.height as f32;
+        for (p, q) in [
+            (xa - xb, xa + m),
+            (xb - xa, w + m - xa),
+            (ya - yb, ya + m),
+            (yb - ya, h + m - ya),
+        ] {
+            if p == 0.0 {
+                if q < 0.0 {
+                    return;
+                }
+            } else {
+                let r = q / p;
+                if p < 0.0 {
+                    t0 = t0.max(r);
+                } else {
+                    t1 = t1.min(r);
+                }
+            }
+        }
+        if t0 > t1 {
+            return;
+        }
+        let (x0, y0, z0) = (xa + (xb - xa) * t0, ya + (yb - ya) * t0, za + (zb - za) * t0);
+        let (x1, y1, z1) = (xa + (xb - xa) * t1, ya + (yb - ya) * t1, za + (zb - za) * t1);
         let dx = x1 - x0;
         let dy = y1 - y0;
-        let steps = dx.abs().max(dy.abs()).min(1600.0);
+        // One sample per pixel along the dominant axis, rounded up so a step
+        // never exceeds a pixel and no row (or column) is skipped.
+        let steps = dx.abs().max(dy.abs()).min(4096.0);
         if steps < 0.5 {
             self.put_px(x0 as i32, y0 as i32, z0 - 0.01, rgb);
             return;
         }
-        let n = steps as i32;
+        let n = steps.ceil() as i32;
         let inv = 1.0 / n as f32;
         for i in 0..=n {
             let t = i as f32 * inv;
@@ -1434,6 +1477,129 @@ mod tests {
             &r.canvas.bg_rgb,
             "center pixel should differ from background"
         );
+    }
+
+    /// Divergence-theorem volume: positive iff every triangle is
+    /// counter-clockwise seen from outside (the winding draw_mesh culls on).
+    fn signed_volume(m: &Mesh) -> f32 {
+        m.tris
+            .iter()
+            .map(|t| {
+                let (a, b, c) = (
+                    m.verts[t[0] as usize],
+                    m.verts[t[1] as usize],
+                    m.verts[t[2] as usize],
+                );
+                a.dot(b.cross(c)) / 6.0
+            })
+            .sum()
+    }
+
+    #[test]
+    fn closed_shapes_are_wound_outward() {
+        // Every shape except the dome (12) is a closed solid.
+        for id in (0..15u8).filter(|&id| id != 12) {
+            for detail in 0..=2u8 {
+                let v = signed_volume(&build_shape_mesh(id, detail));
+                assert!(
+                    v.is_finite() && v > 0.0,
+                    "shape {id} detail {detail} has signed volume {v}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn smooth_triangles_face_their_outward_normals() {
+        // Meshes built on a shared vertex grid with authored normals, plus
+        // the dome (12): it is open, so it has no signed volume.
+        for id in [1u8, 3, 6, 9, 12] {
+            for detail in 0..=2u8 {
+                let m = build_shape_mesh(id, detail);
+                for t in &m.tris {
+                    let (a, b, c) = (
+                        m.verts[t[0] as usize],
+                        m.verts[t[1] as usize],
+                        m.verts[t[2] as usize],
+                    );
+                    let face = b.sub(a).cross(c.sub(a));
+                    if face.len() < 1e-6 {
+                        continue; // degenerate fan at a pole
+                    }
+                    let outward = m.norms[t[0] as usize]
+                        .add(m.norms[t[1] as usize])
+                        .add(m.norms[t[2] as usize]);
+                    assert!(
+                        face.dot(outward) > 0.0,
+                        "shape {id} detail {detail}: triangle {t:?} faces inward"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn draws_the_surface_facing_the_camera() {
+        // Culling keeps counter-clockwise triangles only, so a mesh wound
+        // inside-out shows its far inner surface: nothing in front of the
+        // object's centre plane is ever drawn.
+        for id in [1u8, 3, 6, 9, 12] {
+            let mut r = Renderer::new();
+            r.canvas.resize(160, 120);
+            r.canvas.cam_yaw = 0.0;
+            r.canvas.cam_pitch = 0.0;
+            r.canvas.cam_dist = 6.0;
+            r.canvas.update_camera();
+            r.canvas.show_grid = false;
+            r.canvas.show_cursor = false;
+            r.objs.push(SceneObj {
+                shape_id: id,
+                pos: Vec3::new(0.0, 0.0, 0.0),
+                scale: Vec3::new(3.0, 3.0, 3.0),
+                rot_y: 0.0,
+                rot_x: 0.0,
+                color: [255, 0, 0],
+                flags: 0,
+            });
+            r.render();
+            let mut near = 0;
+            for y in 40..80 {
+                for x in 60..100 {
+                    if r.canvas.zbuf[y * 160 + x] < 6.0 - 0.05 {
+                        near += 1;
+                    }
+                }
+            }
+            assert!(
+                near > 100,
+                "shape {id}: only {near} centre pixels show its near surface"
+            );
+        }
+    }
+
+    #[test]
+    fn near_clipped_lines_stay_continuous() {
+        let mut c = Canvas::new();
+        c.resize(320, 180);
+        c.cam_yaw = 0.0;
+        c.cam_pitch = 0.0;
+        c.cam_dist = 5.0;
+        c.update_camera();
+        c.clear();
+        // A floor line running from just behind the near plane (it gets
+        // clipped) to the far end of the grid: it lands on screen as one
+        // vertical column, and every row of it must be drawn.
+        let a = Vec3::new(0.0, -2.6, 4.9);
+        let b = Vec3::new(0.0, -2.6, -7.0);
+        c.draw_line_3d(a, b, [0, 0, 0], false);
+        let (_, sy_end, _) = c.project_cam(c.world_to_cam(b)).expect("far end visible");
+        let mut gaps = 0;
+        for y in (sy_end.ceil() as usize)..180 {
+            if c.fb[(y * 320 + 160) * 4..].starts_with(&c.bg_rgb) {
+                gaps += 1;
+            }
+        }
+        assert_eq!(gaps, 0, "near-clipped line has {gaps} undrawn rows on screen");
     }
 
     #[test]

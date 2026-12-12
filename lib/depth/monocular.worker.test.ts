@@ -112,4 +112,53 @@ describe("DepthAnythingV2Provider worker backend", () => {
     expect(w.terminated).toBe(true);
     p.stop();
   });
+
+  it("gives up with the reason after repeated inference failures instead of retrying behind \"live\"", async () => {
+    (globalThis as { Worker?: unknown }).Worker = FakeWorker;
+    const p = new DepthAnythingV2Provider();
+    const statuses: DepthStatus[] = [];
+    p.setStatusListener((s) => statuses.push(s));
+    void p.start({ readyState: 0 } as unknown as HTMLVideoElement);
+    await flush();
+    const w = FakeWorker.last!;
+    w.onmessage?.({ data: { type: "ready", device: "wasm", dtype: "q8" } });
+    await flush();
+    const fail = (): void =>
+      w.onmessage?.({
+        data: { type: "inferError", msg: "Unsupported input type: object" },
+      });
+    // A couple of failures (slow frame, busy GPU) are retried…
+    fail();
+    fail();
+    expect(p.status).toBe("live");
+    // …but a persistent one is reported, not looped on.
+    fail();
+    expect(p.status).toBe("error");
+    expect(p.detail).toBe("inference failed: Unsupported input type: object");
+    expect(w.terminated).toBe(true);
+    // The cursor falls back to the palm baseline: no stale map is sampled.
+    expect(p.sample(0.5, 0.5)).toBeNull();
+    p.stop();
+  });
+
+  it("forgets earlier failures once a map arrives", async () => {
+    (globalThis as { Worker?: unknown }).Worker = FakeWorker;
+    const p = new DepthAnythingV2Provider();
+    void p.start({ readyState: 0 } as unknown as HTMLVideoElement);
+    await flush();
+    const w = FakeWorker.last!;
+    w.onmessage?.({ data: { type: "ready", device: "wasm", dtype: "q8" } });
+    await flush();
+    const fail = (): void =>
+      w.onmessage?.({ data: { type: "inferError", msg: "boom" } });
+    fail();
+    fail();
+    w.onmessage?.({
+      data: { type: "map", data: new Float32Array([1]), w: 1, h: 1, median: 1, std: 1, ms: 5 },
+    });
+    fail();
+    fail();
+    expect(p.status).toBe("live");
+    p.stop();
+  });
 });

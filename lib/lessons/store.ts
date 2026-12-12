@@ -44,3 +44,13 @@ export function saveStep(p: Progress): void {
     localStorage.setItem(storageKey, JSON.stringify(progress));
   } catch {}
 }
+
+/** Forget a lesson's progress — a re-rolled template is a new attempt. */
+export function clearStep(lessonId: string): void {
+  try {
+    const progress = loadProgress();
+    if (!Object.hasOwn(progress, lessonId)) return;
+    delete progress[lessonId];
+    localStorage.setItem(storageKey, JSON.stringify(progress));
+  } catch {}
+}

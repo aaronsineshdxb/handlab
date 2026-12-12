@@ -64,7 +64,14 @@ export default function HandLabVR() {
         canvas: canvasRef.current,
         toast: toastRef.current,
         emit: setUi,
-        onFatal: (msg) => setFatal(msg),
+        // A fatal engine (lost WebGL context) is replaced by the fatal view:
+        // stop its loop and listeners now rather than at unmount.
+        onFatal: (msg) => {
+          engine?.dispose();
+          engine = null;
+          engineRef.current = null;
+          setFatal(msg);
+        },
       });
     } catch (err) {
       setFatal(err instanceof Error ? err.message : String(err));

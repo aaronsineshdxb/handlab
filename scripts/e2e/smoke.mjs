@@ -1,0 +1,385 @@
+/**
+ * HandLab end-to-end smoke: drives the built app in headless Chromium with a
+ * fake webcam and checks the behaviours that have no unit-level coverage: the
+ * camera lifecycle against a real getUserMedia stream, the fallback
+ * rasterizer's framebuffer, the lessons drawer against a hosted class, the
+ * three.js engine's tap-to-close and the touch layout.
+ *
+ * Prereqs:
+ *   - a running server (production preferred):  PORT=3100 npm start
+ *   - playwright chromium installed:            npx playwright install chromium
+ *
+ * Usage:
+ *   node scripts/e2e/smoke.mjs [part] [--url http://127.0.0.1:3100] [--out <dir>]
+ *     part             camera | lessons | webgl | touch | all (default: all)
+ *     --url            where the app is served
+ *     --out            where screenshots + results.json go (default: a new
+ *                      directory under the OS temp dir, printed at the end)
+ *
+ * Headless Chromium draws WebGL through SwiftShader, so the app picks its WASM
+ * fallback engine; the webgl part spoofs the renderer string to put the
+ * three.js engine on the same software GL. Frames are slow and slower still on
+ * a loaded machine, so the script waits for observable state wherever it can
+ * instead of sleeping.
+ */
+
+import { chromium } from "playwright";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+function arg(name, fallback) {
+  const i = process.argv.indexOf(`--${name}`);
+  return i >= 0 ? process.argv[i + 1] : fallback;
+}
+
+const ORIGIN = arg("url", "http://127.0.0.1:3100");
+const outDir = arg("out", null) ?? mkdtempSync(join(tmpdir(), "handlab-smoke-"));
+mkdirSync(outDir, { recursive: true });
+const OUT = join(outDir, ""); // trailing separator, so OUT + "name.png" works
+// The part is the only positional argument; skip the values of the flags.
+const part =
+  process.argv
+    .slice(2)
+    .filter((a, i, all) => !a.startsWith("--") && !/^--(url|out)$/.test(all[i - 1] ?? ""))[0] ??
+  "all";
+
+const results = [];
+const check = (name, ok, detail = "") => {
+  results.push({ name, ok });
+  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? "  — " + detail : ""}`);
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const browser = await chromium.launch({
+  headless: true,
+  args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
+});
+
+async function openPage(contextOpts = {}, initScript = null) {
+  const context = await browser.newContext(contextOpts);
+  const page = await context.newPage();
+  if (initScript) await page.addInitScript(initScript);
+  const pageErrors = [];
+  page.on("pageerror", (e) => pageErrors.push(String(e)));
+  await page.goto(ORIGIN + "/");
+  await page.waitForFunction(() => !!window.__lab, null, { timeout: 60000 });
+  return { context, page, pageErrors };
+}
+const camButton = (page) => page.locator("header.sc-header button.sc-btn").first();
+const camLabel = async (page) => (await camButton(page).textContent())?.trim();
+const hud = (page, id) => page.evaluate((i) => document.getElementById(i)?.textContent ?? null, id);
+// Resolve once the predicate holds; resolve anyway after the timeout so the
+// caller's check can report the state it actually found.
+const waitFor = (page, fn, timeout) =>
+  page.waitForFunction(fn, null, { timeout, polling: 100 }).catch(() => {});
+
+/* ---------------- fallback engine: rendering + camera ---------------- */
+if (part === "all" || part === "camera") {
+  // This MacBook-like viewport at 2x used to clamp to 1890x1080: 13% stretched.
+  const { context, page, pageErrors } = await openPage({ viewport: { width: 1512, height: 982 }, deviceScaleFactor: 2 });
+  // The rasterizer loads after the engine; wait for it to size its framebuffer.
+  await page.waitForFunction(() => !!window.__lab?.engine?.sw3d, null, { timeout: 60000 });
+  await sleep(700);
+  const engine = await page.evaluate(() => ({
+    fallback: !!(window.__lab.engine && "sw3d" in window.__lab.engine),
+    size: [window.__lab.engine.sw3d?.width, window.__lab.engine.sw3d?.height],
+    viewport: [innerWidth, innerHeight],
+  }));
+  check("fallback engine is selected under SwiftShader", engine.fallback);
+  check("rasterizer framebuffer keeps the viewport aspect on a non-16:9 HiDPI screen (was 1890x1080)",
+    Math.abs(engine.size[0] / engine.size[1] - engine.viewport[0] / engine.viewport[1]) < 0.01,
+    `${engine.size.join("x")} for ${engine.viewport.join("x")}`);
+
+  // One of each formerly inside-out solid, plus a cube for reference.
+  await page.evaluate(() => {
+    const at = (s, x, y, k = 2.2) => ({ s, c: "#2563eb", p: [x, y, 0], r: [0, 0, 0], k: [k, k, k] });
+    window.__lab.engine.importScene({
+      version: 1,
+      objects: [at("cube", -3.6, 0), at("sphere", -1.2, 0), at("dome", 1.2, 0), at("torus", 3.6, 0)],
+      chains: [],
+    });
+  });
+  await sleep(800);
+  await page.screenshot({ path: OUT + "e2e-fallback-shapes.png" });
+  const exported = await page.evaluate(() => window.__lab.engine.exportScene().objects.map((o) => o.k));
+  check("exported scale is uniform on all three axes", exported.every((k) => k[0] === k[1] && k[1] === k[2]), JSON.stringify(exported[0]));
+
+  // Camera: first start.
+  await camButton(page).click({ force: true });
+  await page.waitForFunction(
+    () => document.querySelector("header.sc-header button.sc-btn")?.textContent?.trim() === "Restart camera",
+    null, { timeout: 90000 });
+  await sleep(2500);
+  const tModel1 = await hud(page, "t-model");
+  const fps1 = await hud(page, "t-fps");
+  check("camera goes live", (await hud(page, "t-hand")) !== null && /live/.test(tModel1 ?? ""), `${tModel1}`);
+
+  // Restart: fps must not double (a second hand loop used to stack per restart).
+  await camButton(page).click({ force: true });
+  await page.waitForFunction(
+    () => document.querySelector("header.sc-header button.sc-btn")?.textContent?.trim() === "Restart camera",
+    null, { timeout: 90000 });
+  await sleep(2500);
+  const fps2 = await hud(page, "t-fps");
+  const num = (s) => Number((s ?? "").match(/([\d.]+)/)?.[1] ?? NaN);
+  check("HUD frame rate is unchanged after a restart", Math.abs(num(fps1) - num(fps2)) <= Math.max(3, 0.25 * num(fps1)),
+    `${fps1} -> ${fps2}`);
+
+  // A failed restart must keep the working stream (deny the camera first).
+  // CDP's Browser.setPermission does not reach a page under the fake-camera
+  // flags, so the denial is injected into getUserMedia itself.
+  await page.evaluate(() => {
+    const orig = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = (c) =>
+      window.__denyCamera ? Promise.reject(new DOMException("Permission denied", "NotAllowedError")) : orig(c);
+    window.__denyCamera = true;
+  });
+  await camButton(page).click({ force: true });
+  await page.waitForFunction(() => /keeping previous stream/.test(document.getElementById("toast")?.textContent ?? ""), null, { timeout: 60000 });
+  const toast = await hud(page, "toast");
+  await sleep(600);
+  // The old code said "keeping previous stream" after stopping it: verify the
+  // stream itself is still live and its frames still advance.
+  const live = await page.evaluate(() => new Promise((res) => {
+    const v = document.querySelector("video");
+    const t0 = v.currentTime;
+    setTimeout(() => res({ track: v.srcObject?.getTracks()[0]?.readyState ?? "none", advanced: v.currentTime > t0 + 0.2 }), 900);
+  }));
+  check("a failed restart keeps the previous stream really running", live.track === "live" && live.advanced && (await camLabel(page)) === "Restart camera",
+    JSON.stringify(live) + " " + toast);
+  await page.evaluate(() => { window.__denyCamera = false; });
+
+  // A track that ends on its own (camera unplugged, privacy switch) must be noticed.
+  await page.evaluate(() => {
+    document.querySelector("video").srcObject.getVideoTracks()[0].dispatchEvent(new Event("ended"));
+  });
+  await waitFor(
+    page,
+    () => document.querySelector("header.sc-header button.sc-btn")?.textContent?.trim() === "Enable hand tracking" &&
+      /mouse fallback/.test(document.getElementById("t-model")?.textContent ?? ""),
+    15000,
+  );
+  check("an ended camera track returns input to the mouse", (await camLabel(page)) === "Enable hand tracking" &&
+    /mouse fallback/.test((await hud(page, "t-model")) ?? ""), `${await camLabel(page)} / ${await hud(page, "t-model")}`);
+
+  // An impatient double-click must not cancel its own start.
+  // From a fresh page so the camera is idle (the old code stayed "live" above).
+  await page.reload();
+  await page.waitForFunction(() => !!window.__lab?.engine?.sw3d, null, { timeout: 60000 });
+  await sleep(500);
+  // Like a person: far enough apart for the label to have become "Cancel".
+  // Clicked from inside the page: an awaited DevTools click only returns once
+  // the page has processed it, so on a loaded machine the second click reached
+  // the button well past the 500 ms after which it counts as a deliberate Cancel.
+  await page.evaluate(() => {
+    const btn = document.querySelector("header.sc-header button.sc-btn");
+    btn.click();
+    setTimeout(() => btn.click(), 150);
+  });
+  await waitFor(
+    page,
+    () => document.querySelector("header.sc-header button.sc-btn")?.textContent?.trim() === "Restart camera" &&
+      /live/.test(document.getElementById("t-model")?.textContent ?? ""),
+    90000,
+  );
+  check("a double-click on Enable hand tracking does not cancel its own start", (await camLabel(page)) === "Restart camera" && /live/.test((await hud(page, "t-model")) ?? ""),
+    `${await camLabel(page)} / ${await hud(page, "t-model")}`);
+
+  check("no uncaught page errors (fallback run)", pageErrors.length === 0, pageErrors.join(" | "));
+  await context.close();
+}
+
+/* ---------------- lessons drawer with a real class ---------------- */
+if (part === "all" || part === "lessons") {
+  const lesson = {
+    id: "smoke-lesson", title: "Smoke Lesson", level: "intro", objectives: ["o"],
+    steps: [
+      { id: "s1", title: "Step one", prompt: "p1", level: "intro", checks: [] },
+      { id: "s2", title: "Step two", prompt: "p2", level: "intro", hint: "It is the second one.",
+        checks: [{ kind: "quiz", question: "Pick the right one", options: ["wrong", "right"], answer: 1 }] },
+      { id: "s3", title: "Step three", prompt: "p3", level: "intro",
+        checks: [{ kind: "place-count", shape: "cube", count: 1 }] },
+    ],
+  };
+  const hosted = await (await fetch(ORIGIN + "/api/class/host", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ lesson }),
+  })).json();
+  const roster = async () => {
+    const s = await (await fetch(`${ORIGIN}/api/class/state?code=${hosted.code}`, { headers: { "x-host-token": hosted.token } })).json();
+    return { step: s.students[0]?.progress?.["smoke-lesson"] ?? null, n: s.students.length };
+  };
+  // Progress is uploaded after the answer, so poll the roster for it.
+  const rosterUntil = async (pred, timeoutMs = 20000) => {
+    const t0 = Date.now();
+    for (;;) {
+      const r = await roster();
+      if (pred(r) || Date.now() - t0 > timeoutMs) return r;
+      await sleep(250);
+    }
+  };
+
+  try {
+    const { context, page, pageErrors } = await openPage({ viewport: { width: 1280, height: 720 } });
+    const rail = 'nav.sc-rail button[aria-controls="sc-drawer-lessons"]';
+    const joined = () => page.waitForFunction(() => document.querySelector("#sc-drawer-lessons .class-card__code")?.textContent?.length === 5, null, { timeout: 15000 });
+    const openLessons = async () => {
+      await page.click(rail, { force: true });
+      await page.waitForSelector("#sc-drawer-lessons .lesson-panel", { timeout: 10000 });
+      await sleep(400);
+    };
+    const closeLessons = async () => {
+      await page.keyboard.press("Escape");
+      await page.waitForSelector("#sc-drawer-lessons", { state: "detached", timeout: 10000 });
+      await sleep(300);
+    };
+    const panelText = async () => (await page.textContent("#sc-drawer-lessons .lesson-panel")) ?? "";
+
+    await openLessons();
+    await page.fill('input[aria-label="Class code"]', hosted.code);
+    await page.fill('input[aria-label="Your name"]', "Smoke");
+    await page.click('#sc-drawer-lessons button:has-text("Join")');
+    await joined();
+    await sleep(600);
+    check("joining a class starts the assigned lesson at step 1", /Step 1[\s\S]*Step one/.test(await panelText()), (await panelText()).match(/Step \d+/)?.[0]);
+
+    // Step 2: a wrong answer reveals the hint, which must reach the roster.
+    await page.click('#sc-drawer-lessons button:has-text("Next")');
+    await sleep(300);
+    await page.click('#sc-drawer-lessons button:has-text("wrong")');
+    let r = await rosterUntil((r) => r.step?.hintsUsed === 1);
+    check("a wrong answer counts as a revealed hint on the roster", r.step?.hintsUsed === 1, JSON.stringify(r.step));
+    await page.click('#sc-drawer-lessons button:has-text("right")');
+    r = await rosterUntil((r) => r.step?.stepIdx === 1 && r.step?.done === false);
+    check("an answered intermediate step is recorded but not done", r.step?.stepIdx === 1 && r.step?.done === false && Math.abs(r.step?.score - 2 / 3) < 1e-6, JSON.stringify(r.step));
+
+    // Step 3: a scene-only step records once its check passes.
+    await page.click('#sc-drawer-lessons button:has-text("Next")');
+    await sleep(300);
+    const before = (await roster()).step;
+    await closeLessons();
+    await page.keyboard.press("1"); // cube
+    await sleep(200);
+    const cubeByKey = await page.evaluate(() => /^Cube/i.test(document.querySelector(".sc-params")?.textContent ?? ""));
+    check("number keys select shapes on the fallback engine", cubeByKey);
+    if (!cubeByKey) await page.evaluate(() => window.__lab.engine.setShape("cube"));
+    await page.mouse.move(640, 300);
+    await page.keyboard.press("p"); // place at the cursor
+    r = await rosterUntil((r) => r.step?.stepIdx === 2 && r.step?.done === true);
+    check("a scene-only step is recorded when its check passes", r.step?.stepIdx === 2 && r.step?.done === true && r.step?.score === 1,
+      `before ${JSON.stringify(before)} after ${JSON.stringify(r.step)}`);
+
+    // Re-opening the drawer must not throw the student back to step 1.
+    await openLessons();
+    await joined();
+    await page.click('#sc-drawer-lessons button:has-text("Back")');
+    await sleep(300);
+    const onStep = /Step 2[\s\S]*Step two/.test(await panelText());
+    // Browse tab: Courses, then close + reopen.
+    const tabs = page.locator('#sc-drawer-lessons [aria-label="Browse mode"] button');
+    await tabs.nth(1).click();
+    await sleep(200);
+    await closeLessons();
+    await openLessons();
+    await joined();
+    await sleep(600); // let the mount re-join land: it used to restart the lesson
+    const stillStep2 = /Step 2[\s\S]*Step two/.test(await panelText());
+    const coursesKept = (await tabs.nth(1).getAttribute("aria-pressed")) === "true";
+    check("re-opening the drawer keeps the student on their step", onStep && stillStep2);
+    check("re-opening the drawer keeps the Courses tab", coursesKept);
+
+    const local = await page.evaluate(() => JSON.parse(localStorage.getItem("handlab.progress.v1") ?? "{}")["smoke-lesson"]);
+    check("local progress record is lesson-level", local?.done === true && local?.stepIdx === 2 && local?.score === 1, JSON.stringify(local));
+    check("no uncaught page errors (lessons run)", pageErrors.length === 0, pageErrors.join(" | "));
+    await context.close();
+  } finally {
+    // Never leave the smoke class on the server, even when a check throws.
+    await fetch(ORIGIN + "/api/class/close", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: hosted.code, token: hosted.token }) });
+  }
+}
+
+/* ---------------- three.js engine on SwiftShader: tap-to-close ---------------- */
+if (part === "all" || part === "webgl") {
+  const spoof = () => {
+    for (const K of [WebGLRenderingContext, WebGL2RenderingContext]) {
+      const orig = K.prototype.getParameter;
+      K.prototype.getParameter = function (p) {
+        if (p === 37445) return "ANGLE (NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0)";
+        if (p === 37446) return "Google Inc.";
+        return orig.call(this, p);
+      };
+    }
+  };
+  const { context, page, pageErrors } = await openPage({ viewport: { width: 1280, height: 720 } }, spoof);
+  await page.waitForFunction(() => !!window.__lab && !window.__lab.engine, null, { timeout: 60000 });
+  check("WebGL engine runs when the renderer string is not software", true);
+  await page.keyboard.press("l");
+  await sleep(300);
+  // Well outside the 1-unit grab radius of the hero solid at the centre (~119px/unit).
+  const pts = [[330, 520], [950, 520], [640, 120]];
+  console.log("INFO  after L:", await hud(page, "toast"));
+  // The cursor eases toward the pointer, so wait until it has actually arrived
+  // before pressing. A fixed sleep flakes when the machine is loaded: the
+  // engine clamps dt to 50 ms, so slow frames close less distance per second.
+  const tap = async (x, y) => {
+    await page.mouse.move(x, y);
+    await page.waitForFunction(() => {
+      const l = window.__lab;
+      return l.cursor.position.distanceTo(l.target) < 0.01;
+    }, null, { timeout: 45000, polling: 100 });
+    // Press and release inside the page. Through the DevTools protocol the
+    // release is only sent once the page has processed the press, so on a
+    // loaded machine an 80 ms press reached the engine as a 400 ms one, which
+    // is a long press, not a tap.
+    await page.evaluate(() => {
+      const canvas = document.getElementById("scene");
+      const init = { bubbles: true, cancelable: true, button: 0, pointerId: 1, pointerType: "mouse", isPrimary: true };
+      canvas.dispatchEvent(new PointerEvent("pointerdown", { ...init, buttons: 1 }));
+      canvas.dispatchEvent(new PointerEvent("pointerup", { ...init, buttons: 0 }));
+    });
+    await sleep(250);
+  };
+  for (const [x, y] of pts) await tap(x, y);
+  let chains = await page.evaluate(() => window.__lab.polylines.map((p) => p.pts.length));
+  check("three taps draw a three-point chain", chains.length === 1 && chains[0] === 3, JSON.stringify(chains));
+  await tap(pts[0][0], pts[0][1]);
+  const toast = await hud(page, "toast");
+  chains = await page.evaluate(() => window.__lab.polylines.map((p) => p.pts.length));
+  check("tapping the first point closes the loop", /loop closed/.test(toast ?? "") && chains[0] === 4, `${toast} / chain length ${chains[0]}`);
+  check("no uncaught page errors (WebGL run)", pageErrors.length === 0, pageErrors.join(" | "));
+  await context.close();
+}
+
+/* ---------------- touch layout: preview vs dimension pill ---------------- */
+if (part === "all" || part === "touch") {
+  const { context, page } = await openPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+  const coarse = await page.evaluate(() => matchMedia("(pointer: coarse)").matches);
+  const toggle = page.locator('nav.sc-rail button[aria-pressed]').first();
+  await toggle.click({ force: true });
+  // The dock eases into place, so read the layout once it has stopped moving.
+  const measure = () => page.evaluate(() => {
+    const r = (sel) => { const b = document.querySelector(sel)?.getBoundingClientRect(); return b ? [Math.round(b.left), Math.round(b.top), Math.round(b.right), Math.round(b.bottom)] : null; };
+    return { dock: r("#video-dock"), params: r(".sc-params"), open: !document.querySelector("#video-dock")?.classList.contains("is-collapsed") };
+  });
+  let rects = await measure();
+  for (let i = 0; i < 40; i++) {
+    await sleep(250);
+    const next = await measure();
+    if (JSON.stringify(next) === JSON.stringify(rects)) break;
+    rects = next;
+  }
+  const [dx0, dy0, dx1, dy1] = rects.dock ?? [];
+  const [px0, py0, px1, py1] = rects.params ?? [];
+  const overlap = rects.dock && rects.params && dx0 < px1 && dx1 > px0 && dy0 < py1 && dy1 > py0;
+  console.log(`INFO  coarse pointer: ${coarse}; dock ${rects.dock} params ${rects.params} preview open: ${rects.open}`);
+  check("touch layout: the camera preview does not cover the dimension pill", rects.open && coarse ? !overlap : true, JSON.stringify(rects));
+  await page.screenshot({ path: OUT + "e2e-touch.png" });
+  await context.close();
+}
+
+await browser.close();
+const failed = results.filter((r) => !r.ok);
+writeFileSync(OUT + "results.json", JSON.stringify(results, null, 2));
+console.log(`\n${results.length - failed.length}/${results.length} checks passed`);
+console.log(`screenshots + results.json: ${OUT}`);
+process.exit(failed.length ? 1 : 0);

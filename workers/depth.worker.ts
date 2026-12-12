@@ -15,6 +15,7 @@
  *   worker → main   { type: "ready", device, dtype }
  *                   { type: "map", data, w, h, median, std, ms }
  *                   { type: "error", msg }  (init failure)
+ *                   { type: "inferError", msg }  (one inference failed)
  *
  * Capability probing (WebGPU, wasm SIMD, dtype choice) happens in the worker
  * — navigator.gpu and WebAssembly exist in dedicated worker scope — so the
@@ -30,7 +31,7 @@ import {
   ORT_WASM_PATHS,
   supportsWasmSimd,
 } from "../lib/depth/config";
-import { mapDistribution } from "../lib/depth/fusion";
+import { inferDepth, type DepthEstimator } from "../lib/depth/inferFrame";
 
 interface ReadyMsg {
   type: "ready";
@@ -43,6 +44,9 @@ interface ErrorMsg {
 }
 interface InferErrorMsg {
   type: "inferError";
+  /** Why it failed — the provider gives up after repeated failures and
+   *  shows this, so a broken inference is never a silent retry loop. */
+  msg: string;
 }
 interface MapMsg {
   type: "map";
@@ -66,12 +70,6 @@ const ctx = self as unknown as {
   onmessage: ((e: MessageEvent<InMsg>) => void) | null;
   postMessage: (msg: OutMsg, transfer?: Transferable[]) => void;
 };
-
-type DepthEstimator = (
-  input: ImageBitmap,
-) => Promise<{
-  predicted_depth: { data: Float32Array | ArrayLike<number>; dims: number[] };
-}>;
 
 let estimator: DepthEstimator | null = null;
 
@@ -148,38 +146,31 @@ async function infer(msg: InferInMsg): Promise<void> {
   const est = estimator;
   if (!est) {
     msg.bitmap.close();
-    ctx.postMessage({ type: "inferError" });
+    ctx.postMessage({ type: "inferError", msg: "depth model not ready" });
     return;
   }
   const t0 = performance.now();
   try {
-    const out = await est(msg.bitmap);
-    const dims = out.predicted_depth.dims; // [H, W]
-    const H = dims[0];
-    const W = dims[1];
-    const src = out.predicted_depth.data;
-    const data =
-      src instanceof Float32Array &&
-      src.byteOffset === 0 &&
-      src.byteLength === src.buffer.byteLength
-        ? src
-        : Float32Array.from(src);
-    // Median/std once per inference so the 30Hz sample() never re-sorts.
-    const { median, std } = mapDistribution(data, W, H);
+    // Transformers.js cannot read an ImageBitmap: inferDepth decodes the
+    // frame onto an OffscreenCanvas the pipeline accepts.
+    const { data, w, h, median, std } = await inferDepth(est, msg.bitmap);
     ctx.postMessage(
       {
         type: "map",
         data,
-        w: W,
-        h: H,
+        w,
+        h,
         median,
         std,
         ms: performance.now() - t0,
       },
       [data.buffer],
     );
-  } catch {
-    ctx.postMessage({ type: "inferError" });
+  } catch (err) {
+    ctx.postMessage({
+      type: "inferError",
+      msg: err instanceof Error ? err.message : String(err),
+    });
   } finally {
     msg.bitmap.close();
   }

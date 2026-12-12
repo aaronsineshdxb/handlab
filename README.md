@@ -119,7 +119,7 @@ preview; the preview opens automatically after webcam permission succeeds.
 | Pinch hold | Grab + drag objects or line vertices in 3D |
 | Fist (hold 0.6s) | Delete hovered object |
 | Two-hand pinch + spread/close | Pinch both hands, spread to enlarge / close to shrink shape |
-| Mouse move / wheel | Move on view plane (wheel zoom disabled) |
+| Mouse move / wheel | Move on view plane / scroll zooms the camera (drag orbits) |
 | `1–0` | Select shape (first 10 shapes) |
 | `⇧Shift`+`1–5` | Select shapes 11–15 (prism, pyramid, dome, hexPrism, triPrism) |
 | `L` | Line mode |
@@ -164,9 +164,11 @@ The toolbar's SCENE section:
 
 ## Notes
 
-- Depth AI (off by default — `depth v2` in the drawer starts it): Depth Anything V2 (`onnx-community/depth-anything-v2-small`,
-  via `@huggingface/transformers`) runs monocular depth estimation at ~1.4fps
-  on a 256px crop in a background loop. Weights are vendored under
+- Depth AI (on by default — it starts the first time the webcam goes live):
+  Depth Anything V2 (`onnx-community/depth-anything-v2-small`,
+  via `@huggingface/transformers`) runs monocular depth estimation in a
+  dedicated worker on a 192px crop (up to ~8fps on WebGPU). Weights are
+  vendored under
   `/public/models/onnx-community/depth-anything-v2-small`, so there is no
   Hugging Face download: it works offline and `connect-src` is `'self'` only.
   The device picks ~50MB via WebGPU (fp16) or ~27MB on the WASM fallback (q8).
@@ -183,15 +185,15 @@ The toolbar's SCENE section:
   `cp node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.asyncify.* public/ort/`.
   The runtime is 26.9MB raw and ~6.6MB gzipped; `scripts/compress-assets.mjs`
   writes the gzip sibling under `/ort/gz/`, which `next.config.ts` serves with
-  `Content-Encoding: gzip` (the browser decodes it transparently), so enabling
-  depth AI pulls ~20MB less. The worker probes the sibling once and falls back
-  to the plain file when it is missing.
+  `Content-Encoding: gzip` (the browser decodes it transparently), so depth AI
+  pulls ~20MB less. The worker probes the sibling once and falls back to the
+  plain file when it is missing.
   The
   fingertip z-score delta vs its anchor is fused 55/45 (monocular-weighted)
   with the palm-size baseline; stale/low-confidence neural samples are
   ignored, so worst case is pure palm baseline. Inference pauses while the
-  tab is hidden. It loads only when you enable it — the palm-size baseline
-  runs alone otherwise.
+  tab is hidden, and the palm-size baseline drives depth until the model is
+  ready.
   Unavailable in 2D fallback mode.
 - Cursor depth: push your hand toward the camera (palm-size delta) or raise /
   lower a second un-pinched hand as a depth slider — in both engines. The 2D

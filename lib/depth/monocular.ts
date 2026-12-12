@@ -2,7 +2,6 @@ import {
   MONO_GAIN,
   clampDepth,
   freshness,
-  mapDistribution,
   sampleTip,
   tipZ,
 } from "./fusion";
@@ -15,6 +14,7 @@ import {
   ORT_WASM_PATHS,
   supportsWasmSimd,
 } from "./config";
+import { packDepth, type DepthEstimator } from "./inferFrame";
 import type { DepthProvider, DepthSample } from "./types";
 import {
   isConstrainedDevice,
@@ -49,6 +49,10 @@ export {
 const INFER_W = 192;
 const MIN_INTERVAL_MS = 120; // ~8.3fps cap on fast WebGPU; 0ms idle gap on slower WASM
 const IDLE_RETRY_MS = 120; // retry cadence while paused or waiting for video frames
+// Consecutive failed inferences tolerated before depth reports "error". A
+// persistent failure used to retry at IDLE_RETRY_MS forever behind a "live"
+// status, so a worker whose every inference threw looked healthy.
+const MAX_INFER_ERRORS = 3;
 
 async function hasWebGPU(): Promise<boolean> {
   const gpu = (
@@ -68,7 +72,7 @@ export type DepthStatus = "off" | "loading" | "live" | "error";
 type WorkerOutMsg =
   | { type: "ready"; device: "webgpu" | "wasm"; dtype: DepthDtype }
   | { type: "error"; msg: string }
-  | { type: "inferError" }
+  | { type: "inferError"; msg: string }
   | {
       type: "map";
       data: Float32Array;
@@ -87,12 +91,6 @@ interface DepthMap {
   median: number;
   std: number;
 }
-
-type DepthEstimator = (
-  input: HTMLCanvasElement,
-) => Promise<{
-  predicted_depth: { data: Float32Array | ArrayLike<number>; dims: number[] };
-}>;
 
 export class DepthAnythingV2Provider implements DepthProvider {
   readonly id = "monocular" as const;
@@ -117,6 +115,7 @@ export class DepthAnythingV2Provider implements DepthProvider {
   private scratch: HTMLCanvasElement | null = null;
   private scratchCtx: CanvasRenderingContext2D | null = null;
   private infers = 0;
+  private inferErrors = 0;
   private fpsT0 = 0;
   private onStatus: ((s: DepthStatus, detail: string) => void) | null = null;
   private worker: Worker | null = null;
@@ -202,15 +201,36 @@ export class DepthAnythingV2Provider implements DepthProvider {
     });
   }
 
+  /**
+   * One inference failed. Returns false once the failures are persistent: the
+   * provider then stops and reports "error" with the reason, and the cursor
+   * falls back to the palm-size depth baseline (sample() returns null).
+   */
+  private onInferFailed(err: unknown): boolean {
+    if (++this.inferErrors < MAX_INFER_ERRORS) return true;
+    this.running = false;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = undefined;
+    this.worker?.terminate();
+    this.worker = null;
+    this.estimator = null;
+    this.map = null;
+    this.resetAnchor();
+    const msg = err instanceof Error ? err.message : String(err);
+    this.setStatus("error", `inference failed: ${msg}`.slice(0, 120));
+    return false;
+  }
+
   private onWorkerMsg(e: MessageEvent): void {
     const m = e.data as WorkerOutMsg;
     if (m.type === "inferError") {
       this.inFlight = false;
-      this.scheduleNext(IDLE_RETRY_MS);
+      if (this.onInferFailed(new Error(m.msg))) this.scheduleNext(IDLE_RETRY_MS);
       return;
     }
     if (m.type !== "map") return;
     this.inFlight = false;
+    this.inferErrors = 0;
     const now = performance.now();
     this.map = {
       data: m.data,
@@ -298,8 +318,9 @@ export class DepthAnythingV2Provider implements DepthProvider {
     let dispatchedToWorker = false;
     try {
       dispatchedToWorker = await this.inferOnce();
-    } catch {
+    } catch (err) {
       this.inFlight = false;
+      if (!this.onInferFailed(err)) return;
     }
     if (!this.running) return;
     if (!dispatchedToWorker) {
@@ -353,26 +374,12 @@ export class DepthAnythingV2Provider implements DepthProvider {
     if (!est) return false;
     this.inFlight = true;
     try {
-      const out = await est(this.scratch);
-      const dims = out.predicted_depth.dims; // [H, W]
-      const H = dims[0];
-      const W = dims[1];
-      const src = out.predicted_depth.data;
-      const data = src instanceof Float32Array ? src : Float32Array.from(src);
-      const { median, std } = mapDistribution(data, W, H);
-      const now = performance.now();
-      this.map = {
-        data,
-        w: W,
-        h: H,
-        t: now,
-        median,
-        std,
-      };
+      this.map = { ...packDepth(await est(this.scratch)), t: performance.now() };
+      this.inferErrors = 0;
       this.infers++;
-      if (this.infers % 8 === 1) this.fpsT0 = now;
+      if (this.infers % 8 === 1) this.fpsT0 = this.map.t;
       else if (this.infers % 8 === 0 && this.fpsT0 > 0)
-        this.fps = 8000 / Math.max(1, now - this.fpsT0);
+        this.fps = 8000 / Math.max(1, this.map.t - this.fpsT0);
     } finally {
       this.inFlight = false;
     }
@@ -415,6 +422,7 @@ export class DepthAnythingV2Provider implements DepthProvider {
   stop(): void {
     this.running = false;
     this.inFlight = false;
+    this.inferErrors = 0;
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
     this.estimator = null;

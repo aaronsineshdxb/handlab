@@ -880,8 +880,11 @@
   .solid-math {
     bottom: calc(158px + env(safe-area-inset-bottom, 0px));
   }
+  /* Touch targets make the .sc-params pill ~75px tall (64px + 75px from the
+     bottom), so the 74px offset painted the preview over its name and first
+     slider. Sit just above it, like the fine-pointer rule above. */
   .video-dock.sc-viddock {
-    bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(146px + env(safe-area-inset-bottom, 0px));
   }
 }
 
@@ -1009,6 +1012,10 @@
   margin: 0;
   font-size: 12px;
   color: var(--color-bad);
+}
+/* The joined card is a wrapping row: the message takes its own line. */
+.class-card--joined .class-card__error {
+  flex-basis: 100%;
 }
 
 /* ---------- courses (#10): playlist cards in the lessons drawer ---------- */

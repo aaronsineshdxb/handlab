@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   MODEL_URL,
   SIMD_PROBE,
@@ -59,5 +59,19 @@ describe("hand asset prefetch", () => {
       handAssetUrls(WebAssembly.validate(SIMD_PROBE), true),
     );
     expect(JSON.stringify(fetched)).toContain("/wasm/gz/");
+  });
+
+  it("asks to run within a few seconds even if the browser is never idle", () => {
+    resetGzProbe();
+    const ric = vi.fn();
+    vi.stubGlobal("window", { requestIdleCallback: ric });
+    try {
+      prefetchHandAssets((() =>
+        Promise.resolve({ ok: false })) as unknown as typeof fetch);
+      expect(ric).toHaveBeenCalledTimes(1);
+      expect(ric.mock.calls[0]![1]).toEqual({ timeout: 3000 });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

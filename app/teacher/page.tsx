@@ -43,6 +43,9 @@ export default function TeacherPage() {
   const [ended, setEnded] = useState(false);
 
   const code = hosting?.code ?? "";
+  // "localhost" resolves to each student's own device: a teacher who opened
+  // the desk through it would copy an address nobody else can reach.
+  const loopbackUrl = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?\/?$/.test(joinUrl);
 
   // The desk can bind from localStorage after a reload (mid-class refresh),
   // so the join URL is derived here rather than only when Host is pressed.
@@ -59,6 +62,9 @@ export default function TeacherPage() {
         .then((s) => {
           if (cancelled) return;
           setState(s);
+          // A poll that succeeds again clears an earlier failure: one Wi-Fi
+          // blip used to leave its error on screen for the rest of the class.
+          setError(null);
           if (s.closed) setEnded(true);
         })
         .catch((err: unknown) => {
@@ -243,10 +249,20 @@ export default function TeacherPage() {
             </div>
             <div className="teacher-join__linkbox">
               <span className="teacher-card__label">Students join here</span>
-              <code className="teacher-url">{joinUrl}</code>
-              <button type="button" className="btn ghost" onClick={() => void copyJoinLink()}>
-                {copied ? "Copied" : "Copy link"}
-              </button>
+              {loopbackUrl ? (
+                <p className="teacher-note">
+                  Students can&apos;t reach a localhost address. Open this desk at
+                  this computer&apos;s network address instead
+                  (http://192.168.x.x:3000) and copy that link.
+                </p>
+              ) : (
+                <>
+                  <code className="teacher-url">{joinUrl}</code>
+                  <button type="button" className="btn ghost" onClick={() => void copyJoinLink()}>
+                    {copied ? "Copied" : "Copy link"}
+                  </button>
+                </>
+              )}
             </div>
           </div>
           <p className="teacher-note">
@@ -303,7 +319,12 @@ export default function TeacherPage() {
               type="button"
               className="btn ghost"
               onClick={() => {
-                localStorage.removeItem(HOSTING_KEY);
+                // Unbinding must work with site data blocked too.
+                try {
+                  localStorage.removeItem(HOSTING_KEY);
+                } catch {
+                  /* nothing persisted to remove */
+                }
                 setHosting(null);
                 setState(null);
                 setEnded(false);

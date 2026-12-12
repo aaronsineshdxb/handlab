@@ -63,6 +63,9 @@ export const MAX_STUDENTS = 60;
  *  the session file without bound (and every later write re-reads and
  *  rewrites the whole file). */
 export const MAX_PROGRESS_ENTRIES = 50;
+/** Ceilings for the counts a student's progress upload may carry. */
+export const MAX_PROGRESS_STEP = 10_000;
+export const MAX_HINTS = 10_000;
 /** Session files on disk at once (live + closed records awaiting TTL sweep);
  *  caps disk use since POST /api/class/host needs no auth. */
 export const MAX_SESSIONS = 100;

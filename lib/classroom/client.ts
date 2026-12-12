@@ -92,7 +92,9 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
       data && typeof data === "object" && "error" in data
         ? String((data as { error: unknown }).error)
         : `request failed (${res.status})`;
-    throw new Error(message);
+    // Status attached so callers can tell a definitive answer (404 unknown,
+    // 410 ended) from a network blip.
+    throw Object.assign(new Error(message), { status: res.status });
   }
   return data as T;
 }
@@ -138,7 +140,7 @@ export async function fetchClassState(
       data && typeof data === "object" && "error" in data
         ? String((data as { error: unknown }).error)
         : `request failed (${res.status})`;
-    throw new Error(message);
+    throw Object.assign(new Error(message), { status: res.status });
   }
   return data as ClassState;
 }

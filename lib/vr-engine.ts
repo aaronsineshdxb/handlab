@@ -53,6 +53,28 @@ export const VR_SHAPES: VrShapeName[] = [
   "capsule",
 ];
 
+/** Desktop solids the headset has no geometry for, and the nearest one it
+ *  does. Both labs share one scene format, and rejecting the whole file — as
+ *  this used to — lost a student's scene over a rectangular prism. */
+const VR_SHAPE_FALLBACK: Record<string, VrShapeName> = {
+  prism: "cube",
+  pyramid: "cone",
+  dome: "sphere",
+  hexPrism: "cylinder",
+  triPrism: "cylinder",
+};
+
+const vrShapeFor = (s: unknown): VrShapeName | null =>
+  VR_SHAPES.includes(s as VrShapeName)
+    ? (s as VrShapeName)
+    : Object.hasOwn(VR_SHAPE_FALLBACK, s as string)
+      ? VR_SHAPE_FALLBACK[s as string]
+      : null;
+
+/** Frames a hand may go unposed before its pinch is released: one dropped
+ *  pose (tracking jitter) must not drop a held object. */
+const HAND_LOST_FRAMES = 4;
+
 export type VrXrState = "ready" | "presenting" | "unsupported";
 
 export interface VrUiState {
@@ -154,6 +176,10 @@ export class VRHandLabEngine {
   private lasers: THREE.Line[] = [];
   private hands: THREE.Group[] = [];
   private handPinched = [false, false];
+  /** Per slot: its input source is a hand right now, and how long its joints
+   *  have gone unposed. three reuses a slot for whichever source is active. */
+  private slotIsHand = [false, false];
+  private handLost = [0, 0];
   private rayLength = [3, 3];
   private presenting = false;
 
@@ -381,7 +407,12 @@ export class VRHandLabEngine {
       this.rig.add(grip);
       this.controllerGrips.push(grip);
 
-      const hand = this.renderer.xr.getHand(i) as THREE.Group;
+      // "connected" / "disconnected" are XR events three types loosely.
+      type HandGroup = THREE.Group & {
+        addEventListener(type: string, listener: (e: { data?: XRInputSource }) => void): void;
+        removeEventListener(type: string, listener: (e: { data?: XRInputSource }) => void): void;
+      };
+      const hand = this.renderer.xr.getHand(i) as HandGroup;
       try {
         const factory = new XRHandModelFactory();
         // three's default hand profile path is a jsdelivr CDN URL, which this
@@ -396,6 +427,20 @@ export class VRHandLabEngine {
       }
       this.rig.add(hand);
       this.hands.push(hand);
+      // A hand group keeps its last joint transforms when its slot stops
+      // being a hand, so remember what the slot currently holds.
+      const onHandConnected = (e: { data?: XRInputSource }): void => {
+        this.slotIsHand[idx] = !!e.data?.hand;
+      };
+      const onHandDisconnected = (): void => {
+        this.slotIsHand[idx] = false;
+      };
+      hand.addEventListener("connected", onHandConnected);
+      hand.addEventListener("disconnected", onHandDisconnected);
+      this.controllerCleanups.push(() => {
+        hand.removeEventListener("connected", onHandConnected);
+        hand.removeEventListener("disconnected", onHandDisconnected);
+      });
     }
   }
 
@@ -445,9 +490,15 @@ export class VRHandLabEngine {
     // next session, and a pinch held at exit stays latched.
     this.rig.position.y = 0;
     this.handPinched = [false, false];
+    this.slotIsHand = [false, false];
+    this.handLost = [0, 0];
     this.pressT.clear();
     this.pressPos.clear();
     this.pressMoved.clear();
+    // The controller rays shorten this shared raycaster to their own reach;
+    // the desktop preview then raycast no further than the last one (0.8–6 m)
+    // and stopped highlighting shapes near the centre.
+    this.ray.far = Infinity;
     if (this.controls) this.controls.enabled = true;
     this.emit("desktop preview — Enter VR on a headset for hand tracking");
   };
@@ -756,7 +807,7 @@ export class VRHandLabEngine {
       return bad();
     for (const o of data.objects) {
       if (
-        !o || !VR_SHAPES.includes(o.s) || typeof o.c !== "string" ||
+        !o || !vrShapeFor(o.s) || typeof o.c !== "string" ||
         !/^#[0-9a-fA-F]{6}$/.test(o.c) || !isNum3(o.p) || !isNum3(o.r)
       )
         return bad();
@@ -766,8 +817,18 @@ export class VRHandLabEngine {
     }
     this.clearAll();
     this.clearLines();
-    for (const o of data.objects)
-      this.placeAt(new THREE.Vector3(o.p[0], o.p[1], o.p[2]), o.s, o.c, o.r, o.k);
+    let substituted = 0;
+    for (const o of data.objects) {
+      const shape = vrShapeFor(o.s)!;
+      if (shape !== o.s) substituted++;
+      this.placeAt(
+        new THREE.Vector3(o.p[0], o.p[1], o.p[2]),
+        shape,
+        o.c,
+        o.r,
+        o.k,
+      );
+    }
     for (const ch of data.chains) {
       if (!ch.length) continue;
       const chain = ch.map((p) => new THREE.Vector3(p[0], p[1], p[2]));
@@ -775,7 +836,10 @@ export class VRHandLabEngine {
     }
     this.activeChain = null;
     this.rebuildChains();
-    this.toast(`scene loaded — ${data.objects.length} objects`);
+    this.toast(
+      `scene loaded — ${data.objects.length} objects` +
+        (substituted ? ` (${substituted} as the nearest headset solid)` : ""),
+    );
     this.emit();
     return true;
   }
@@ -815,20 +879,47 @@ export class VRHandLabEngine {
 
   /* ---------------- per-frame ---------------- */
 
+  /** Hand `i` has been out of tracking for a while: end a pinch it had in
+   *  flight without acting on it, so a hand leaving the frame neither places
+   *  a shape nor keeps a grab. */
+  private releaseHand(i: number): void {
+    this.handLost[i] = 0;
+    if (!this.handPinched[i]) return;
+    this.handPinched[i] = false;
+    const id = `h${i}`;
+    this.pressT.delete(id);
+    this.pressPos.delete(id);
+    this.pressMoved.delete(id);
+    this.grabbed = null;
+    if (this.pressT.size === 0) {
+      (this.core.material as THREE.MeshBasicMaterial).color.setHex(this.cursorRest);
+    }
+  }
+
   private pollHands(): boolean {
     let handActive = false;
     for (let i = 0; i < this.hands.length; i++) {
       const hand = this.hands[i] as unknown as {
         joints?: Record<string, THREE.Object3D>;
       };
-      const joints = hand.joints;
-      if (!joints) continue;
-      const thumb = joints["thumb-tip"];
-      const index = joints["index-finger-tip"];
-      if (!thumb || !index) continue;
+      const thumb = hand.joints?.["thumb-tip"];
+      const index = hand.joints?.["index-finger-tip"];
+      // A slot drives only while its input source is a hand AND the headset
+      // posed its joints this frame. three leaves a joint at its last
+      // position (flagged invisible) when tracking drops, and never clears it
+      // when a controller takes the slot over — so a hand that left the frame
+      // kept pinching from its stale pose: the cursor froze there and
+      // controllers did nothing after a hands session.
+      if (!this.slotIsHand[i] || !thumb?.visible || !index?.visible) {
+        if (++this.handLost[i] >= HAND_LOST_FRAMES) this.releaseHand(i);
+        continue;
+      }
+      this.handLost[i] = 0;
+      // Never posed: three leaves an unposed joint's own transform at the
+      // origin. (World positions would not do — they sit at the rig's height.)
+      if (thumb.position.lengthSq() === 0 && index.position.lengthSq() === 0) continue;
       thumb.getWorldPosition(this._v1);
       index.getWorldPosition(this._v2);
-      if (this._v2.lengthSq() === 0 && this._v1.lengthSq() === 0) continue;
       handActive = true;
       const d = jointDistance(
         { x: this._v1.x, y: this._v1.y, z: this._v1.z },

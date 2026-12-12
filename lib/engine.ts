@@ -17,6 +17,7 @@ import {
 import { shouldDetect } from "./handRate";
 import { perf } from "./perf/recorder";
 import { createLandmarker, withTimeout } from "./landmarker";
+import { acquireCamera } from "./camera";
 import type {
   HandTracker,
   TrackerFactory,
@@ -1051,6 +1052,9 @@ export class HandLabEngine {
     this.themeOff = null;
     this.motionOff?.();
     this.motionOff = null;
+    // setHover styles <body>; without this the cursor leaks onto every page
+    // the in-app <Link>s navigate to.
+    document.body.style.cursor = "";
     this.camRequest++; // invalidate any in-flight enableWebcam()
     if (this.onVisibility) {
       document.removeEventListener("visibilitychange", this.onVisibility);
@@ -1379,7 +1383,9 @@ export class HandLabEngine {
     }
     this.clearAll();
     this.clearLines();
-    this.spawnScale = [1, 1, 1];
+    // spawnScale is deliberately kept: imported objects carry their own
+    // scale, and resetting it only shrank solids placed afterwards while the
+    // dimension sliders still showed the values it had just discarded.
     for (const o of data.objects) {
       this.placeAt(
         new THREE.Vector3(o.p[0], o.p[1], o.p[2]),
@@ -1554,22 +1560,26 @@ export class HandLabEngine {
     this.camStarting = true;
     const req = ++this.camRequest;
     const stale = (): boolean => req !== this.camRequest;
+    // The pipeline being replaced. Nothing touches it until the swap below,
+    // so a restart that fails before then keeps tracking on it.
+    const prevStream = this.stream;
     this.emitCam("loading");
     try {
       // Start webcam permission/hardware warm-up in parallel with MediaPipe WASM/model load.
+      // acquireCamera stops a stream that arrives after this request was
+      // cancelled, disposed or timed out — one nobody would consume.
       const maxFps = this.isIPad ? 24 : 30;
       const idealFps = this.isIPad ? 20 : 30;
-      const streamPromise = withTimeout(
-        navigator.mediaDevices.getUserMedia({
+      const streamPromise = acquireCamera(
+        {
           video: {
             width: 640,
             height: 480,
             facingMode: "user",
             frameRate: { ideal: idealFps, max: maxFps },
           },
-        }),
-        30000,
-        "camera",
+        },
+        () => !stale() && !this.disposed,
       );
       // Preferred path: the detector worker owns MediaPipe entirely, so
       // inference never blocks the render loop. Created synchronously here so
@@ -1578,7 +1588,10 @@ export class HandLabEngine {
       let nextTracker = this.trackerFactory?.() ?? null;
       // Precompressed vendored payload when present (~13MB less cold).
       const gz = await gzAssetsAvailable();
-      if (stale() || this.disposed) return;
+      if (stale() || this.disposed) {
+        nextTracker?.dispose();
+        return;
+      }
       const wasmUrl = gz ? WASM_GZ_URL : WASM_URL;
       const modelUrl = gz ? MODEL_GZ_URL : MODEL_URL;
       const modelPromise = (async () => {
@@ -1678,28 +1691,34 @@ export class HandLabEngine {
         this.tracker.onError(this.onTrackerError);
       }
       this.bmpInFlight = false;
-      this.stream?.getTracks().forEach((t) => t.stop());
       this.landmarker = nextLandmarker;
       this.stream = stream;
+      // Retire the previous stream only now that the new one is installed.
+      prevStream?.getTracks().forEach((t) => t.stop());
       const video = this.opts.video;
       video.srcObject = stream;
       await video.play();
       if (stale() || this.disposed) {
-        // Superseded (or disposed) while the video was starting: the tracks
-        // just acquired would keep the camera LED on with nothing consuming
-        // them, and the UI would report "camera unavailable". Stop them — but
-        // only clear this.stream when it still points at THIS stream, since a
-        // newer request may already have installed its own.
-        stream.getTracks().forEach((t) => t.stop());
-        if (this.stream === stream) {
-          this.stream = null;
-          video.srcObject = null;
+        // Superseded while the video was starting. The swap above already
+        // retired the previous pipeline, so there is nothing to keep: release
+        // this one too and hand input to the mouse (dispose() has already
+        // done so if the engine is gone).
+        if (!this.disposed && req + 1 === this.camRequest) {
+          this.cameraLost();
+          this.toast("model load cancelled");
         }
         return;
       }
       this.camLive = true;
+      stream.getVideoTracks()[0]?.addEventListener("ended", this.onTrackEnded);
       // Background work: the depth model runs on setTimeout, which browsers do
-      // NOT throttle when a tab is hidden, so pause it explicitly.
+      // NOT throttle when a tab is hidden, so pause it explicitly. Drop the
+      // previous listener first: each restart used to add another one and
+      // overwrite the only reference to the last, so dispose() could remove
+      // just that one and leak the rest (and the whole engine with them).
+      if (this.onVisibility) {
+        document.removeEventListener("visibilitychange", this.onVisibility);
+      }
       this.onVisibility = () => {
         this.mono.setPaused(document.hidden);
       };
@@ -1718,40 +1737,28 @@ export class HandLabEngine {
       // Depth AI armed before the camera went live: start it now.
       if (this.depthOn && !this.disposed && req === this.camRequest) {
         this.attachDepthListener();
-        this.depthStatus = "loading depth model…";
-        this.emit();
+        // start() is a no-op for a provider that is already running (a
+        // restart), so only announce a load when nothing is live yet.
+        if (this.mono.status !== "live") {
+          this.depthStatus = "loading depth model…";
+          this.emit();
+        }
         void this.mono.start(video);
       }
     } catch (err) {
       if (stale()) return;
-      this.stream?.getTracks().forEach((t) => t.stop());
-      this.stream = null;
-      try { this.landmarker?.close(); } catch {}
-      this.landmarker = null;
-      this.tracker?.dispose();
-      this.tracker = null;
-      this.bmpInFlight = false;
       console.error(err);
       const msg = err instanceof Error ? err.message : String(err);
-      if (!this.camLive) {
-        // first start failed: reset input state, fall back to mouse
-        this.handActive = false;
-        this.pinchState = false;
-        this.pinchHeld = false;
-        this.grabbed = null;
-        this.grabbedHandle = null;
-        this.uiDownEl = null;
-        this.fistSince = 0;
-        this.fistFrames = 0;
-        this.anchor = null;
-        this.smoothZ = 0;
-        this.setText("t-model", "camera unavailable — mouse fallback");
-        this.emitCam("idle");
-        this.toast("camera/model failed: " + msg);
-      } else {
+      if (prevStream && this.stream === prevStream) {
+        // Restart failed before the swap: the previous stream and model were
+        // never touched, so tracking simply continues on them.
         this.toast("webcam restart failed, keeping previous stream: " + msg);
         this.emitCam("live");
+        return;
       }
+      // First start, or the swap already replaced the previous pipeline.
+      this.cameraLost();
+      this.toast("camera/model failed: " + msg);
     } finally {
       if (req === this.camRequest) this.camStarting = false;
     }
@@ -1768,6 +1775,56 @@ export class HandLabEngine {
     } else {
       this.emitCam("live");
     }
+  }
+
+  /** The camera is gone and nothing replaced it — a failed first start, a
+   *  restart that could not finish, or the track ending mid-session. Release
+   *  whatever is installed and hand input back to the mouse. */
+  private cameraLost(): void {
+    try {
+      this.landmarker?.close();
+    } catch {
+      /* noop */
+    }
+    this.landmarker = null;
+    this.tracker?.dispose();
+    this.tracker = null;
+    this.bmpInFlight = false;
+    const stream = this.stream;
+    this.stream = null;
+    stream?.getTracks().forEach((t) => t.stop());
+    if (this.opts.video.srcObject) this.opts.video.srcObject = null;
+    this.camLive = false;
+    this.handLost();
+    this.setText("t-model", "camera unavailable — mouse fallback");
+    this.emitCam("idle");
+  }
+
+  /** A live track ends on its own when the camera is unplugged, its hardware
+   *  privacy switch closes, or another app takes it. Nothing else polls for
+   *  that: without this the engine stays "live" on a frozen frame with the
+   *  last hand state latched — mouse input ignored, grabs never released. */
+  private onTrackEnded = (): void => {
+    if (this.disposed || !this.stream) return;
+    this.cameraLost();
+    this.toast("camera disconnected — click to restart");
+  };
+
+  /** Tracking is gone — the hand left, or the camera was released: drop
+   *  every gesture so nothing sticks, and re-anchor on the next appearance. */
+  private handLost(): void {
+    this.setHandUI(false);
+    this.anchor = null;
+    this.smoothZ = 0;
+    this.filtInit = false;
+    this.fistFrames = 0;
+    // The depth providers keep their own anchors: the palm baseline and
+    // the monocular z-score are measured against the distance the hand had
+    // when it was last seen. Re-acquiring the hand at a different distance
+    // would otherwise report a stale delta and lunge the cursor in Z.
+    // Same reset as recenter().
+    this.palm.reset();
+    this.mono.resetAnchor();
   }
 
   /* ================= internals ================= */
@@ -2113,7 +2170,12 @@ export class HandLabEngine {
       this.rebuildJunctions();
     } else if (quick) {
       if (!this.pressUIAtCursor(false)) {
-        if (this.grabbedHandle) {
+        // In line mode a tap is always a line tap. The vertex grab above only
+        // decides what a drag moves: letting it swallow the tap made the
+        // documented "tap the first point again to close" unreachable (a tap
+        // moves < the snap radius, so placeLinePoint could never land on a
+        // vertex), and the fallback engine never had that restriction.
+        if (this.grabbedHandle && !this.lineMode) {
           /* tapped a vertex — nothing to place */
         } else if (this.shiftAtDown) {
           // Shift+tap forces shape creation even in line mode.
@@ -2787,7 +2849,7 @@ export class HandLabEngine {
   /* ---------- keyboard ---------- */
 
   private onKeyDown = (e: KeyboardEvent): void => {
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
     const target = e.target as HTMLElement | null;
     if (
       target &&
@@ -2951,20 +3013,7 @@ export class HandLabEngine {
     this.queueSkel(hands);
     if (!hands.length) {
       // hysteresis: tolerate a few dropped frames before declaring loss
-      if (++this.lostFrames >= 4) {
-        this.setHandUI(false);
-        this.anchor = null; // re-anchor on next appearance
-        this.smoothZ = 0;
-        this.filtInit = false;
-        this.fistFrames = 0;
-        // The depth providers keep their own anchors: the palm baseline and
-        // the monocular z-score are measured against the distance the hand had
-        // when it was last seen. Re-acquiring the hand at a different distance
-        // would otherwise report a stale delta and lunge the cursor in Z.
-        // Same reset as recenter().
-        this.palm.reset();
-        this.mono.resetAnchor();
-      }
+      if (++this.lostFrames >= 4) this.handLost();
       return;
     }
     this.lostFrames = 0;

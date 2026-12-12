@@ -34,6 +34,7 @@ import {
   WASM_GZ_URL,
   gzAssetsAvailable,
 } from "./handAssets";
+import { acquireCamera } from "./camera";
 import { shouldDetect } from "./handRate";
 import { perf } from "./perf/recorder";
 import { PalmDepthProvider } from "./depth/palm";
@@ -250,6 +251,7 @@ export class HandLabFallbackEngine {
   private camRequest = 0;
   private camLive = false;
   private handRaf = 0;
+  private loopStarted = false;
   private lastVideoT = -1;
   private lastDetectAt = -Infinity;
   private frames = 0;
@@ -362,6 +364,9 @@ export class HandLabFallbackEngine {
     this.opts.canvas.removeEventListener("contextmenu", this.onContextMenu);
     this.opts.canvas.removeEventListener("wheel", this.onWheel);
     this.sw3d = null;
+    // The pointer handlers style <body> (pointer/grab); without this the
+    // cursor leaks onto every page the in-app <Link>s navigate to.
+    document.body.style.cursor = "";
     if (this.toastT) clearTimeout(this.toastT);
     try {
       this.landmarker?.close();
@@ -459,7 +464,9 @@ export class HandLabFallbackEngine {
         c: o.c,
         p: [o.x, o.y, o.z ?? 0],
         r: [0, 0, o.rot],
-        k: [o.k, o.k, 1],
+        // k is a uniform scale: a z of 1 flattened the shape in the WebGL
+        // engine, which applies all three components.
+        k: [o.k, o.k, o.k],
       })),
       chains: this.chains.map((L) =>
         L.pts.map((p) => [p.x, p.y, 0] as [number, number, number]),
@@ -597,39 +604,34 @@ export class HandLabFallbackEngine {
     this.camStarting = true;
     const req = ++this.camRequest;
     const stale = (): boolean => req !== this.camRequest;
+    // The pipeline being replaced. Nothing touches it until the swap below,
+    // so a restart that fails before then keeps tracking on it.
+    const prevStream = this.stream;
     this.emitCam("loading");
     try {
       // Start webcam permission/hardware warm-up in parallel with MediaPipe WASM/model load.
-      const streamPromise = withTimeout(
-        navigator.mediaDevices.getUserMedia({
+      // acquireCamera stops a stream that arrives after this request was
+      // cancelled, disposed or timed out — one nobody would consume.
+      const streamPromise = acquireCamera(
+        {
           video: {
             width: 640,
             height: 480,
             facingMode: "user",
             frameRate: { ideal: 30, max: 30 },
           },
-        }),
-        30000,
-        "camera",
-      );
-      // The request can go stale (cancel/dispose) while getUserMedia is still
-      // pending: the stream then resolves with nobody holding it and the
-      // camera LED stays on for a session that will never use it. Release the
-      // tracks as soon as they arrive.
-      void streamPromise.then(
-        (s) => {
-          if (stale() || this.disposed) s.getTracks().forEach((t) => t.stop());
         },
-        () => {
-          /* denied or timed out — nothing to release */
-        },
+        () => !stale() && !this.disposed,
       );
       // Preferred: worker-backed detector (same rationale as the WebGL
       // engine); any failure degrades to inline CPU detection below.
       let nextTracker = this.opts.trackerFactory?.() ?? null;
       // Precompressed vendored payload when present (~13MB less cold).
       const gz = await gzAssetsAvailable();
-      if (stale() || this.disposed) return;
+      if (stale() || this.disposed) {
+        nextTracker?.dispose();
+        return;
+      }
       const wasmUrl = gz ? WASM_GZ_URL : WASM_URL;
       const modelUrl = gz ? MODEL_GZ_URL : MODEL_URL;
       const modelPromise = (async () => {
@@ -726,51 +728,50 @@ export class HandLabFallbackEngine {
       this.tracker?.onResult(this.onTrackerResult);
       this.tracker?.onError(this.onTrackerError);
       this.bmpInFlight = false;
-      this.stream?.getTracks().forEach((t) => t.stop());
       this.landmarker = nextLandmarker;
       this.stream = stream;
+      // Retire the previous stream only now that the new one is installed.
+      prevStream?.getTracks().forEach((t) => t.stop());
       const video = this.opts.video;
       video.srcObject = stream;
       await video.play();
       if (stale() || this.disposed) {
-        // Superseded while the video was starting: stop the tracks we just
-        // acquired, or the camera LED stays on with nothing consuming them.
-        stream.getTracks().forEach((t) => t.stop());
-        if (this.stream === stream) {
-          this.stream = null;
-          video.srcObject = null;
+        // Superseded while the video was starting. The swap above already
+        // retired the previous pipeline, so there is nothing to keep: release
+        // this one too and hand input to the mouse (dispose() has already
+        // done so if the engine is gone).
+        if (!this.disposed && req + 1 === this.camRequest) {
+          this.cameraLost();
+          this.toast("model load cancelled");
         }
         return;
       }
       this.camLive = true;
+      stream.getVideoTracks()[0]?.addEventListener("ended", this.onTrackEnded);
       this.setText("t-model", "hand model: live (2D)");
       this.emitCam("live");
       this.toast("webcam live (2D) — move your index finger");
       this.opts.onCamLive?.();
-      this.handLoop(performance.now());
+      if (!this.loopStarted) {
+        // handLoop reschedules itself: a second call per restart stacked
+        // another loop on top (and multiplied the HUD fps readout).
+        this.loopStarted = true;
+        this.handLoop(performance.now());
+      }
     } catch (err) {
       if (stale()) return;
-      this.stream?.getTracks().forEach((t) => t.stop());
-      this.stream = null;
-      try { this.landmarker?.close(); } catch {}
-      this.landmarker = null;
-      this.tracker?.dispose();
-      this.tracker = null;
-      this.bmpInFlight = false;
       console.error(err);
       const msg = err instanceof Error ? err.message : String(err);
-      if (!this.camLive) {
-        this.handActive = false;
-        this.pinchState = false;
-        this.pinchHeld = false;
-        this.anchor = null;
-        this.setText("t-model", "camera unavailable — mouse fallback");
-        this.emitCam("idle");
-        this.toast("camera/model failed: " + msg);
-      } else {
+      if (prevStream && this.stream === prevStream) {
+        // Restart failed before the swap: the previous stream and model were
+        // never touched, so tracking simply continues on them.
         this.toast("webcam restart failed, keeping previous stream: " + msg);
         this.emitCam("live");
+        return;
       }
+      // First start, or the swap already replaced the previous pipeline.
+      this.cameraLost();
+      this.toast("camera/model failed: " + msg);
     } finally {
       if (req === this.camRequest) this.camStarting = false;
     }
@@ -787,6 +788,60 @@ export class HandLabFallbackEngine {
     } else {
       this.emitCam("live");
     }
+  }
+
+  /** The camera is gone and nothing replaced it — a failed first start, a
+   *  restart that could not finish, or the track ending mid-session. Release
+   *  whatever is installed and hand input back to the mouse. */
+  private cameraLost(): void {
+    try {
+      this.landmarker?.close();
+    } catch {
+      /* noop */
+    }
+    this.landmarker = null;
+    this.tracker?.dispose();
+    this.tracker = null;
+    this.bmpInFlight = false;
+    const stream = this.stream;
+    this.stream = null;
+    stream?.getTracks().forEach((t) => t.stop());
+    if (this.opts.video.srcObject) this.opts.video.srcObject = null;
+    this.camLive = false;
+    this.resetHandInput();
+    this.setText("t-model", "camera unavailable — mouse fallback");
+    this.emitCam("idle");
+  }
+
+  /** A live track ends on its own when the camera is unplugged, its hardware
+   *  privacy switch closes, or another app takes it. Nothing else polls for
+   *  that: without this the engine stays "live" on a frozen frame with the
+   *  last hand state latched. */
+  private onTrackEnded = (): void => {
+    if (this.disposed || !this.stream) return;
+    this.cameraLost();
+    this.toast("camera disconnected — click to restart");
+  };
+
+  /** Hand tracking is gone — the hand left, or the camera was released:
+   *  drop every gesture so nothing sticks, and report waiting. */
+  private resetHandInput(): void {
+    this.handActive = false;
+    this.pinchState = false;
+    this.pinchState2 = false;
+    this.endTwoHandScale(true);
+    this.pinchHeld = false;
+    this.dragging = null;
+    this.anchor = null;
+    this.smoothZ = 0;
+    this.sizeInit = false;
+    // Same anchor reset as recenter(): the palm baseline is measured against
+    // the distance the hand had when it was last seen, so keeping it would
+    // report a stale depth delta when the hand (or camera) comes back.
+    this.palm.reset();
+    this.opts.hud["d-hand"].className = "dot off";
+    this.opts.hud["t-hand"].textContent = "none";
+    this.setText("t-pinch", "waiting");
   }
 
   /* ---------- internals ---------- */
@@ -1278,8 +1333,10 @@ export class HandLabFallbackEngine {
   // Zoom disabled: view scale stays fixed — wheel does nothing.
 
 
+  // `repeat` is excluded too: holding L flipped line mode once per repeat
+  // and holding P placed a solid each time. No shortcut here steps by holding.
   private onKeyDown = (e: KeyboardEvent): void => {
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
     const target = e.target as HTMLElement | null;
     if (
       target &&
@@ -1288,6 +1345,17 @@ export class HandLabFallbackEngine {
         target.isContentEditable)
     ) {
       return;
+    }
+    // Same palette shortcuts as the WebGL engine; the fallback never had
+    // them, so `1–0` and Shift+1–5 did nothing on software-rendered machines.
+    if (e.shiftKey && e.code.startsWith("Digit")) {
+      const i = 9 + +e.code.slice(5);
+      if (i > 9 && i < SHAPES.length) this.setShape(SHAPES[i]);
+      return;
+    }
+    if ((e.key >= "1" && e.key <= "9") || e.key === "0") {
+      const i = e.key === "0" ? 9 : +e.key - 1;
+      if (i < SHAPES.length) this.setShape(SHAPES[i]);
     }
     if (e.key === "l" || e.key === "L") this.setLineMode(!this.lineMode);
     else if (e.key === "r" || e.key === "R") this.recenter();
@@ -1415,20 +1483,7 @@ export class HandLabFallbackEngine {
   private processHands(hands: NormalizedLandmark[][]): void {
     this.drawSkel(hands, this.pinchState || this.pinchState2);
     if (!hands.length) {
-      if (++this.lostFrames >= 4) {
-        this.handActive = false;
-        this.pinchState = false;
-        this.pinchState2 = false;
-        this.endTwoHandScale(true);
-        this.pinchHeld = false;
-        this.dragging = null;
-        this.anchor = null;
-        this.smoothZ = 0;
-        this.sizeInit = false;
-        this.opts.hud["d-hand"].className = "dot off";
-        this.opts.hud["t-hand"].textContent = "none";
-        this.setText("t-pinch", "waiting");
-      }
+      if (++this.lostFrames >= 4) this.resetHandInput();
       return;
     }
     this.lostFrames = 0;
@@ -1570,6 +1625,9 @@ export class HandLabFallbackEngine {
     }
     if (!this.pinchState && d < 0.045) {
       this.pinchState = true;
+      // Tints the cursor for the pinch like a mouse press does; it was only
+      // ever set on the mouse path, so the primary input never showed it.
+      this.pinchHeld = true;
       this.setText("t-pinch", "pinch");
       // treat as click at cursor — suppressed while two-hand scaling owns it
       if (!this.pinchState2) {
@@ -1608,6 +1666,7 @@ export class HandLabFallbackEngine {
       }
     } else if (this.pinchState && d > 0.065) {
       this.pinchState = false;
+      this.pinchHeld = false;
       this.dragging = null;
       if (this.twoHandScaling) this.endTwoHandScale();
       this.setText("t-pinch", "open");
@@ -1843,9 +1902,12 @@ export class HandLabFallbackEngine {
     // when idle), stepping to 0.72x only while actively orbiting so drags
     // stay fluid and snap immediately back to tack-sharp full res on release.
     const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
-    const resScale = this.orbiting ? 0.72 : dpr;
-    const rw = Math.max(160, Math.min(1920, Math.round(cssW * resScale)));
-    const rh = Math.max(120, Math.min(1080, Math.round(cssH * resScale)));
+    // One scale for both axes. The backing store is stretched over the
+    // viewport, and clamping width and height separately made it non-16:9 —
+    // spheres came out as ovals, 13% wide on a 1512×982 display.
+    const resScale = Math.min(this.orbiting ? 0.72 : dpr, 1920 / cssW, 1080 / cssH);
+    const rw = Math.max(160, Math.round(cssW * resScale));
+    const rh = Math.max(120, Math.round(cssH * resScale));
     if (cv.width !== rw || cv.height !== rh) {
       cv.width = rw;
       cv.height = rh;
