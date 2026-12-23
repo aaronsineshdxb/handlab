@@ -1235,22 +1235,22 @@ fn state() -> &'static mut Renderer {
     opt.get_or_insert_with(Renderer::new)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn sw3d_resize(w: u32, h: u32) {
     state().canvas.resize(w as usize, h as usize);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn sw3d_fb_ptr() -> *const u8 {
     state().canvas.fb.as_ptr()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn sw3d_fb_len() -> u32 {
     state().canvas.fb.len() as u32
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn sw3d_set_camera(yaw: f32, pitch: f32, dist: f32) {
     let c = &mut state().canvas;
     c.cam_yaw = yaw;
@@ -1259,7 +1259,7 @@ pub extern "C" fn sw3d_set_camera(yaw: f32, pitch: f32, dist: f32) {
     c.update_camera();
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn sw3d_set_theme(bg: u32, grid_main: u32, grid_center: u32, bounds: u32) {
     let c = &mut state().canvas;
     c.bg_rgb = unpack_rgb(bg);
@@ -1268,7 +1268,7 @@ pub extern "C" fn sw3d_set_theme(bg: u32, grid_main: u32, grid_center: u32, boun
     c.bounds_rgb = unpack_rgb(bounds);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn sw3d_set_flags(
     show_grid: u32,
     wireframe: u32,
@@ -1290,14 +1290,14 @@ pub extern "C" fn sw3d_set_flags(
     s.canvas.clip_pos = clip_pos;
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn sw3d_begin_frame() {
     let s = state();
     s.objs.clear();
     s.lines.clear();
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn sw3d_push_object(
     shape_id: u32,
     x: f32,
@@ -1322,7 +1322,7 @@ pub extern "C" fn sw3d_push_object(
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn sw3d_begin_line(closed: u32, rgb: u32) {
     state().lines.push(SceneLine {
         pts: Vec::new(),
@@ -1331,7 +1331,7 @@ pub extern "C" fn sw3d_begin_line(closed: u32, rgb: u32) {
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn sw3d_push_line_pt(x: f32, y: f32, z: f32) {
     if let Some(l) = state().lines.last_mut() {
         l.pts.push(Vec3::new(x, y, z));
@@ -1341,7 +1341,7 @@ pub extern "C" fn sw3d_push_line_pt(x: f32, y: f32, z: f32) {
 /// Hand the JS bridge a scratch buffer (n f32 values) in wasm linear memory
 /// for packed polyline points. The returned pointer stays valid until the
 /// next scratch request or memory growth.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn sw3d_line_scratch(n: usize) -> *const f32 {
     let s = state();
     let n = n.min(MAX_SCRATCH_FLOATS);
@@ -1356,7 +1356,7 @@ pub extern "C" fn sw3d_line_scratch(n: usize) -> *const f32 {
 ///
 /// # Safety
 /// `ptr` must reference `len` readable f32s, per sw3d_line_scratch above.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn sw3d_push_line_pts(ptr: *const f32, len: usize) {
     if ptr.is_null() || len < 3 {
         return;
@@ -1368,7 +1368,9 @@ pub unsafe extern "C" fn sw3d_push_line_pts(ptr: *const f32, len: usize) {
         return;
     }
     if let Some(l) = s.lines.last_mut() {
-        let pts = std::slice::from_raw_parts(ptr, len);
+        // SAFETY: `ptr` is non-null, `len <= s.line_scratch_len`, and the caller
+        // guarantees `ptr` points to `len` readable `f32` values from `sw3d_line_scratch`.
+        let pts = unsafe { std::slice::from_raw_parts(ptr, len) };
         l.pts.reserve(pts.len() / 3);
         for c in pts.chunks_exact(3) {
             l.pts.push(Vec3::new(c[0], c[1], c[2]));
@@ -1376,7 +1378,7 @@ pub unsafe extern "C" fn sw3d_push_line_pts(ptr: *const f32, len: usize) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn sw3d_set_cursor(visible: u32, x: f32, y: f32, z: f32, rgb: u32) {
     let c = &mut state().canvas;
     c.show_cursor = visible != 0;
@@ -1384,12 +1386,12 @@ pub extern "C" fn sw3d_set_cursor(visible: u32, x: f32, y: f32, z: f32, rgb: u32
     c.cursor_rgb = unpack_rgb(rgb);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn sw3d_render() {
     state().render();
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn sw3d_project(x: f32, y: f32, z: f32) -> u32 {
     let c = &mut state().canvas;
     match c.project_cam(c.world_to_cam(Vec3::new(x, y, z))) {
@@ -1401,22 +1403,22 @@ pub extern "C" fn sw3d_project(x: f32, y: f32, z: f32) -> u32 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn sw3d_proj_x() -> f32 {
     state().canvas.last_proj[0]
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn sw3d_proj_y() -> f32 {
     state().canvas.last_proj[1]
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn sw3d_proj_z() -> f32 {
     state().canvas.last_proj[2]
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn sw3d_unproject_z0(u: f32, v: f32) -> u32 {
     if state().canvas.unproject_z0(u, v) {
         1
@@ -1425,12 +1427,12 @@ pub extern "C" fn sw3d_unproject_z0(u: f32, v: f32) -> u32 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn sw3d_unproj_x() -> f32 {
     state().canvas.last_unproj[0]
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn sw3d_unproj_y() -> f32 {
     state().canvas.last_unproj[1]
 }

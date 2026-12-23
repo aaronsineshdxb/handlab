@@ -1,7 +1,7 @@
 [package]
 name = "handlab_sw3d"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 description = "Zero-dependency Rust/WASM 3D software rasterizer for HandLab (no WebGL required)"
 
 [lib]
