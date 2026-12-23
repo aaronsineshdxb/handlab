@@ -94,3 +94,98 @@ export function clampedUniformScale(
   const f = Number.isFinite(factor) && factor > 0 ? factor : 1;
   return [cl(start[0] * f), cl(start[1] * f), cl(start[2] * f)];
 }
+
+/** Screen-space spread between two hands' pinch midpoints (landmarks 4 & 8). */
+export function interPinchDist(
+  a: readonly PinchPoint[],
+  b: readonly PinchPoint[],
+): number {
+  return interHandDist(pinchMid(a[4], a[8]), pinchMid(b[4], b[8]));
+}
+
+export interface TwoHandScaleControllerOptions<TTarget, TStart> {
+  pickTarget: () => TTarget | null;
+  isTargetAlive: (target: TTarget) => boolean;
+  captureStart: (target: TTarget) => TStart;
+  applyScale: (target: TTarget, start: TStart, factor: number) => void;
+  onStart?: (target: TTarget) => void;
+  onEnd?: (target: TTarget, factor: number) => void;
+}
+
+/**
+ * Stateful two-hand pinch-scale lifecycle shared by HandLabEngine (3D) and
+ * Fallback2DEngine (2D). Pure TypeScript — no DOM or Three.js dependencies.
+ */
+export class TwoHandScaleController<TTarget, TStart> {
+  private _active = false;
+  private _target: TTarget | null = null;
+  private _start: TStart | null = null;
+  private _pinchDist0 = 0;
+  private _pinchDistSmooth = 0;
+  private _factor = 1;
+
+  constructor(
+    private readonly opts: TwoHandScaleControllerOptions<TTarget, TStart>,
+  ) {}
+
+  get active(): boolean {
+    return this._active;
+  }
+
+  get target(): TTarget | null {
+    return this._target;
+  }
+
+  get factor(): number {
+    return this._factor;
+  }
+
+  /** Returns true while the two-hand scale gesture owns the frame. */
+  update(
+    main: readonly PinchPoint[],
+    other: readonly PinchPoint[],
+  ): boolean {
+    const cur = interPinchDist(main, other);
+    if (!Number.isFinite(cur)) return this._active;
+    if (!this._active) {
+      const target = this.opts.pickTarget();
+      if (!target) return false;
+      if (cur < MIN_BASELINE_DIST) return false;
+      this._active = true;
+      this._target = target;
+      this._start = this.opts.captureStart(target);
+      this._pinchDist0 = cur;
+      this._pinchDistSmooth = cur;
+      this._factor = 1;
+      this.opts.onStart?.(target);
+      return true;
+    }
+    if (!this._target || !this.opts.isTargetAlive(this._target)) {
+      this.end(true);
+      return false;
+    }
+    // Light smoothing so sensor jitter doesn't shimmer the mesh.
+    this._pinchDistSmooth += (cur - this._pinchDistSmooth) * 0.5;
+    const factor = scaleFactorForDist(this._pinchDistSmooth, this._pinchDist0);
+    // Deadzone: ignore sub-percent tremor around the arming spread.
+    if (Math.abs(factor - this._factor) < 0.005) return true;
+    this._factor = factor;
+    this.opts.applyScale(this._target, this._start as TStart, factor);
+    return true;
+  }
+
+  end(silent = false): void {
+    if (!this._active) return;
+    const done = this._target;
+    const finishedFactor = this._factor;
+    this._active = false;
+    this._target = null;
+    this._start = null;
+    this._pinchDist0 = 0;
+    this._pinchDistSmooth = 0;
+    this._factor = 1;
+    if (done && !silent) {
+      this.opts.onEnd?.(done, finishedFactor);
+    }
+  }
+}

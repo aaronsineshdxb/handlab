@@ -27,6 +27,7 @@ import {
   type Vec3,
 } from "./xr/input";
 import { isIPadOS } from "./caps";
+import { isEditableTarget } from "./labShortcuts";
 
 export type VrShapeName =
   | "cube"
@@ -1067,15 +1068,8 @@ export class VRHandLabEngine {
 
   private onKeyDown = (e: KeyboardEvent): void => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (isEditableTarget(e.target)) return;
     const target = e.target as HTMLElement | null;
-    if (
-      target &&
-      (target.tagName === "INPUT" ||
-        target.tagName === "TEXTAREA" ||
-        target.isContentEditable)
-    ) {
-      return;
-    }
     if (e.key === "Escape") {
       if (this.lineMode) this.finishLine();
     } else if (e.key === "Enter") {

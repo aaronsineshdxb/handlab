@@ -43,10 +43,9 @@ import type { HandTracker, TrackerResult } from "./handTracker";
 import {
   SCALE_MAX,
   SCALE_MIN,
-  interHandDist,
-  pinchMid,
-  scaleFactorForDist,
+  TwoHandScaleController,
 } from "./twoHandScale";
+import { handleSharedLabShortcut } from "./labShortcuts";
 import {
   sceneThemeNow,
   ACCENTS,
@@ -274,12 +273,24 @@ export class HandLabFallbackEngine {
   private anchor: { hx: number; hy: number; bx: number; by: number } | null =
     null;
   // two-hand pinch-scale (mirrors the WebGL engine gesture)
-  private twoHandScaling = false;
-  private scaleTarget: Obj2D | null = null;
-  private scaleStartK = 1;
-  private pinchDist0 = 0;
-  private pinchDistSmooth = 0;
-  private scaleFactor = 1;
+  private scaleCtrl = new TwoHandScaleController<Obj2D, number>({
+    pickTarget: () =>
+      this.dragging ??
+      this.selected ??
+      this.hovered ??
+      this.nearestObj(this.cursor.x, this.cursor.y, 0.5),
+    isTargetAlive: (t) => this.objs.includes(t),
+    captureStart: (t) => t.k ?? 1,
+    applyScale: (t, startK, factor) => {
+      t.k = Math.min(SCALE_MAX, Math.max(SCALE_MIN, startK * factor));
+    },
+    onStart: () => {
+      this.toast("scaling — spread to enlarge, close to shrink (2D)");
+    },
+    onEnd: (_t, factor) => {
+      this.toast(`scaled x${factor.toFixed(2)} (2D)`);
+    },
+  });
 
   constructor(opts: EngineOpts) {
     this.opts = opts;
@@ -829,7 +840,7 @@ export class HandLabFallbackEngine {
     this.handActive = false;
     this.pinchState = false;
     this.pinchState2 = false;
-    this.endTwoHandScale(true);
+    this.scaleCtrl.end(true);
     this.pinchHeld = false;
     this.dragging = null;
     this.anchor = null;
@@ -1336,31 +1347,18 @@ export class HandLabFallbackEngine {
   // `repeat` is excluded too: holding L flipped line mode once per repeat
   // and holding P placed a solid each time. No shortcut here steps by holding.
   private onKeyDown = (e: KeyboardEvent): void => {
-    if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
-    const target = e.target as HTMLElement | null;
     if (
-      target &&
-      (target.tagName === "INPUT" ||
-        target.tagName === "TEXTAREA" ||
-        target.isContentEditable)
+      handleSharedLabShortcut(e, {
+        shapes: SHAPES,
+        setShape: (s) => this.setShape(s),
+        recenter: () => this.recenter(),
+        toggleLineMode: () => this.setLineMode(!this.lineMode),
+        placeCurrentShape: () => this.placeCurrentShape(),
+      })
     ) {
       return;
     }
-    // Same palette shortcuts as the WebGL engine; the fallback never had
-    // them, so `1–0` and Shift+1–5 did nothing on software-rendered machines.
-    if (e.shiftKey && e.code.startsWith("Digit")) {
-      const i = 9 + +e.code.slice(5);
-      if (i > 9 && i < SHAPES.length) this.setShape(SHAPES[i]);
-      return;
-    }
-    if ((e.key >= "1" && e.key <= "9") || e.key === "0") {
-      const i = e.key === "0" ? 9 : +e.key - 1;
-      if (i < SHAPES.length) this.setShape(SHAPES[i]);
-    }
-    if (e.key === "l" || e.key === "L") this.setLineMode(!this.lineMode);
-    else if (e.key === "r" || e.key === "R") this.recenter();
-    else if (e.key === "p" || e.key === "P") this.placeCurrentShape();
-    else if (e.key === "Escape") {
+    if (e.key === "Escape") {
       this.activeLine = null;
       this.dragging = null;
     } else if ((e.key === "Delete" || e.key === "Backspace") && this.selected) {
@@ -1508,60 +1506,6 @@ export class HandLabFallbackEngine {
     this.bmpInFlight = false;
   };
 
-  private interPinchDist2D(
-    a: NormalizedLandmark[],
-    b: NormalizedLandmark[],
-  ): number {
-    return interHandDist(pinchMid(a[4], a[8]), pinchMid(b[4], b[8]));
-  }
-
-  private endTwoHandScale(silent = false): void {
-    if (!this.twoHandScaling) return;
-    const done = this.scaleTarget;
-    const f = this.scaleFactor;
-    this.twoHandScaling = false;
-    this.scaleTarget = null;
-    this.pinchDist0 = 0;
-    this.pinchDistSmooth = 0;
-    this.scaleFactor = 1;
-    if (done && !silent) this.toast(`scaled x${f.toFixed(2)} (2D)`);
-  }
-
-  private updateTwoHandScale2D(
-    main: NormalizedLandmark[],
-    other: NormalizedLandmark[],
-  ): boolean {
-    const cur = this.interPinchDist2D(main, other);
-    if (!Number.isFinite(cur)) return this.twoHandScaling;
-    if (!this.twoHandScaling) {
-      const target =
-        this.dragging ?? this.selected ?? this.hovered ?? this.nearestObj(this.cursor.x, this.cursor.y, 0.5);
-      if (!target) return false;
-      if (cur < 0.02) return false;
-      this.twoHandScaling = true;
-      this.scaleTarget = target;
-      this.scaleStartK = target.k ?? 1;
-      this.pinchDist0 = cur;
-      this.pinchDistSmooth = cur;
-      this.scaleFactor = 1;
-      this.toast("scaling — spread to enlarge, close to shrink (2D)");
-      return true;
-    }
-    if (!this.scaleTarget || !this.objs.includes(this.scaleTarget)) {
-      this.endTwoHandScale(true);
-      return false;
-    }
-    this.pinchDistSmooth += (cur - this.pinchDistSmooth) * 0.5;
-    const factor = scaleFactorForDist(this.pinchDistSmooth, this.pinchDist0);
-    if (Math.abs(factor - this.scaleFactor) < 0.005) return true;
-    this.scaleFactor = factor;
-    this.scaleTarget.k = Math.min(
-      SCALE_MAX,
-      Math.max(SCALE_MIN, this.scaleStartK * factor),
-    );
-    return true;
-  }
-
   private drive(hands: NormalizedLandmark[][]): void {
     const lm = hands[0];
     const other = hands[1] as NormalizedLandmark[] | undefined;
@@ -1620,7 +1564,7 @@ export class HandLabFallbackEngine {
       if (!this.pinchState2 && od < 0.045) this.pinchState2 = true;
       else if (this.pinchState2 && od > 0.065) this.pinchState2 = false;
     } else {
-      if (this.pinchState2 && this.twoHandScaling) this.endTwoHandScale();
+      if (this.pinchState2 && this.scaleCtrl.active) this.scaleCtrl.end();
       this.pinchState2 = false;
     }
     if (!this.pinchState && d < 0.045) {
@@ -1668,18 +1612,18 @@ export class HandLabFallbackEngine {
       this.pinchState = false;
       this.pinchHeld = false;
       this.dragging = null;
-      if (this.twoHandScaling) this.endTwoHandScale();
+      if (this.scaleCtrl.active) this.scaleCtrl.end();
       this.setText("t-pinch", "open");
       this.emitMath();
     }
     const bothPinched = !!(other && this.pinchState && this.pinchState2);
     if (bothPinched) {
-      this.updateTwoHandScale2D(lm, other!);
-      this.setText("t-pinch", `SCALE x${this.scaleFactor.toFixed(2)}`);
-    } else if (this.twoHandScaling) {
-      this.endTwoHandScale();
+      this.scaleCtrl.update(lm, other!);
+      this.setText("t-pinch", `SCALE x${this.scaleCtrl.factor.toFixed(2)}`);
+    } else if (this.scaleCtrl.active) {
+      this.scaleCtrl.end();
     }
-    if (this.dragging && !this.twoHandScaling) {
+    if (this.dragging && !this.scaleCtrl.active) {
       this.dragging.x = this.cursor.x;
       this.dragging.y = this.cursor.y;
     }
@@ -2044,6 +1988,8 @@ export class HandLabFallbackEngine {
         break;
       case "cone":
       case "tetra":
+      case "pyramid":
+      case "triPrism":
         g.beginPath();
         g.moveTo(0, -r);
         g.lineTo(r * 0.9, r * 0.8);
@@ -2079,17 +2025,7 @@ export class HandLabFallbackEngine {
       }
       case "icosa":
       case "octa":
-        g.beginPath();
-        for (let i = 0; i < 6; i++) {
-          const a = (i / 6) * Math.PI * 2;
-          const px = Math.cos(a) * r;
-          const py = Math.sin(a) * r;
-          if (i === 0) g.moveTo(px, py);
-          else g.lineTo(px, py);
-        }
-        g.closePath();
-        g.fill();
-        g.stroke();
+        drawHexagon(g, r, 0);
         break;
       case "capsule":
         g.beginPath();
@@ -2103,16 +2039,6 @@ export class HandLabFallbackEngine {
         g.fillRect(-r, -r * 0.7, r * 2, r * 1.4);
         g.strokeRect(-r, -r * 0.7, r * 2, r * 1.4);
         break;
-      case "pyramid":
-      case "triPrism":
-        g.beginPath();
-        g.moveTo(0, -r);
-        g.lineTo(r * 0.9, r * 0.8);
-        g.lineTo(-r * 0.9, r * 0.8);
-        g.closePath();
-        g.fill();
-        g.stroke();
-        break;
       case "dome":
         g.beginPath();
         g.arc(0, r * 0.4, r, Math.PI, 0);
@@ -2121,19 +2047,27 @@ export class HandLabFallbackEngine {
         g.stroke();
         break;
       case "hexPrism":
-        g.beginPath();
-        for (let i = 0; i < 6; i++) {
-          const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
-          const px = Math.cos(a) * r;
-          const py = Math.sin(a) * r;
-          if (i === 0) g.moveTo(px, py);
-          else g.lineTo(px, py);
-        }
-        g.closePath();
-        g.fill();
-        g.stroke();
+        drawHexagon(g, r, Math.PI / 6);
         break;
     }
     g.restore();
   }
+}
+
+function drawHexagon(
+  g: CanvasRenderingContext2D,
+  r: number,
+  angleOffset: number,
+): void {
+  g.beginPath();
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2 + angleOffset;
+    const px = Math.cos(a) * r;
+    const py = Math.sin(a) * r;
+    if (i === 0) g.moveTo(px, py);
+    else g.lineTo(px, py);
+  }
+  g.closePath();
+  g.fill();
+  g.stroke();
 }
