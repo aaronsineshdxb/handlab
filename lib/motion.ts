@@ -30,13 +30,6 @@ export function onReducedMotionChange(
   }
   const mql = window.matchMedia(REDUCED_MOTION_QUERY);
   const onChange = (e: MediaQueryListEvent) => cb(e.matches);
-  if (typeof mql.addEventListener === "function") {
-    mql.addEventListener("change", onChange);
-    return () => mql.removeEventListener("change", onChange);
-  }
-  if (typeof mql.addListener === "function") {
-    mql.addListener(onChange);
-    return () => mql.removeListener(onChange);
-  }
-  return () => {};
+  mql.addEventListener("change", onChange);
+  return () => mql.removeEventListener("change", onChange);
 }
