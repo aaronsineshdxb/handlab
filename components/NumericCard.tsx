@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useState } from "react";
 import { CheckIcon } from "./icons";
+import FormField from "./bits/FormField";
 
 export interface NumericCardProps {
   question: string;
@@ -21,7 +22,6 @@ export default function NumericCard({
 }: NumericCardProps) {
   const [value, setValue] = useState("");
   const [state, setState] = useState<"idle" | "correct" | "wrong">("idle");
-  const inputId = useId();
 
   useEffect(() => {
     setValue("");
@@ -46,35 +46,45 @@ export default function NumericCard({
   const locked = state === "correct";
   const stateClass =
     state === "correct" ? " is-correct" : state === "wrong" ? " is-wrong" : "";
+  const isWrong = state === "wrong";
 
   return (
     <section className="numeric-card" aria-label="Numeric challenge">
-      <p className="numeric-card__q">{question}</p>
-      <div className="numeric-card__row">
-        <input
-          id={inputId}
-          type="number"
-          step="any"
-          inputMode="decimal"
-          aria-label={`Your answer for ${question}`}
-          value={value}
-          readOnly={locked}
-          aria-disabled={locked || undefined}
-          onChange={(e) => {
-            if (!locked) setValue(e.target.value);
-          }}
-          onKeyDown={(e) => e.key === "Enter" && submit()}
-          className={"numeric-card__input" + stateClass}
-        />
-        <button
-          type="button"
-          className="btn ghost"
-          aria-disabled={locked || undefined}
-          onClick={submit}
-        >
-          Submit
-        </button>
-      </div>
+      <FormField
+        label={question}
+        labelClassName="numeric-card__q"
+        error={isWrong ? "Not quite — try again." : null}
+        errorClassName="quiz-card__feedback--bad"
+        invalid={isWrong}
+      >
+        {(controlProps) => (
+          <div className="numeric-card__row">
+            <input
+              {...controlProps}
+              type="number"
+              step="any"
+              inputMode="decimal"
+              value={value}
+              readOnly={locked}
+              aria-disabled={locked || undefined}
+              aria-label={`Your answer for ${question}`}
+              onChange={(e) => {
+                if (!locked) setValue(e.target.value);
+              }}
+              onKeyDown={(e) => e.key === "Enter" && submit()}
+              className={"numeric-card__input" + stateClass}
+            />
+            <button
+              type="button"
+              className="btn ghost"
+              aria-disabled={locked || undefined}
+              onClick={submit}
+            >
+              Submit
+            </button>
+          </div>
+        )}
+      </FormField>
       <div role="status" aria-live="polite" aria-atomic="true">
         {state === "correct" && (
           <p className="m-sub numeric-card__ok">
@@ -83,11 +93,6 @@ export default function NumericCard({
           </p>
         )}
       </div>
-      {state === "wrong" && (
-        <div role="alert" className="quiz-card__feedback--bad">
-          Not quite — try again.
-        </div>
-      )}
     </section>
   );
 }

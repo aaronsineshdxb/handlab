@@ -159,7 +159,7 @@ export default function TeacherPage() {
     "—";
 
   return (
-    <main className="teacher-root">
+    <main id="main-content" tabIndex={-1} className="teacher-root">
       <header className="teacher-head">
         <h1>
           hand<span>lab</span> · teacher
@@ -273,6 +273,7 @@ export default function TeacherPage() {
 
           <div className="teacher-table-wrap">
             <table className="teacher-table">
+              <caption className="sr-only">Student progress roster</caption>
               <thead>
                 <tr>
                   <th scope="col">Student</th>
@@ -289,7 +290,7 @@ export default function TeacherPage() {
                     : undefined;
                   return (
                     <tr key={st.id}>
-                      <td>{st.name}</td>
+                      <th scope="row">{st.name}</th>
                       <td>{p ? p.stepIdx + 1 : "—"}</td>
                       <td>{p ? `${Math.round(p.score * 100)}%` : "—"}</td>
                       <td>{p?.hintsUsed ?? 0}</td>

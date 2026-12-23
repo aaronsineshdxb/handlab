@@ -40,4 +40,12 @@ describe("HandLabVR accessibility", () => {
     expect(elementById(markup, "toast")).toContain('role="status"');
     expect(elementById(markup, "toast")).toContain('aria-live="polite"');
   });
+
+  it("uses an aside for the VR palette, main-content target, and h3 under DISPLAY", () => {
+    expect(markup).toContain('<main id="main-content" tabindex="-1">');
+    const toolbar = elementById(markup, "vr-toolbar");
+    expect(toolbar.startsWith("<aside")).toBe(true);
+    expect(toolbar).toContain('aria-label="VR palette"');
+    expect(markup).toContain('<h3 class="accent-title">Color scheme</h3>');
+  });
 });

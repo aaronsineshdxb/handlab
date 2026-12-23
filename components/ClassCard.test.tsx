@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ClassCard from "./ClassCard";
 import type { JoinState } from "../lib/classroom/client";
@@ -179,5 +180,53 @@ describe("ClassCard focus transitions", () => {
     const codeInput = dom.querySelector('input[aria-label="Class code"]') as HTMLInputElement;
     expect(codeInput).not.toBeNull();
     expect(document.activeElement).toBe(codeInput);
+  });
+});
+
+describe("ClassCard accessibility", () => {
+  it("renders a semantic form with visible labels, 5-character hint, and autoComplete=name", () => {
+    const html = renderToStaticMarkup(
+      <ClassCard classState={null} onJoined={() => {}} onLeft={() => {}} />,
+    );
+
+    expect(html).toContain("<form");
+    expect(html).toContain('type="submit"');
+    expect(html).toContain(">Class code</label>");
+    expect(html).toContain("5-character code from your teacher");
+    expect(html).toContain(">Your name</label>");
+    expect(html).toMatch(/autocomplete="name"/i);
+  });
+
+  it("links join errors to inputs with aria-invalid and aria-describedby", async () => {
+    clientMocks.joinClass.mockRejectedValueOnce(new Error("class not found"));
+
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    act(() => {
+      root?.render(
+        <ClassCard classState={null} onJoined={() => {}} onLeft={() => {}} />,
+      );
+    });
+
+    const codeInput = container.querySelector('input[aria-label="Class code"]') as HTMLInputElement;
+    const nameInput = container.querySelector('input[aria-label="Your name"]') as HTMLInputElement;
+    const form = container.querySelector("form") as HTMLFormElement;
+
+    setNativeValue(codeInput, "ABCDE");
+    setNativeValue(nameInput, "Ada");
+
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+
+    const alert = container.querySelector('[role="alert"]');
+    expect(alert?.textContent).toBe("class not found");
+    expect(alert?.id).toBeTruthy();
+
+    expect(codeInput.getAttribute("aria-invalid")).toBe("true");
+    expect(codeInput.getAttribute("aria-describedby")).toContain(alert!.id);
+    expect(nameInput.getAttribute("aria-invalid")).toBe("true");
+    expect(nameInput.getAttribute("aria-describedby")).toBe(alert!.id);
   });
 });

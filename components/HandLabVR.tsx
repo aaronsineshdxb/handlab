@@ -143,7 +143,7 @@ export default function HandLabVR() {
 
   if (fatal)
     return (
-      <main className="vr-fatal">
+      <main id="main-content" tabIndex={-1} className="vr-fatal">
         <div>
           <h1>
             hand<span>lab</span> vr
@@ -162,7 +162,8 @@ export default function HandLabVR() {
 
   return (
     <div className="vr-root">
-      <main className="vr-stage">
+      <div className="vr-stage">
+        <main id="main-content" tabIndex={-1}>
         <canvas
           id="scene"
           ref={canvasRef}
@@ -182,7 +183,8 @@ export default function HandLabVR() {
           A, S, D, plus, minus, and 0. The object count and single-pointer scene controls are
           available in the HUD and VR palette.
         </p>
-      </main>
+        </main>
+      </div>
 
       <header className="hud-top">
         <div className="brand">
@@ -217,7 +219,7 @@ export default function HandLabVR() {
 
 
       <div className="vr-hud-body">
-      <nav
+      <aside
         id="vr-toolbar"
         className={"toolbar" + (mobileToolsOpen ? "" : " is-mobile-hidden")}
         aria-label="VR palette"
@@ -400,8 +402,8 @@ export default function HandLabVR() {
         <div className="tool-row">
           <ThemeToggle />
         </div>
-        <AccentSection />
-      </nav>
+        <AccentSection headingLevel={3} />
+      </aside>
 
       <aside
         id="vr-controls-hint"

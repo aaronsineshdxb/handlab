@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import NumericCard, { type NumericCardProps } from "./NumericCard";
 
 describe("NumericCard", () => {
-  it("renders the question, an input, and a submit control", () => {
+  it("renders the question as a label bound to the input, plus a submit control", () => {
     const html = renderToStaticMarkup(
       <NumericCard
         question="Volume in m³?"
@@ -15,18 +15,19 @@ describe("NumericCard", () => {
         onAnswer={() => {}}
       />,
     );
-    expect(html).toContain(
-      '<p class="numeric-card__q">Volume in m³?</p>',
-    );
-    expect(html).toContain("<input");
+    const labelFor = html.match(/<label for="([^"]+)"[^>]*>Volume in m³\?<\/label>/)?.[1];
+    expect(labelFor).toBeTruthy();
+    expect(html).toContain(`<input id="${labelFor}"`);
     expect(html).toContain("Submit");
   });
 
-  it("keeps the input labelled for screen readers", () => {
+  it("associates the input with its visible label for screen readers", () => {
     const html = renderToStaticMarkup(
       <NumericCard question="Q" answer={1} tolerance={0} onAnswer={() => {}} />,
     );
-    expect(html).toContain("aria-label");
+    const labelFor = html.match(/<label for="([^"]+)"[^>]*>Q<\/label>/)?.[1];
+    expect(labelFor).toBeTruthy();
+    expect(html).toContain(`id="${labelFor}"`);
   });
 });
 
@@ -124,7 +125,7 @@ describe("NumericCard grading", () => {
     expect(submit.disabled).toBe(false);
   });
 
-  it("announces a wrong (but numeric) answer with an alert element", () => {
+  it("announces a wrong (but numeric) answer with an alert element linked to the input", () => {
     const { onAnswer, input, submit } = mountNumericCard(0);
 
     fireInput(input, "7");
@@ -134,6 +135,9 @@ describe("NumericCard grading", () => {
     const alert = container?.querySelector('[role="alert"]');
     expect(alert).not.toBeNull();
     expect(alert?.textContent).toBe("Not quite — try again.");
+    expect(alert?.id).toBeTruthy();
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(input.getAttribute("aria-describedby")).toBe(alert?.id);
     expect(container?.textContent).not.toContain("Inside tolerance");
   });
 

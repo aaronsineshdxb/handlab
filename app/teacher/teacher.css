@@ -158,6 +158,11 @@
   color: var(--color-muted);
 }
 
+.teacher-table tbody th {
+  font-weight: 400;
+}
+
+.teacher-table tbody tr:last-child th,
 .teacher-table tbody tr:last-child td {
   border-bottom: none;
 }

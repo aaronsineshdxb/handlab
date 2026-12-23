@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect } from "react";
 import Link from "next/link";
 
 export default function ErrorBoundary({
@@ -9,8 +10,16 @@ export default function ErrorBoundary({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  useEffect(() => {
+    const prevTitle = document.title;
+    document.title = "500 — Tracking interrupted | HANDLAB";
+    return () => {
+      document.title = prevTitle;
+    };
+  }, []);
+
   return (
-    <main className="nf-wrap">
+    <main id="main-content" tabIndex={-1} className="nf-wrap">
       <div className="nf-grid" aria-hidden="true" />
       <div className="nf-card" role="alert">
         <p className="nf-brand">

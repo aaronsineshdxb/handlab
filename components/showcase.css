@@ -13,10 +13,21 @@
   font-family: var(--font-body);
   overflow: hidden;
 }
+.sc-main {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+}
 .sc-stage {
   position: absolute;
   inset: 0;
   z-index: 0;
+}
+.sc-status-wrap {
+  display: flex;
+  pointer-events: none;
 }
 .sc-canvas {
   width: 100%;
@@ -407,7 +418,8 @@
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
-  height: 22px;
+  height: 24px;
+  min-height: 24px;
   background: transparent;
   cursor: pointer;
   margin: 0;
@@ -1145,14 +1157,19 @@
   color: var(--color-ink-2);
   font-size: 12px;
 }
-.class-card__row {
+.class-card__form {
   display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 8px;
+}
+.class-card__fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 .class-card__input {
+  width: 100%;
   min-width: 0;
-  flex: 0 0 96px;
   padding: 6px 10px;
   border-radius: var(--radius-chip);
   border: 1px solid var(--color-control-border);
@@ -1163,13 +1180,18 @@
   text-transform: uppercase;
 }
 .class-card__input--name {
-  flex: 1 1 120px;
   text-transform: none;
+}
+.class-card__input[aria-invalid="true"] {
+  border-color: var(--color-bad);
 }
 .class-card__input:focus-visible {
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
   box-shadow: 0 0 0 2px var(--color-paper-2);
+}
+.class-card__submit {
+  align-self: flex-start;
 }
 .class-card__error {
   margin: 0;
