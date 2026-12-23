@@ -5,28 +5,31 @@ import {
   MONO_WEIGHT,
   PALM_GAIN,
   clampDepth,
-  frameStats,
   freshness,
   fuseDepth,
+  mapDistribution,
+  sampleTip,
   tipZ,
 } from "./fusion";
 
-describe("frameStats", () => {
-  it("reads the bilinear tip value and frame median/std", () => {
+describe("mapDistribution and sampleTip", () => {
+  it("computes median/std and reads the bilinear tip value on a gradient map", () => {
     // 4x4 gradient map: values 0..15
     const data = Float32Array.from({ length: 16 }, (_, i) => i);
-    const s = frameStats(data, 4, 4, 0, 0);
-    expect(s.tip).toBeCloseTo(0, 6);
-    expect(s.median).toBe(8);
-    expect(s.std).toBeGreaterThan(0);
+    const { median, std } = mapDistribution(data, 4, 4);
+    const tip = sampleTip(data, 4, 4, 0, 0, median);
+    expect(tip).toBeCloseTo(0, 6);
+    expect(median).toBe(8);
+    expect(std).toBeGreaterThan(0);
   });
 
-  it("samples the center of a flat-near-hand map", () => {
+  it("samples the center peak and background median of a flat-near-hand map", () => {
     const data = new Float32Array(16 * 16).fill(10);
     data[8 * 16 + 8] = 50; // near fingertip pixel
-    const s = frameStats(data, 16, 16, 8 / 16, 8 / 16);
-    expect(s.tip).toBeCloseTo(50, 6);
-    expect(s.median).toBe(10);
+    const { median } = mapDistribution(data, 16, 16);
+    const tip = sampleTip(data, 16, 16, 8 / 16, 8 / 16, median);
+    expect(tip).toBeCloseTo(50, 6);
+    expect(median).toBe(10);
   });
 });
 

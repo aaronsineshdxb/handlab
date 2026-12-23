@@ -402,7 +402,7 @@ export class HandCameraPipeline {
   private onTrackerResult = (r: TrackerResult): void => {
     this.bmpInFlight = false;
     if (this.disposed) return;
-    perf.detect.push(r.detectMs, performance.now());
+    perf.detect.push(r.detectMs);
     this.detectAccum += r.detectMs;
     this.detectN++;
     const hands = r.hands.map((h) => unpackLandmarks(h.pts));
@@ -493,7 +493,7 @@ export class HandCameraPipeline {
       return;
     }
     const inferMs = performance.now() - inferT0;
-    perf.detect.push(inferMs, performance.now());
+    perf.detect.push(inferMs);
     this.detectAccum += inferMs;
     this.detectN++;
     this.opts.onHands(res.landmarks ?? [], res.handednesses);

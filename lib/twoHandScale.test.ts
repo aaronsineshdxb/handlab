@@ -6,16 +6,10 @@ import {
   interHandDist,
   nextPinchState,
   pinchMid,
-  pinchRatio,
   scaleFactorForDist,
 } from "./twoHandScale";
 
 describe("two-hand pinch scale", () => {
-  it("pinchRatio normalizes thumb-index distance by palm size", () => {
-    const r = pinchRatio({ x: 0, y: 0 }, { x: 0.03, y: 0 }, 0.15);
-    expect(r).toBeCloseTo(0.2, 5);
-  });
-
   it("nextPinchState latches with hysteresis + far gate", () => {
     expect(nextPinchState(false, 0.2, 0.15)).toBe(true);
     expect(nextPinchState(false, 0.4, 0.15)).toBe(false);

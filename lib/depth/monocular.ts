@@ -407,8 +407,4 @@ export class DepthAnythingV2Provider implements DepthProvider {
     this.scratchCtx = null;
     this.setStatus("off", "");
   }
-
-  mapAge(): number {
-    return this.map ? performance.now() - this.map.t : -1;
-  }
 }

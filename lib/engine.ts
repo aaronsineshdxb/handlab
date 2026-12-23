@@ -2909,7 +2909,7 @@ export class HandLabEngine {
     // protect the animation EMA, while perf.render must see real jank.
     const rawDtMs = Math.max(0, nowMs - this.lastFrameMs);
     this.lastFrameMs = nowMs;
-    perf.render.push(rawDtMs, nowMs);
+    perf.render.push(rawDtMs);
     const dt = Math.min(rawDtMs / 1000, 0.05);
     this.elapsedSec += dt;
     const t = this.elapsedSec;

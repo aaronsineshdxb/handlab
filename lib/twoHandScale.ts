@@ -32,19 +32,6 @@ export interface PinchPoint {
   z?: number;
 }
 
-/** Thumb-index distance normalized by palm size (wrist→middle-knuckle). */
-export function pinchRatio(
-  thumbTip: PinchPoint,
-  indexTip: PinchPoint,
-  palmSize: number,
-): number {
-  const dx = thumbTip.x - indexTip.x;
-  const dy = thumbTip.y - indexTip.y;
-  const dz = ((thumbTip.z ?? 0) - (indexTip.z ?? 0)) * 0.6;
-  const pd = Math.hypot(dx, dy, dz);
-  return pd / Math.max(palmSize, 1e-4);
-}
-
 /** Hysteresis latch: closes below DOWN, opens above UP (or when too far). */
 export function nextPinchState(
   prev: boolean,

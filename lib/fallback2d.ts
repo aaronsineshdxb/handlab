@@ -114,7 +114,6 @@ const WORLD_W = 8.4;
 const WORLD_H = 5.4;
 
 export class HandLabFallbackEngine {
-  readonly isFallback = true as const;
   private opts: EngineOpts;
   private ctx: CanvasRenderingContext2D;
   private raf = 0;
@@ -1457,7 +1456,7 @@ export class HandLabFallbackEngine {
     if (document.hidden) return;
     // Raw delta before the clamp so perf.render sees real jank.
     const rawDtMs = now - this.lastT;
-    perf.render.push(rawDtMs, now);
+    perf.render.push(rawDtMs);
     const dt = Math.min(0.05, rawDtMs / 1000);
     this.lastT = now;
     if (this.spin && !this.reducedMotion) {
