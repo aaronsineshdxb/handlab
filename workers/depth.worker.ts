@@ -22,68 +22,29 @@
  * main thread pays nothing for depth until the user enables it.
  */
 
-import type { DepthDtype } from "../lib/caps";
 import { isConstrainedDevice, pickDepthDtype, readDeviceSignals } from "../lib/caps";
 import {
-  DA_V2_MODEL_ID,
-  DEPTH_ENV_OVERRIDES,
   ORT_WASM_GZ_PATHS,
   ORT_WASM_PATHS,
   supportsWasmSimd,
 } from "../lib/depth/config";
 import { inferDepth, type DepthEstimator } from "../lib/depth/inferFrame";
-
-interface ReadyMsg {
-  type: "ready";
-  device: "webgpu" | "wasm";
-  dtype: DepthDtype;
-}
-interface ErrorMsg {
-  type: "error";
-  msg: string;
-}
-interface InferErrorMsg {
-  type: "inferError";
-  /** Why it failed — the provider gives up after repeated failures and
-   *  shows this, so a broken inference is never a silent retry loop. */
-  msg: string;
-}
-interface MapMsg {
-  type: "map";
-  data: Float32Array;
-  w: number;
-  h: number;
-  median: number;
-  std: number;
-  ms: number;
-}
-type OutMsg = ReadyMsg | ErrorMsg | InferErrorMsg | MapMsg;
-
-interface InferInMsg {
-  type: "infer";
-  bitmap: ImageBitmap;
-}
-type InMsg = { type: "init" } | InferInMsg;
+import {
+  DEPTH_UNSUPPORTED_ERROR,
+  hasWebGPU,
+  loadDepthEstimator,
+  type DepthWorkerInMsg,
+  type DepthWorkerInferInMsg,
+  type DepthWorkerOutMsg,
+} from "../lib/depth/runtime";
 
 // Minimal worker-scope typing (repo tsconfig uses the "dom" lib).
 const ctx = self as unknown as {
-  onmessage: ((e: MessageEvent<InMsg>) => void) | null;
-  postMessage: (msg: OutMsg, transfer?: Transferable[]) => void;
+  onmessage: ((e: MessageEvent<DepthWorkerInMsg>) => void) | null;
+  postMessage: (msg: DepthWorkerOutMsg, transfer?: Transferable[]) => void;
 };
 
 let estimator: DepthEstimator | null = null;
-
-async function hasWebGPU(): Promise<boolean> {
-  const gpu = (
-    navigator as Navigator & { gpu?: { requestAdapter(): Promise<unknown> } }
-  ).gpu;
-  if (!gpu) return false;
-  try {
-    return (await gpu.requestAdapter()) !== null;
-  } catch {
-    return false;
-  }
-}
 
 /**
  * Prefer the precompressed ONNX Runtime (25MB -> ~6MB over the wire).
@@ -108,7 +69,7 @@ async function init(): Promise<void> {
   if (!webgpu && !supportsWasmSimd()) {
     ctx.postMessage({
       type: "error",
-      msg: "Depth AI requires WebGPU or WebAssembly SIMD (unsupported in this browser)",
+      msg: DEPTH_UNSUPPORTED_ERROR,
     });
     return;
   }
@@ -116,33 +77,20 @@ async function init(): Promise<void> {
     hasWebGPU: webgpu,
     constrained: isConstrainedDevice(readDeviceSignals()),
   });
-  const { pipeline, env } = await import("@huggingface/transformers");
-  if (env.backends?.onnx?.wasm) {
-    env.backends.onnx.wasm.wasmPaths = await ortWasmPaths();
-    env.backends.onnx.wasm.numThreads = 1;
-  }
-  Object.assign(env, DEPTH_ENV_OVERRIDES);
-  const load = (device: "webgpu" | "wasm", d: DepthDtype) =>
-    pipeline("depth-estimation", DA_V2_MODEL_ID, {
-      device,
-      dtype: d,
-    }) as Promise<DepthEstimator>;
-  let est: DepthEstimator;
-  let actualDevice: "webgpu" | "wasm" = webgpu ? "webgpu" : "wasm";
-  let actualDtype: DepthDtype = dtype;
-  try {
-    est = await load(actualDevice, actualDtype);
-  } catch (err) {
-    if (!webgpu || !supportsWasmSimd()) throw err;
-    actualDevice = "wasm";
-    actualDtype = "q8";
-    est = await load(actualDevice, actualDtype);
-  }
-  estimator = est;
-  ctx.postMessage({ type: "ready", device: actualDevice, dtype: actualDtype });
+  const loaded = await loadDepthEstimator({
+    webgpu,
+    dtype,
+    wasmPaths: await ortWasmPaths(),
+  });
+  estimator = loaded.estimator;
+  ctx.postMessage({
+    type: "ready",
+    device: loaded.device,
+    dtype: loaded.dtype,
+  });
 }
 
-async function infer(msg: InferInMsg): Promise<void> {
+async function infer(msg: DepthWorkerInferInMsg): Promise<void> {
   const est = estimator;
   if (!est) {
     msg.bitmap.close();
