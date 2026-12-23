@@ -55,6 +55,20 @@ import {
   sceneThemeNow,
   type ThemeName,
 } from "./theme";
+import {
+  KEYBOARD_FINE_STEP,
+  KEYBOARD_STEP,
+  ORBIT_FINE_STEP,
+  ORBIT_STEP,
+  ZOOM_FINE_STEP,
+  ZOOM_STEP,
+  formatCoords,
+  isEditableEventTarget,
+  type SceneControlApi,
+  type SceneObjectSummary,
+} from "./sceneControl";
+
+export type { SceneControlApi, SceneObjectSummary };
 
 export type ShapeName =
   | "cube"
@@ -80,7 +94,7 @@ export type ClipAxis = "x" | "y" | "z" | null;
 
 /** Shared engine contract implemented by both HandLabEngine (WebGL) and
  *  HandLabFallbackEngine (2D canvas). 3D-only Studio methods are optional. */
-export interface LabEngine {
+export interface LabEngine extends SceneControlApi {
   setWireframe?: (on: boolean) => void;
   setMaterialMode?: (mode: StudioMaterial) => void;
   setDetail?: (level: number) => void;
@@ -453,6 +467,8 @@ export class HandLabEngine {
   private scene = new THREE.Scene();
   private camera: THREE.PerspectiveCamera;
   private controls: OrbitControls;
+  private defaultCamDist = 8.5;
+  private _sph = new THREE.Spherical();
   private grid: THREE.GridHelper;
   private lastFrameMs = 0;
   private elapsedSec = 0;
@@ -1201,10 +1217,135 @@ export class HandLabEngine {
    *  OrbitControls limits (3–16) still apply. */
   setCameraDistance(d: number): void {
     const dist = Math.min(16, Math.max(3, Number.isFinite(d) ? d : 8.5));
+    this.defaultCamDist = dist;
     this._v1.copy(this.camera.position).sub(this.controls.target);
     if (this._v1.lengthSq() < 1e-6) this._v1.set(0, 0.3, 1);
     this._v1.setLength(dist);
     this.camera.position.copy(this.controls.target).add(this._v1);
+  }
+
+  getSceneObjects(): SceneObjectSummary[] {
+    return this.spawnables.map((m, index) => {
+      const mat = m.material as THREE.MeshStandardMaterial | undefined;
+      const color = mat?.color ? `#${mat.color.getHexString()}` : this.color;
+      return {
+        index,
+        shape: this.shapeOf(m),
+        color,
+        position: [m.position.x, m.position.y, m.position.z],
+        selected: m === this.selected,
+      };
+    });
+  }
+
+  selectObjectByIndex(index: number | null): void {
+    if (index === null) {
+      this.setSelected(null);
+      this.toast("selection cleared");
+      return;
+    }
+    const target = this.spawnables[index];
+    if (!target) return;
+    this.setSelected(target);
+    const s = this.shapeOf(target);
+    const p = target.position;
+    this.toast(`selected #${index + 1} ${s} at ${formatCoords(p.x, p.y, p.z)}`);
+  }
+
+  cycleSelection(delta = 1): void {
+    const n = this.spawnables.length;
+    if (n === 0) {
+      this.toast("no placed solids to select");
+      return;
+    }
+    const cur = this.selected ? this.spawnables.indexOf(this.selected) : -1;
+    const step = delta >= 0 ? 1 : -1;
+    const next =
+      cur === -1 ? (step > 0 ? 0 : n - 1) : (cur + step + n) % n;
+    this.selectObjectByIndex(next);
+  }
+
+  nudgeSelectedOrCursor(dx: number, dy: number, dz: number): void {
+    if (this.selected && this.spawnables.includes(this.selected)) {
+      const p = this.selected.position;
+      p.set(p.x + dx, p.y + dy, p.z + dz).clamp(this.LIM_MIN, this.LIM_MAX);
+      this.shadowsDirty = true;
+      this.opts.onScene?.();
+      const idx = this.spawnables.indexOf(this.selected);
+      const s = this.shapeOf(this.selected);
+      this.toast(`moved #${idx + 1} ${s} to ${formatCoords(p.x, p.y, p.z)}`);
+      return;
+    }
+    this.target
+      .set(this.target.x + dx, this.target.y + dy, this.target.z + dz)
+      .clamp(this.LIM_MIN, this.LIM_MAX);
+    this.cursor.position.copy(this.target);
+    this.toast(
+      `cursor at ${formatCoords(this.target.x, this.target.y, this.target.z)}`,
+    );
+  }
+
+  deleteSelected(): boolean {
+    const v = this.selected || this.grabbed || this.hovered;
+    if (!v) return false;
+    const idx = this.spawnables.indexOf(v);
+    const s = this.shapeOf(v);
+    this.scene.remove(v);
+    if (idx !== -1) this.spawnables.splice(idx, 1);
+    if (this.grabbed === v) this.grabbed = null;
+    if (this.hovered === v) this.hovered = null;
+    if (this.selected === v) this.setSelected(null);
+    this.shadowsDirty = true;
+    this.setCount();
+    this.toast(`deleted ${s} (${this.spawnables.length} remaining)`);
+    return true;
+  }
+
+  dropLinePointAtCursor(): void {
+    if (!this.lineMode) {
+      this.setLineMode(true);
+    }
+    this.placeLinePoint(this.cursor.position);
+  }
+
+  finishLine(): void {
+    if (this.activeLine) {
+      this.activeLine = null;
+      this.toast("chain done");
+      this.emitMath();
+    } else if (this.lineMode) {
+      this.setLineMode(false);
+    }
+  }
+
+  orbitCameraBy(dAzimuth: number, dPolar: number): void {
+    this._v1.copy(this.camera.position).sub(this.controls.target);
+    if (this._v1.lengthSq() < 1e-6) this._v1.set(0, 0.3, this.defaultCamDist);
+    this._sph.setFromVector3(this._v1);
+    this._sph.theta += dAzimuth;
+    this._sph.phi = Math.max(0.15, Math.min(Math.PI - 0.15, this._sph.phi + dPolar));
+    this._v1.setFromSpherical(this._sph);
+    this.camera.position.copy(this.controls.target).add(this._v1);
+    this.controls.update();
+  }
+
+  zoomCameraBy(delta: number): void {
+    this._v1.copy(this.camera.position).sub(this.controls.target);
+    if (this._v1.lengthSq() < 1e-6) this._v1.set(0, 0.3, this.defaultCamDist);
+    const minD = this.controls.minDistance || 3;
+    const maxD = this.controls.maxDistance || 16;
+    const nextDist = Math.max(minD, Math.min(maxD, this._v1.length() + delta));
+    this._v1.setLength(nextDist);
+    this.camera.position.copy(this.controls.target).add(this._v1);
+    this.controls.update();
+  }
+
+  resetCameraView(): void {
+    this.controls.target.set(0, 0, 0);
+    this._v1.set(0, 2.2, 8.5).setLength(this.defaultCamDist);
+    this.camera.position.copy(this._v1);
+    this.controls.update();
+    this.toast("camera view reset");
   }
 
   setLineMode(on: boolean): void {
@@ -2126,8 +2267,10 @@ export class HandLabEngine {
   }
 
   private setSelected(m: THREE.Mesh | null): void {
+    const changed = this.selected !== m;
     this.selected = m;
     this.selectRing.visible = !!m;
+    if (changed) this.opts.onScene?.();
   }
 
   /* ---------- pinch = click/down ; release = up ---------- */
@@ -2849,16 +2992,100 @@ export class HandLabEngine {
   /* ---------- keyboard ---------- */
 
   private onKeyDown = (e: KeyboardEvent): void => {
-    if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
-    const target = e.target as HTMLElement | null;
-    if (
-      target &&
-      (target.tagName === "INPUT" ||
-        target.tagName === "TEXTAREA" ||
-        target.isContentEditable)
-    ) {
-      return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (isEditableEventTarget(e.target)) return;
+
+    const canvasFocused = document.activeElement === this.opts.canvas;
+
+    // Continuous navigation shortcuts (allowed to repeat while canvas is focused)
+    if (canvasFocused) {
+      const step = e.shiftKey ? KEYBOARD_FINE_STEP : KEYBOARD_STEP;
+      const orbitStep = e.shiftKey ? ORBIT_FINE_STEP : ORBIT_STEP;
+      const zoomStep = e.shiftKey ? ZOOM_FINE_STEP : ZOOM_STEP;
+      switch (e.key) {
+        case "ArrowLeft":
+          e.preventDefault();
+          this.nudgeSelectedOrCursor(-step, 0, 0);
+          return;
+        case "ArrowRight":
+          e.preventDefault();
+          this.nudgeSelectedOrCursor(step, 0, 0);
+          return;
+        case "ArrowUp":
+          e.preventDefault();
+          this.nudgeSelectedOrCursor(0, step, 0);
+          return;
+        case "ArrowDown":
+          e.preventDefault();
+          this.nudgeSelectedOrCursor(0, -step, 0);
+          return;
+        case "PageUp":
+          e.preventDefault();
+          this.nudgeSelectedOrCursor(0, 0, step);
+          return;
+        case "PageDown":
+          e.preventDefault();
+          this.nudgeSelectedOrCursor(0, 0, -step);
+          return;
+        case "w":
+        case "W":
+          e.preventDefault();
+          this.orbitCameraBy(0, -orbitStep);
+          return;
+        case "s":
+        case "S":
+          e.preventDefault();
+          this.orbitCameraBy(0, orbitStep);
+          return;
+        case "a":
+        case "A":
+          e.preventDefault();
+          this.orbitCameraBy(orbitStep, 0);
+          return;
+        case "d":
+        case "D":
+          e.preventDefault();
+          this.orbitCameraBy(-orbitStep, 0);
+          return;
+        case "+":
+        case "=":
+          e.preventDefault();
+          this.zoomCameraBy(-zoomStep);
+          return;
+        case "-":
+        case "_":
+          e.preventDefault();
+          this.zoomCameraBy(zoomStep);
+          return;
+      }
     }
+
+    if (e.repeat) return;
+
+    if (canvasFocused) {
+      if (e.key === "[") {
+        e.preventDefault();
+        this.cycleSelection(-1);
+        return;
+      }
+      if (e.key === "]") {
+        e.preventDefault();
+        this.cycleSelection(1);
+        return;
+      }
+      if (e.key === " " || e.code === "Space") {
+        e.preventDefault();
+        if (this.lineMode) this.dropLinePointAtCursor();
+        else this.placeCurrentShape();
+        return;
+      }
+      if (e.key === "0") {
+        e.preventDefault();
+        this.resetCameraView();
+        return;
+      }
+    }
+
     if (e.shiftKey && e.code.startsWith("Digit")) {
       // Shift+1..5 reach the 11th..15th palette shapes, which `1–0` cannot
       // select. Shift+6..9 fall through the SHAPES.length guard.
@@ -2894,19 +3121,10 @@ export class HandLabEngine {
       this.toast("chain done");
       this.emitMath();
     }
-    if (
-      (e.key === "Delete" || e.key === "Backspace") &&
-      (this.hovered || this.grabbed)
-    ) {
-      const v = (this.grabbed || this.hovered)!;
-      this.scene.remove(v);
-      const idx = this.spawnables.indexOf(v);
-      if (idx !== -1) this.spawnables.splice(idx, 1);
-      this.grabbed = null;
-      this.hovered = null;
-      if (this.selected === v) this.setSelected(null);
-      this.shadowsDirty = true;
-      this.setCount();
+    if (e.key === "Delete" || e.key === "Backspace") {
+      if (this.deleteSelected()) {
+        e.preventDefault();
+      }
     }
   };
 

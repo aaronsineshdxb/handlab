@@ -312,6 +312,15 @@ h1, h2, h3, .brand h1, .nf-code {
   visibility: hidden;
   pointer-events: none;
 }
+.hint:focus-visible,
+.hint.vr-hint:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+#scene:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: -3px;
+}
 .hint .hint-close {
   float: right;
   background: none;
@@ -1000,8 +1009,11 @@ h1, h2, h3, .brand h1, .nf-code {
   .shape-btn,
   .vr-back-link,
   .vr-tools-toggle,
-  .vr-hint-toggle {
+  .vr-hint-toggle,
+  .scene-ctrl__btn,
+  .scene-ctrl__obj {
     min-height: 44px;
+    min-width: 44px;
   }
   .hint .hint-close {
     min-width: 44px;
@@ -1013,6 +1025,163 @@ h1, h2, h3, .brand h1, .nf-code {
     height: 44px;
     min-width: 44px;
     min-height: 44px;
+  }
+}
+
+/* ---------- Shared SceneController panel ---------- */
+.vr-scene-controller {
+  margin-top: 8px;
+}
+.scene-ctrl {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.scene-ctrl__section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.scene-ctrl__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.scene-ctrl__head h3 {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+}
+.scene-ctrl__row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.scene-ctrl__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.scene-ctrl__btn {
+  flex: 1 1 auto;
+  min-height: 34px;
+  padding: 6px 10px;
+  border-radius: var(--radius-input, 8px);
+  border: 1px solid var(--color-rule);
+  background: var(--color-paper-2);
+  color: var(--color-ink);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  transition: background-color var(--dur-micro) var(--ease-out),
+    border-color var(--dur-micro) var(--ease-out),
+    color var(--dur-micro) var(--ease-out);
+}
+.scene-ctrl__btn--sm {
+  flex: 0 0 auto;
+  min-height: 28px;
+  padding: 4px 8px;
+  font-size: 11px;
+}
+.scene-ctrl__btn--primary,
+.scene-ctrl__btn.is-active {
+  background: var(--color-ink);
+  border-color: var(--color-ink);
+  color: var(--color-paper);
+}
+.scene-ctrl__btn--danger {
+  color: var(--color-danger, #c62828);
+}
+.scene-ctrl__btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+@media (hover: hover) and (pointer: fine) {
+  .scene-ctrl__btn:not(:disabled):hover,
+  .scene-ctrl__obj:hover {
+    border-color: var(--color-ink);
+  }
+}
+.scene-ctrl__btn:focus-visible,
+.scene-ctrl__obj:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+.scene-ctrl__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 150px;
+  overflow-y: auto;
+}
+.scene-ctrl__item {
+  margin: 0;
+  padding: 0;
+}
+.scene-ctrl__obj {
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 8px;
+  border-radius: var(--radius-input, 8px);
+  border: 1px solid var(--color-rule);
+  background: var(--color-paper-2);
+  color: var(--color-ink);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
+}
+.scene-ctrl__obj.is-selected {
+  border-color: var(--color-accent);
+  background: color-mix(in oklch, var(--color-accent) 14%, var(--color-paper-2));
+  font-weight: 600;
+}
+.scene-ctrl__swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  border: 1px solid rgba(0, 0, 0, 0.2);
+}
+.scene-ctrl__obj-name {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.scene-ctrl__coords {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-muted);
+  flex-shrink: 0;
+}
+.scene-ctrl__empty {
+  margin: 0;
+  font-size: 12px;
+  color: var(--color-muted);
+  line-height: 1.45;
+}
+@media (pointer: coarse) {
+  .scene-ctrl__btn,
+  .scene-ctrl__btn--sm,
+  .scene-ctrl__obj {
+    min-height: 44px;
+    min-width: 44px;
   }
 }
 
