@@ -44,6 +44,13 @@ import {
   pinchMid,
   scaleFactorForDist,
 } from "./twoHandScale";
+import {
+  importSceneJsonText,
+  isValidSceneData,
+  loadSceneFromStorage,
+  parseSceneJson,
+  saveSceneToStorage,
+} from "./sceneStorage";
 import { cmPerMeterFor, ndcFromLandmark, rulerText } from "./ruler";
 import type { SceneSnap } from "./lessons/checks";
 import {
@@ -208,24 +215,6 @@ export interface SceneData {
   version: 1;
   objects: SceneObjectData[];
   chains: [number, number, number][][];
-}
-
-// Audit §3.1: reject absurd coordinates (e.g. 1e300) that could cause
-// Three.js matrix singularities or render stalls. 100 is far outside the
-// placeable bounds (±4) but leaves headroom for file-format evolution.
-const SCENE_COORD_LIMIT = 100;
-
-function isNum3(a: unknown): a is [number, number, number] {
-  return (
-    Array.isArray(a) &&
-    a.length === 3 &&
-    a.every(
-      (v) =>
-        typeof v === "number" &&
-        Number.isFinite(v) &&
-        Math.abs(v) <= SCENE_COORD_LIMIT,
-    )
-  );
 }
 
 export interface EngineOpts {
@@ -1314,34 +1303,15 @@ export class HandLabEngine {
   }
 
   importScene(data: SceneData): boolean {
-    const bad = (): boolean => {
+    if (
+      !isValidSceneData(data, {
+        isValidShape: (s) => SHAPES.includes(s as ShapeName),
+        requireHexColor: true,
+        validateScale: true,
+      })
+    ) {
       this.toast("scene data invalid — nothing loaded");
       return false;
-    };
-    if (!data || data.version !== 1) return bad();
-    if (
-      !Array.isArray(data.objects) ||
-      !Array.isArray(data.chains) ||
-      data.objects.length > 500 ||
-      data.chains.length > 100
-    )
-      return bad();
-    for (const o of data.objects) {
-      if (
-        !o ||
-        !SHAPES.includes(o.s) ||
-        typeof o.c !== "string" ||
-        !/^#[0-9a-fA-F]{6}$/.test(o.c) ||
-        !isNum3(o.p) ||
-        !isNum3(o.r) ||
-        (o.k !== undefined &&
-          !(Array.isArray(o.k) && o.k.length === 3 && o.k.every((v) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= SCENE_COORD_LIMIT)))
-      )
-        return bad();
-    }
-    for (const ch of data.chains) {
-      if (!Array.isArray(ch) || ch.length > 200 || !ch.every(isNum3))
-        return bad();
     }
     this.clearAll();
     this.clearLines();
@@ -1374,12 +1344,11 @@ export class HandLabEngine {
   }
 
   importSceneJson(text: string): boolean {
-    try {
-      return this.importScene(JSON.parse(text) as SceneData);
-    } catch {
-      this.toast("scene file is not valid JSON");
-      return false;
-    }
+    return importSceneJsonText<SceneData>(
+      text,
+      (data) => this.importScene(data),
+      (msg) => this.toast(msg),
+    );
   }
 
   /* ---------- ghost scene overlay ---------- */
@@ -1393,39 +1362,20 @@ export class HandLabEngine {
    * Returns false (with a toast) on invalid JSON or an unknown shape.
    */
   setGhostScene(text: string): boolean {
-    let data: SceneData;
-    try {
-      data = JSON.parse(text) as SceneData;
-    } catch {
-      this.toast("ghost scene is not valid JSON");
-      return false;
-    }
-    const bad = (): boolean => {
+    const parsed = parseSceneJson<SceneData>(text, () =>
+      this.toast("ghost scene is not valid JSON"),
+    );
+    if (!parsed.ok) return false;
+    const data = parsed.data;
+    if (
+      !isValidSceneData(data, {
+        isValidShape: (s) => SHAPES.includes(s as ShapeName),
+        requireHexColor: false,
+        validateScale: true,
+      })
+    ) {
       this.toast("ghost scene data invalid");
       return false;
-    };
-    if (!data || data.version !== 1) return bad();
-    if (
-      !Array.isArray(data.objects) ||
-      !Array.isArray(data.chains) ||
-      data.objects.length > 500 ||
-      data.chains.length > 100
-    )
-      return bad();
-    for (const o of data.objects) {
-      if (
-        !o ||
-        !SHAPES.includes(o.s) ||
-        typeof o.c !== "string" ||
-        !isNum3(o.p) ||
-        !isNum3(o.r) ||
-        (o.k !== undefined && !isNum3(o.k))
-      )
-        return bad();
-    }
-    for (const ch of data.chains) {
-      if (!Array.isArray(ch) || ch.length > 200 || !ch.every(isNum3))
-        return bad();
     }
     this.clearGhostMeshes();
     const clampScale = (v: number): number =>
@@ -1465,33 +1415,15 @@ export class HandLabEngine {
     this.ghostGeos.length = 0;
   }
 
-  private static STORE_KEY = "handlab.scene.v1";
-
   saveToStorage(): void {
-    try {
-      localStorage.setItem(
-        HandLabEngine.STORE_KEY,
-        JSON.stringify(this.exportScene()),
-      );
-      this.toast("scene saved in this browser");
-    } catch {
-      this.toast("scene save failed (storage full?)");
-    }
+    saveSceneToStorage(this.exportScene(), (msg) => this.toast(msg));
   }
 
   loadFromStorage(): void {
-    let raw: string | null = null;
-    try {
-      raw = localStorage.getItem(HandLabEngine.STORE_KEY);
-    } catch {
-      this.toast("saved scene unreadable");
-      return;
-    }
-    if (!raw) {
-      this.toast("no saved scene yet");
-      return;
-    }
-    this.importSceneJson(raw);
+    loadSceneFromStorage(
+      (raw) => this.importSceneJson(raw),
+      (msg) => this.toast(msg),
+    );
   }
 
   exportPNG(): string | null {

@@ -45,6 +45,12 @@ import { PalmDepthProvider } from "./depth/palm";
 import { DEPTH_RANGE } from "./depth/fusion";
 import type { HandTracker, TrackerResult } from "./handTracker";
 import {
+  importSceneJsonText,
+  isValidSceneData,
+  loadSceneFromStorage,
+  saveSceneToStorage,
+} from "./sceneStorage";
+import {
   SCALE_MAX,
   SCALE_MIN,
   interHandDist,
@@ -123,22 +129,6 @@ interface Chain2D {
   id: number;
   pts: { x: number; y: number }[];
   closed: boolean;
-}
-
-// Audit §3.1: see lib/engine.ts — same bound for the 2D fallback importer.
-const SCENE_COORD_LIMIT = 100;
-
-function isNum3(a: unknown): a is [number, number, number] {
-  return (
-    Array.isArray(a) &&
-    a.length === 3 &&
-    a.every(
-      (v) =>
-        typeof v === "number" &&
-        Number.isFinite(v) &&
-        Math.abs(v) <= SCENE_COORD_LIMIT,
-    )
-  );
 }
 
 const WORLD_W = 8.4;
@@ -457,32 +447,15 @@ export class HandLabFallbackEngine {
   }
 
   importScene(data: SceneData): boolean {
-    const bad = (): boolean => {
+    if (
+      !isValidSceneData(data, {
+        isValidShape: (s) => SHAPES.includes(s as ShapeName),
+        requireHexColor: true,
+        validateScale: false,
+      })
+    ) {
       this.toast("scene data invalid — nothing loaded");
       return false;
-    };
-    if (!data || data.version !== 1) return bad();
-    if (
-      !Array.isArray(data.objects) ||
-      !Array.isArray(data.chains) ||
-      data.objects.length > 500 ||
-      data.chains.length > 100
-    )
-      return bad();
-    for (const o of data.objects) {
-      if (
-        !o ||
-        !SHAPES.includes(o.s) ||
-        typeof o.c !== "string" ||
-        !/^#[0-9a-fA-F]{6}$/.test(o.c) ||
-        !isNum3(o.p) ||
-        !isNum3(o.r)
-      )
-        return bad();
-    }
-    for (const ch of data.chains) {
-      if (!Array.isArray(ch) || ch.length > 200 || !ch.every(isNum3))
-        return bad();
     }
     this.clearAll();
     this.clearLines();
@@ -515,41 +488,22 @@ export class HandLabFallbackEngine {
   }
 
   importSceneJson(text: string): boolean {
-    try {
-      return this.importScene(JSON.parse(text) as SceneData);
-    } catch {
-      this.toast("scene file is not valid JSON");
-      return false;
-    }
+    return importSceneJsonText<SceneData>(
+      text,
+      (data) => this.importScene(data),
+      (msg) => this.toast(msg),
+    );
   }
 
-  private static STORE_KEY = "handlab.scene.v1";
-
   saveToStorage(): void {
-    try {
-      localStorage.setItem(
-        HandLabFallbackEngine.STORE_KEY,
-        JSON.stringify(this.exportScene()),
-      );
-      this.toast("scene saved in this browser");
-    } catch {
-      this.toast("scene save failed (storage full?)");
-    }
+    saveSceneToStorage(this.exportScene(), (msg) => this.toast(msg));
   }
 
   loadFromStorage(): void {
-    let raw: string | null = null;
-    try {
-      raw = localStorage.getItem(HandLabFallbackEngine.STORE_KEY);
-    } catch {
-      this.toast("saved scene unreadable");
-      return;
-    }
-    if (!raw) {
-      this.toast("no saved scene yet");
-      return;
-    }
-    this.importSceneJson(raw);
+    loadSceneFromStorage(
+      (raw) => this.importSceneJson(raw),
+      (msg) => this.toast(msg),
+    );
   }
 
   exportPNG(): string | null {
