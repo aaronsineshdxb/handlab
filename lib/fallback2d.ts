@@ -25,7 +25,12 @@ import {
 } from "./engine";
 import { Sw3dRenderer, parseHexColor } from "./sw3d";
 import type { SceneSnap } from "./lessons/checks";
-import { pythagorasOf } from "./geometry/chainMath";
+import {
+  chainLength,
+  interiorAnglesDeg,
+  pythagorasOf,
+  sumDegrees,
+} from "./geometry/chainMath";
 import {
   MODEL_URL,
   MODEL_GZ_URL,
@@ -857,16 +862,9 @@ export class HandLabFallbackEngine {
     const pts = L.pts.map(
       (p) => [p.x, p.y, 0] as [number, number, number],
     );
-    let total = 0;
-    const segs = Math.max(0, pts.length - 1 + (L.closed && pts.length > 2 ? 1 : 0));
     const n = pts.length;
-    const loop = L.closed && n >= 3 ? [...pts, pts[0]] : pts;
-    for (let k = 1; k < loop.length; k++) {
-      total += Math.hypot(
-        loop[k][0] - loop[k - 1][0],
-        loop[k][1] - loop[k - 1][1],
-      );
-    }
+    const segs = Math.max(0, n - 1 + (L.closed && n > 2 ? 1 : 0));
+    const total = chainLength(pts, L.closed);
     let area = 0;
     let cx = 0;
     let cy = 0;
@@ -891,42 +889,11 @@ export class HandLabFallbackEngine {
       cx /= n;
       cy /= n;
     }
-    const angles: number[] = [];
-    if (L.closed && n >= 3) {
-      for (let k = 0; k < n; k++) {
-        const a = pts[(k + n - 1) % n];
-        const b = pts[k];
-        const c = pts[(k + 1) % n];
-        const v1 = [a[0] - b[0], a[1] - b[1]];
-        const v2 = [c[0] - b[0], c[1] - b[1]];
-        const d1 = Math.hypot(v1[0], v1[1]) || 1e-9;
-        const d2 = Math.hypot(v2[0], v2[1]) || 1e-9;
-        const cos = Math.min(
-          1,
-          Math.max(-1, (v1[0] * v2[0] + v1[1] * v2[1]) / (d1 * d2)),
-        );
-        angles.push((Math.acos(cos) * 180) / Math.PI);
-      }
-    } else if (!L.closed && n >= 3) {
-      for (let k = 1; k + 1 < n; k++) {
-        const a = pts[k - 1];
-        const b = pts[k];
-        const c = pts[k + 1];
-        const v1 = [a[0] - b[0], a[1] - b[1]];
-        const v2 = [c[0] - b[0], c[1] - b[1]];
-        const d1 = Math.hypot(v1[0], v1[1]) || 1e-9;
-        const d2 = Math.hypot(v2[0], v2[1]) || 1e-9;
-        const cos = Math.min(
-          1,
-          Math.max(-1, (v1[0] * v2[0] + v1[1] * v2[1]) / (d1 * d2)),
-        );
-        angles.push((Math.acos(cos) * 180) / Math.PI);
-      }
-    }
+    const angles = interiorAnglesDeg(pts, L.closed);
     // Mirrors lib/engine.ts getMeasurements: sum of interior angles for
     // closed loops, Pythagoras triple data for open 3-point chains.
     const angleSum =
-      L.closed && angles.length > 0 ? angles.reduce((s, a) => s + a, 0) : null;
+      L.closed && angles.length > 0 ? sumDegrees(angles) : null;
     const pythag = !L.closed ? pythagorasOf(pts) : null;
     return {
       id: L.id || i,

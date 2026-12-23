@@ -27,6 +27,7 @@ import { nextPixelRatio, PR_MAX_CAP } from "./adaptivePr";
 import { isIPadOS } from "./caps";
 import {
   angleSumText,
+  chainLength,
   interiorAnglesDeg,
   pythagorasOf,
   pythagText,
@@ -2571,7 +2572,8 @@ export class HandLabEngine {
   getMeasurements(): Measurement[] {
     return this.polylines.map((L, id) => {
       const closed = this.isClosed(L);
-      const total = polyTotal(L.pts, closed);
+      const pts: Pt[] = L.pts.map((p) => [p.x, p.y, p.z] as Pt);
+      const total = chainLength(pts, closed);
       const loop =
         closed &&
         L.pts.length > 2 &&
@@ -2583,28 +2585,13 @@ export class HandLabEngine {
           ? newellArea(loop)
           : { area: 0, normal: new THREE.Vector3(0, 1, 0) };
       const c = centroidOf(L.pts);
-      const angles: number[] = [];
+      const anglePts = loop.length < L.pts.length ? pts.slice(0, -1) : pts;
       // open chain: interior joints; closed: every vertex incl. wrap-around
-      if (!closed) {
-        for (let i = 1; i + 1 < L.pts.length; i++)
-          angles.push(this.angleAt(L.pts[i - 1], L.pts[i], L.pts[i + 1]));
-      } else if (loop.length >= 3) {
-        for (let i = 0; i < loop.length; i++)
-          angles.push(
-            this.angleAt(
-              loop[(i - 1 + loop.length) % loop.length],
-              loop[i],
-              loop[(i + 1) % loop.length],
-            ),
-          );
-      }
-      const pts: [number, number, number][] = L.pts.map(
-        (p) => [p.x, p.y, p.z] as [number, number, number],
-      );
+      const angles = interiorAnglesDeg(anglePts, closed);
       // (n−2)·180° comparison basis for closed loops; pure triple data for
       // open 3-point chains. Both feed the React measure panel via onMath.
       const angleSum =
-        closed && angles.length > 0 ? angles.reduce((s, a) => s + a, 0) : null;
+        closed && angles.length > 0 ? sumDegrees(angles) : null;
       const pythag = !closed ? pythagorasOf(pts) : null;
       return {
         id,
