@@ -22,7 +22,6 @@ import {
   type SceneData,
   type ShapeName,
   type StudioMaterial,
-  type UiState,
 } from "./engine";
 import { Sw3dRenderer, parseHexColor } from "./sw3d";
 import type { SceneSnap } from "./lessons/checks";
@@ -57,9 +56,6 @@ import {
   onThemeChange,
 } from "./theme";
 
-export { SHAPES, initialUiState };
-export type { CamState, EngineOpts, HudNodes, Measurement, SceneData, ShapeName, UiState };
-
 const SOFTWARE_WEBGL_RE =
   /swiftshader|llvmpipe|softpipe|software rasterizer|microsoft basic render|mesa offscreen|angle.*swiftshader/i;
 
@@ -79,29 +75,6 @@ export function isSoftwareWebGL(): boolean {
     const lose = gl.getExtension("WEBGL_lose_context");
     lose?.loseContext();
     return SOFTWARE_WEBGL_RE.test(renderer);
-  } catch {
-    return false;
-  }
-}
-
-export function isWebGLAvailable(): boolean {
-  try {
-    const cv = document.createElement("canvas");
-    const gl2 = cv.getContext("webgl2");
-    if (gl2) {
-      const lose = gl2.getExtension("WEBGL_lose_context");
-      lose?.loseContext();
-      return true;
-    }
-    const gl1 = cv.getContext("webgl");
-    if (gl1) {
-      const lose = (gl1 as WebGLRenderingContext).getExtension(
-        "WEBGL_lose_context",
-      );
-      lose?.loseContext();
-      return true;
-    }
-    return false;
   } catch {
     return false;
   }

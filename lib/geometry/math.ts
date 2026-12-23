@@ -178,9 +178,6 @@ export const SHAPE_DEFS: Record<ShowcaseShapeId, ShapeDef> = {
   },
 };
 
-export const SIMPLE_SHAPES: ShowcaseShapeId[] = ["cube", "prism", "sphere", "cylinder", "cone", "pyramid"];
-export const COMPLEX_SHAPES: ShowcaseShapeId[] = ["torus", "dome", "hexPrism", "triPrism", "capsule", "icosa"];
-
 export function dimsFor(id: ShowcaseShapeId): Required<Pick<ShapeDims, "a" | "w" | "h" | "d" | "r" | "R">> {
   return { ...SHAPE_DEFS[id].defaults };
 }
@@ -314,12 +311,6 @@ export function metricsFor(id: ShowcaseShapeId, p: ShapeDims): SolidMetrics {
   return { volume, area, faces: def.faces, vertices: def.vertices, edges: def.edges, euler, volumeSym, volumeSub, areaSym, areaSub };
 }
 
-/** Golden-ratio comparison helper for Studio mode. */
-export function goldenPair(span: number): { long: number; short: number; ratio: number } {
-  const phi = (1 + Math.sqrt(5)) / 2;
-  return { long: span, short: span / phi, ratio: phi };
-}
-
 /**
  * Spawn scale for the hand-tracking sandbox: ratios of the live slider dims
  * against each shape's defaults, so at defaults newly placed meshes keep
@@ -362,5 +353,3 @@ export function spawnScaleFor(id: ShowcaseShapeId, p: ShapeDims): [number, numbe
       return [ratio(d.r, base.r), ratio(d.h, base.h), ratio(d.r, base.r)];
   }
 }
-
-export const fmt = f2;
