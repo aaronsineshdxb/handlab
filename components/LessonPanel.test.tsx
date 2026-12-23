@@ -1,8 +1,13 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Lesson, Progress } from "../lib/lessons/types";
 import type { SceneSnap } from "../lib/lessons/checks";
 import LessonPanel, { getVisibleStepIndexes } from "./LessonPanel";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const emptySnap: SceneSnap = { objects: [], chains: [], quizAnswers: {} };
 
@@ -259,5 +264,89 @@ describe("LessonPanel hint ladder", () => {
 
     expect(markup).toContain("Show hint");
     expect(markup).not.toContain("Show me");
+  });
+
+  describe("focus transitions", () => {
+    let root: Root | null = null;
+    let container: HTMLElement | null = null;
+
+    afterEach(() => {
+      act(() => {
+        root?.unmount();
+      });
+      container?.remove();
+      root = null;
+      container = null;
+    });
+
+    it("moves focus to the revealed hint text after Show hint and to the ghost status banner after Show me", () => {
+      const ghostLesson: Lesson = {
+        ...hintedLesson,
+        steps: [
+          {
+            ...hintedLesson.steps[0]!,
+            solution: {
+              version: 1,
+              objects: [],
+              chains: [[[0, 0, 0], [1, 0, 0], [1, 1, 0]]],
+            },
+          },
+        ],
+      };
+
+      const onShowSolution = vi.fn(() => true);
+      container = document.createElement("div");
+      document.body.append(container);
+      root = createRoot(container);
+
+      act(() => {
+        root!.render(
+          <LessonPanel
+            lessons={[ghostLesson]}
+            active={ghostLesson.id}
+            stepIdx={0}
+            onSelect={() => {}}
+            onNext={() => {}}
+            onBack={() => {}}
+            onShowSolution={onShowSolution}
+            snap={emptySnap}
+          />,
+        );
+      });
+
+      const showHintBtn = [...container.querySelectorAll("button")].find(
+        (b) => b.textContent === "Show hint",
+      ) as HTMLButtonElement;
+      showHintBtn.focus();
+      expect(document.activeElement).toBe(showHintBtn);
+
+      act(() => {
+        showHintBtn.click();
+      });
+
+      const hintParagraph = [...container.querySelectorAll("p")].find((p) =>
+        p.textContent?.includes("Hint: Endpoints snap when close."),
+      ) as HTMLParagraphElement;
+      expect(hintParagraph).toBeDefined();
+      expect(hintParagraph.getAttribute("tabindex")).toBe("-1");
+      expect(document.activeElement).toBe(hintParagraph);
+
+      const showMeBtn = [...container.querySelectorAll("button")].find(
+        (b) => b.textContent === "Show me",
+      ) as HTMLButtonElement;
+      showMeBtn.focus();
+      expect(document.activeElement).toBe(showMeBtn);
+
+      act(() => {
+        showMeBtn.click();
+      });
+
+      expect(onShowSolution).toHaveBeenCalledTimes(1);
+      const ghostBanner = container.querySelector('p[role="status"]') as HTMLParagraphElement;
+      expect(ghostBanner).not.toBeNull();
+      expect(ghostBanner.textContent).toContain("Solution ghost showing");
+      expect(ghostBanner.getAttribute("tabindex")).toBe("-1");
+      expect(document.activeElement).toBe(ghostBanner);
+    });
   });
 });

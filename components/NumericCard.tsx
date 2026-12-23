@@ -43,6 +43,7 @@ export default function NumericCard({
     onAnswer(parsed);
   };
 
+  const locked = state === "correct";
   const stateClass =
     state === "correct" ? " is-correct" : state === "wrong" ? " is-wrong" : "";
 
@@ -57,15 +58,18 @@ export default function NumericCard({
           inputMode="decimal"
           aria-label={`Your answer for ${question}`}
           value={value}
-          disabled={state === "correct"}
-          onChange={(e) => setValue(e.target.value)}
+          readOnly={locked}
+          aria-disabled={locked || undefined}
+          onChange={(e) => {
+            if (!locked) setValue(e.target.value);
+          }}
           onKeyDown={(e) => e.key === "Enter" && submit()}
           className={"numeric-card__input" + stateClass}
         />
         <button
           type="button"
           className="btn ghost"
-          disabled={state === "correct"}
+          aria-disabled={locked || undefined}
           onClick={submit}
         >
           Submit

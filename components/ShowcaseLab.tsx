@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, useReducedMotion } from "motion/react";
 import {
   HandLabEngine,
   SHAPES,
@@ -24,12 +24,12 @@ import {
 import ThemeToggle from "./bits/ThemeToggle";
 import { AccentSection } from "./bits/AccentPicker";
 import ColorWell from "./bits/ColorWell";
+import DrawerPanel from "./bits/DrawerPanel";
 import SegmentedControl from "./bits/SegmentedControl";
 import DomainSwitcher from "./DomainSwitcher";
 import LessonPanel, { type LessonPanelView } from "./LessonPanel";
 import {
   CameraIcon,
-  CloseXIcon,
   CrosshairIcon,
   DownloadIcon,
   FolderOpenIcon,
@@ -120,6 +120,7 @@ function UnifiedLab() {
   const [rulerChip, setRulerChip] = useState(false);
   const [spanCm, setSpanCm] = useState(18);
   const [mathOpen, setMathOpen] = useState(() => !isNarrowViewport());
+  const [mathAutoFocus, setMathAutoFocus] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [is2D, setIs2D] = useState(false);
   const [fatal, setFatal] = useState<string | null>(null);
@@ -163,6 +164,7 @@ function UnifiedLab() {
     help: null,
     lessons: null,
   });
+  const mathTriggerRef = useRef<HTMLButtonElement | null>(null);
   const lastDrawerRef = useRef<DrawerId | null>(null);
   const dHandRef = useRef<HTMLSpanElement>(null);
   const tHandRef = useRef<HTMLSpanElement>(null);
@@ -355,6 +357,13 @@ function UnifiedLab() {
     }
   }, []);
 
+  const closeMath = useCallback((restoreFocus = false) => {
+    setMathOpen(false);
+    if (restoreFocus) {
+      queueMicrotask(() => mathTriggerRef.current?.focus());
+    }
+  }, []);
+
   const toggleDrawer = useCallback((id: DrawerId) => {
     setDrawer((cur) => {
       const next = cur === id ? null : id;
@@ -370,6 +379,7 @@ function UnifiedLab() {
   }, []);
 
   const toggleMath = useCallback(() => {
+    setMathAutoFocus(true);
     setMathOpen((cur) => {
       const next = !cur;
       if (next && isNarrowViewport()) {
@@ -393,17 +403,23 @@ function UnifiedLab() {
 
   const selectShape = useCallback((s: ShapeName) => {
     engineRef.current?.setShape(s);
-    setDrawer(null);
-  }, []);
+    closeDrawer(true);
+  }, [closeDrawer]);
 
   const setMode = useCallback((next: LabMode) => {
     const isStudio = next === "studio";
     setStudio(isStudio);
-    setDrawer(null);
+    const activeDrawerId = lastDrawerRef.current;
+    const activeDrawerEl = activeDrawerId
+      ? document.getElementById(`sc-drawer-${activeDrawerId}`)
+      : null;
+    const fromInsideDrawer =
+      !!activeDrawerEl && activeDrawerEl.contains(document.activeElement);
+    closeDrawer(fromInsideDrawer);
     if (!isStudio) {
       setStudioState(DEFAULT_STUDIO);
     }
-  }, []);
+  }, [closeDrawer]);
 
   const download = (name: string, url: string) => {
     const a = document.createElement("a");
@@ -670,17 +686,6 @@ function UnifiedLab() {
     [studio],
   );
 
-  useEffect(() => {
-    if (!drawer) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.stopPropagation();
-      closeDrawer(true);
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [drawer, closeDrawer]);
-
   const mid = mathIdFor(ui.shape);
   const shapeLabel = SHAPE_LABELS[ui.shape];
   const params = mid === "knot" ? [] : SHAPE_DEFS[mid].params;
@@ -832,6 +837,7 @@ function UnifiedLab() {
           <span><CameraIcon size={18} /></span><i>camera</i>
         </button>
         <button
+          ref={mathTriggerRef}
           type="button"
           className={"sc-fab" + (mathOpen ? " active" : "")}
           aria-expanded={mathOpen}
@@ -882,19 +888,15 @@ function UnifiedLab() {
 
       <AnimatePresence mode="wait">
         {drawer === "shapes" && (
-          <motion.aside
+          <DrawerPanel
             key="drawer-shapes"
             id="sc-drawer-shapes"
             className={drawerClass}
-            aria-label="Shape library"
-            {...drawerMotion}
+            ariaLabel="Shape library"
+            title={studio ? "Full library" : "Foundations"}
+            onClose={() => closeDrawer(true)}
+            motionProps={drawerMotion}
           >
-            <div className="sc-drawer__head">
-              <h2>{studio ? "Full library" : "Foundations"}</h2>
-              <button type="button" aria-label="Close" onClick={() => closeDrawer(true)}>
-                <CloseXIcon size={14} />
-              </button>
-            </div>
             <div className="sc-shape-grid">
               {shapes.map((id) => (
                 <button
@@ -928,23 +930,19 @@ function UnifiedLab() {
                 <span>Recenter</span>
               </button>
             </div>
-          </motion.aside>
+          </DrawerPanel>
         )}
 
         {drawer === "settings" && (
-          <motion.aside
+          <DrawerPanel
             key="drawer-settings"
             id="sc-drawer-settings"
             className={drawerClass}
-            aria-label="Settings and scene"
-            {...drawerMotion}
+            ariaLabel="Settings and scene"
+            title="Settings & scene"
+            onClose={() => closeDrawer(true)}
+            motionProps={drawerMotion}
           >
-            <div className="sc-drawer__head">
-              <h2>Settings &amp; scene</h2>
-              <button type="button" aria-label="Close" onClick={() => closeDrawer(true)}>
-                <CloseXIcon size={14} />
-              </button>
-            </div>
             <h3 className="solid-math__h">Display</h3>
             <ThemeToggle />
             <AccentSection headingLevel={3} />
@@ -979,23 +977,19 @@ function UnifiedLab() {
             </div>
             <p className="sc-note">Load a target scene as a translucent ghost to match — ghosts ignore checks, picking, and exports.</p>
             <input ref={ghostFileRef} type="file" accept="application/json,.json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void onGhostImport(f); e.target.value = ""; }} />
-          </motion.aside>
+          </DrawerPanel>
         )}
 
         {drawer === "line" && (
-          <motion.aside
+          <DrawerPanel
             key="drawer-line"
             id="sc-drawer-line"
             className={drawerClass}
-            aria-label="Line tools"
-            {...drawerMotion}
+            ariaLabel="Line tools"
+            title={<>Measure · lines <kbd>L</kbd></>}
+            onClose={() => closeDrawer(true)}
+            motionProps={drawerMotion}
           >
-            <div className="sc-drawer__head">
-              <h2>Measure · lines <kbd>L</kbd></h2>
-              <button type="button" aria-label="Close" onClick={() => closeDrawer(true)}>
-                <CloseXIcon size={14} />
-              </button>
-            </div>
             <div className="sc-chips">
               <button type="button" className={"sc-chip" + (ui.lineMode ? " on" : "")} aria-pressed={ui.lineMode} onClick={() => engineRef.current?.setLineMode(!ui.lineMode)}>
                 Line: {ui.lineMode ? "On" : "Off"}
@@ -1063,45 +1057,37 @@ function UnifiedLab() {
               </button>
             </div>
             <p className="sc-note">Tap points to measure — lengths, angles, and area update live. Tap near dots to snap. Solids stay creatable in line mode via Place / <kbd>P</kbd> / Shift+click.</p>
-          </motion.aside>
+          </DrawerPanel>
         )}
 
         {drawer === "help" && (
-          <motion.aside
+          <DrawerPanel
             key="drawer-help"
             id="sc-drawer-help"
             className={drawerClass}
-            aria-label="Gesture map"
-            {...drawerMotion}
+            ariaLabel="Gesture map"
+            title="Gesture map"
+            onClose={() => closeDrawer(true)}
+            motionProps={drawerMotion}
           >
-            <div className="sc-drawer__head">
-              <h2>Gesture map</h2>
-              <button type="button" aria-label="Close" onClick={() => closeDrawer(true)}>
-                <CloseXIcon size={14} />
-              </button>
-            </div>
             <p className="sc-note"><kbd>move index</kbd> cursor follows your view</p>
             <p className="sc-note"><kbd>push in-out</kbd> depth along view axis</p>
             <p className="sc-note"><kbd>pinch tap</kbd> place / select · <kbd>hold</kbd> grab + drag</p>
             <p className="sc-note"><kbd>fist 0.6s</kbd> delete hovered · <kbd>L</kbd> line mode · <kbd>R</kbd> recenter</p>
             <p className="sc-note">No webcam? Mouse moves on your view plane, click places, drag moves.</p>
-          </motion.aside>
+          </DrawerPanel>
         )}
 
         {drawer === "lessons" && (
-          <motion.aside
+          <DrawerPanel
             key="drawer-lessons"
             id="sc-drawer-lessons"
             className={`${drawerClass} sc-lessons`}
-            aria-label="Guided lessons"
-            {...drawerMotion}
+            ariaLabel="Guided lessons"
+            title="Lessons"
+            onClose={() => closeDrawer(true)}
+            motionProps={drawerMotion}
           >
-            <div className="sc-drawer__head">
-              <h2>Lessons</h2>
-              <button type="button" aria-label="Close" onClick={() => closeDrawer(true)}>
-                <CloseXIcon size={14} />
-              </button>
-            </div>
             <LessonPanel
               embedded
               lessons={rolledLessons}
@@ -1142,7 +1128,7 @@ function UnifiedLab() {
               </a>
             </div>
             <input ref={lessonFileRef} type="file" accept="application/json,.json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void onLessonImport(f); e.target.value = ""; }} />
-          </motion.aside>
+          </DrawerPanel>
         )}
       </AnimatePresence>
 
@@ -1195,6 +1181,8 @@ function UnifiedLab() {
             shape={ui.shape}
             dims={dims}
             onReset={resetDims}
+            onClose={() => closeMath(true)}
+            autoFocus={mathAutoFocus}
             studio={studio}
             is2D={is2D}
             studioState={studioState}

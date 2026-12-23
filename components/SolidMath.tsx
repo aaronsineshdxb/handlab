@@ -1,7 +1,7 @@
 "use client";
 
 import { memo, useEffect, useState, type CSSProperties } from "react";
-import { motion, useReducedMotion } from "motion/react";
+import { useReducedMotion } from "motion/react";
 import {
   SHAPE_DEFS,
   metricsFor,
@@ -9,6 +9,7 @@ import {
   type ShowcaseShapeId,
 } from "../lib/geometry/math";
 import type { ClipAxis, ShapeName, StudioMaterial } from "../lib/engine";
+import DrawerPanel from "./bits/DrawerPanel";
 import NetSvg, { hasUnfoldableNet } from "./NetSvg";
 
 function sliderTrackStyle(value: number, min: number, max: number): CSSProperties {
@@ -35,6 +36,8 @@ interface SolidMathProps {
   shape: ShapeName;
   dims: ShapeDims;
   onReset: () => void;
+  onClose?: () => void;
+  autoFocus?: boolean;
   studio: boolean;
   is2D: boolean;
   studioState: StudioState;
@@ -73,6 +76,8 @@ function SolidMath({
   shape,
   dims,
   onReset,
+  onClose,
+  autoFocus = true,
   studio,
   is2D,
   studioState,
@@ -113,15 +118,16 @@ function SolidMath({
       };
 
   return (
-    <motion.aside
+    <DrawerPanel
       id="solid-math-panel"
       className="solid-math"
-      aria-label="Solid mathematics"
-      {...panelMotion}
-      transition={{ duration: reduce ? 0 : 0.18, ease: [0.16, 1, 0.3, 1] }}
-    >
-      <div className="solid-math__head">
-        <h2>{id === "knot" ? "Torus knot" : SHAPE_DEFS[id].label} · live math</h2>
+      headClassName="solid-math__head"
+      ariaLabel="Solid mathematics"
+      title={`${id === "knot" ? "Torus knot" : SHAPE_DEFS[id].label} · live math`}
+      onClose={onClose}
+      closeClassName="solid-math__close"
+      autoFocus={autoFocus}
+      headerActions={
         <button
           type="button"
           className="mini"
@@ -130,7 +136,12 @@ function SolidMath({
         >
           Reset
         </button>
-      </div>
+      }
+      motionProps={{
+        ...panelMotion,
+        transition: { duration: reduce ? 0 : 0.18, ease: [0.16, 1, 0.3, 1] },
+      }}
+    >
       {id === "knot" ? (
         <>
           <article className="sc-card">
@@ -249,7 +260,7 @@ function SolidMath({
           )}
         </>
       )}
-    </motion.aside>
+    </DrawerPanel>
   );
 }
 

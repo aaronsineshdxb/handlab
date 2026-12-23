@@ -136,4 +136,53 @@ describe("NumericCard grading", () => {
     expect(alert?.textContent).toBe("Not quite — try again.");
     expect(container?.textContent).not.toContain("Inside tolerance");
   });
+
+  it("keeps focus on the Submit button with aria-disabled=true and readOnly input on a correct answer", () => {
+    const { onAnswer, input, submit } = mountNumericCard(12);
+
+    fireInput(input, "12");
+    submit.focus();
+    expect(document.activeElement).toBe(submit);
+
+    fireClick(submit);
+
+    expect(onAnswer).toHaveBeenCalledTimes(1);
+    expect(onAnswer).toHaveBeenCalledWith(12);
+    expect(document.activeElement).toBe(submit);
+    expect(input.disabled).toBe(false);
+    expect(input.readOnly).toBe(true);
+    expect(input.getAttribute("aria-disabled")).toBe("true");
+    expect(submit.disabled).toBe(false);
+    expect(submit.getAttribute("aria-disabled")).toBe("true");
+
+    const status = container?.querySelector('[role="status"]');
+    expect(status?.textContent).toContain("Inside tolerance");
+
+    // Repeat submission must be blocked by the submit guard.
+    fireClick(submit);
+    expect(onAnswer).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps focus on the input when submitting a correct answer with Enter", () => {
+    const { onAnswer, input } = mountNumericCard(12);
+
+    fireInput(input, "12");
+    input.focus();
+    expect(document.activeElement).toBe(input);
+
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+
+    expect(onAnswer).toHaveBeenCalledTimes(1);
+    expect(onAnswer).toHaveBeenCalledWith(12);
+    expect(document.activeElement).toBe(input);
+    expect(input.readOnly).toBe(true);
+    expect(input.getAttribute("aria-disabled")).toBe("true");
+
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    expect(onAnswer).toHaveBeenCalledTimes(1);
+  });
 });

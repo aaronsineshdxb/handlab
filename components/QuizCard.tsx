@@ -73,7 +73,7 @@ export default function QuizCard({
               key={`${option}-${index}`}
               type="button"
               className={"btn ghost quiz-card__option" + stateClass}
-              disabled={correct}
+              aria-disabled={correct || undefined}
               aria-pressed={isSelected}
               onClick={() => chooseAnswer(index)}
             >

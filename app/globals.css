@@ -455,8 +455,11 @@ h1, h2, h3, .brand h1, .nf-code {
 }
 :focus-visible { outline-offset: 2px; }
 .btn:disabled,
+.btn[aria-disabled="true"],
 .mini:disabled,
-.shape-btn:disabled {
+.mini[aria-disabled="true"],
+.shape-btn:disabled,
+.shape-btn[aria-disabled="true"] {
   opacity: 0.5;
   cursor: not-allowed;
   transform: none;
@@ -605,7 +608,8 @@ h1, h2, h3, .brand h1, .nf-code {
   min-height: 40px;
 }
 .quiz-card__option.is-correct,
-.quiz-card__option.is-correct:disabled {
+.quiz-card__option.is-correct:disabled,
+.quiz-card__option.is-correct[aria-disabled="true"] {
   opacity: 1;
   border-color: var(--color-good);
   background: rgba(31, 122, 76, 0.12);

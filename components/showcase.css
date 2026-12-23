@@ -575,7 +575,29 @@
   text-transform: uppercase;
   color: var(--color-ink-2);
 }
-.solid-math__head .mini { flex: 0 0 auto; min-width: 64px; }
+.solid-math__head .mini { flex: 0 0 auto; min-width: 52px; }
+.solid-math__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.solid-math__close {
+  border: 1px solid var(--color-rule);
+  background: var(--color-paper-2);
+  color: var(--color-ink-2);
+  border-radius: 50%;
+  width: 28px;
+  height: 28px;
+  cursor: pointer;
+  line-height: 1;
+  display: inline-grid;
+  place-items: center;
+  transition: background-color var(--dur-micro) var(--ease-out),
+    border-color var(--dur-micro) var(--ease-out),
+    color var(--dur-micro) var(--ease-out),
+    transform 100ms var(--ease-out);
+}
 .solid-math__h {
   font-family: var(--font-body);
   font-size: 11px;
@@ -754,7 +776,8 @@
 .sc-fab:focus-visible,
 .sc-chip:focus-visible,
 .sc-shape:focus-visible,
-.sc-drawer__head button:focus-visible {
+.sc-drawer__head button:focus-visible,
+.solid-math__close:focus-visible {
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
 }
