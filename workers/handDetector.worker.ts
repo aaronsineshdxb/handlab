@@ -22,6 +22,7 @@
  */
 
 import type { HandLandmarker, NormalizedLandmark } from "@mediapipe/tasks-vision";
+import { createLandmarker } from "../lib/landmarker";
 import { isSoftwareGLRenderer } from "../lib/softwareGl";
 import { resultTransfer } from "../lib/handTracker";
 
@@ -92,33 +93,14 @@ function workerWebGLIsSoftware(): boolean {
 async function init(msg: InitMsg): Promise<void> {
   const vision = await import("@mediapipe/tasks-vision");
   const files = await vision.FilesetResolver.forVisionTasks(msg.wasmUrl);
-  const shared = {
-    runningMode: "VIDEO" as const,
-    numHands: 2,
-    minHandDetectionConfidence: 0.5,
-    minTrackingConfidence: 0.5,
-  };
-  if (workerWebGLIsSoftware()) {
-    landmarker = await vision.HandLandmarker.createFromOptions(files, {
-      baseOptions: { modelAssetPath: msg.modelUrl, delegate: "CPU" },
-      ...shared,
-    });
-    ctx.postMessage({ type: "ready", usedCpu: true });
-    return;
-  }
-  try {
-    landmarker = await vision.HandLandmarker.createFromOptions(files, {
-      baseOptions: { modelAssetPath: msg.modelUrl, delegate: "GPU" },
-      ...shared,
-    });
-    ctx.postMessage({ type: "ready", usedCpu: false });
-  } catch {
-    landmarker = await vision.HandLandmarker.createFromOptions(files, {
-      baseOptions: { modelAssetPath: msg.modelUrl, delegate: "CPU" },
-      ...shared,
-    });
-    ctx.postMessage({ type: "ready", usedCpu: true });
-  }
+  const res = await createLandmarker(
+    files,
+    vision.HandLandmarker,
+    msg.modelUrl,
+    { forceCpu: workerWebGLIsSoftware() },
+  );
+  landmarker = res.landmarker;
+  ctx.postMessage({ type: "ready", usedCpu: res.usedCpu });
 }
 
 function pack(

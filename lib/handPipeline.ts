@@ -137,23 +137,10 @@ export class HandCameraPipeline {
       "wasm backend",
     );
     if (stale() || this.disposed) return null;
-    if (this.opts.inlineDelegate === "cpu-only") {
-      // CPU delegate: works without WebGL/GPU (the whole point of 2D mode)
-      const landmarker = await withTimeout(
-        HandLandmarker.createFromOptions(files, {
-          baseOptions: { modelAssetPath: modelUrl, delegate: "CPU" },
-          runningMode: "VIDEO",
-          numHands: 2,
-          minHandDetectionConfidence: 0.5,
-          minTrackingConfidence: 0.5,
-        }),
-        timeoutMs,
-        "model load",
-      );
-      return { landmarker, usedCpu: true };
-    }
     return withTimeout(
-      createLandmarker(files, HandLandmarker, modelUrl),
+      createLandmarker(files, HandLandmarker, modelUrl, {
+        forceCpu: this.opts.inlineDelegate === "cpu-only",
+      }),
       timeoutMs,
       "model load",
     );
@@ -354,12 +341,7 @@ export class HandCameraPipeline {
     }
   }
 
-  /**
-   * The camera is gone and nothing replaced it — a failed first start, a
-   * restart that could not finish, or the track ending mid-session. Release
-   * whatever is installed and hand input back to the mouse.
-   */
-  cameraLost(): void {
+  private releaseResources(): void {
     try {
       this.landmarker?.close();
     } catch {
@@ -376,6 +358,15 @@ export class HandCameraPipeline {
       ?.removeEventListener("ended", this.onTrackEnded);
     stream?.getTracks().forEach((t) => t.stop());
     if (this.opts.video.srcObject) this.opts.video.srcObject = null;
+  }
+
+  /**
+   * The camera is gone and nothing replaced it — a failed first start, a
+   * restart that could not finish, or the track ending mid-session. Release
+   * whatever is installed and hand input back to the mouse.
+   */
+  cameraLost(): void {
+    this.releaseResources();
     this._camLive = false;
     this.opts.onHandLost();
     this.opts.setHudText("t-model", "camera unavailable — mouse fallback");
@@ -506,21 +497,6 @@ export class HandCameraPipeline {
     this._camLive = false;
     cancelAnimationFrame(this.handRaf);
     this.handRaf = 0;
-    try {
-      this.landmarker?.close();
-    } catch {
-      /* noop */
-    }
-    this.landmarker = null;
-    this.tracker?.dispose();
-    this.tracker = null;
-    this.bmpInFlight = false;
-    const stream = this.stream;
-    this.stream = null;
-    stream
-      ?.getVideoTracks?.()[0]
-      ?.removeEventListener("ended", this.onTrackEnded);
-    stream?.getTracks().forEach((t) => t.stop());
-    if (this.opts.video.srcObject) this.opts.video.srcObject = null;
+    this.releaseResources();
   }
 }

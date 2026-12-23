@@ -38,6 +38,7 @@ export async function createLandmarker(
   files: unknown,
   Ctor: LandmarkerCtor,
   modelUrl: string = MODEL_URL,
+  options?: { forceCpu?: boolean },
 ): Promise<{ landmarker: HandLandmarker; usedCpu: boolean }> {
   const shared = {
     runningMode: "VIDEO" as const,
@@ -45,6 +46,15 @@ export async function createLandmarker(
     minHandDetectionConfidence: 0.5,
     minTrackingConfidence: 0.5,
   };
+  if (options?.forceCpu) {
+    return {
+      landmarker: await Ctor.createFromOptions(files, {
+        baseOptions: { modelAssetPath: modelUrl, delegate: "CPU" },
+        ...shared,
+      }),
+      usedCpu: true,
+    };
+  }
   try {
     return {
       landmarker: await Ctor.createFromOptions(files, {
