@@ -1,4 +1,5 @@
 import { onReducedMotionChange, prefersReducedMotion } from "./motion";
+import { canFireSingleKeyShortcut } from "./shortcuts";
 /* HANDLAB 2D fallback engine — used when WebGL context creation fails.
  * Same public API surface as HandLabEngine (lib/engine.ts) so
  * components/HandLab.tsx can drive either one through a union type.
@@ -280,9 +281,11 @@ export class HandLabFallbackEngine {
   private pinchDist0 = 0;
   private pinchDistSmooth = 0;
   private scaleFactor = 1;
+  private shortcutsEnabled = true;
 
   constructor(opts: EngineOpts) {
     this.opts = opts;
+    this.shortcutsEnabled = opts.shortcutsEnabled ?? true;
     const ctx = opts.canvas.getContext("2d");
     if (!ctx) {
       throw new Error(
@@ -396,6 +399,9 @@ export class HandLabFallbackEngine {
     if (!on) this.activeLine = null;
     else this.toast("line mode (2D) — click to drop points");
     this.emit();
+  }
+  setShortcutsEnabled(on: boolean): void {
+    this.shortcutsEnabled = on;
   }
   toggleSnap(): void {
     this.snapOn = !this.snapOn;
@@ -1249,6 +1255,7 @@ export class HandLabFallbackEngine {
   };
 
   private onCanvasPointerDown = (e: PointerEvent): void => {
+    this.opts.canvas.focus?.({ preventScroll: true });
     if (this.sw3d && (e.button === 2 || e.button === 1 || e.altKey)) {
       this.orbiting = true;
       this.orbitLastX = e.clientX;
@@ -1336,6 +1343,10 @@ export class HandLabFallbackEngine {
   // `repeat` is excluded too: holding L flipped line mode once per repeat
   // and holding P placed a solid each time. No shortcut here steps by holding.
   private onKeyDown = (e: KeyboardEvent): void => {
+    this.handleKeyDown(e);
+  };
+
+  private handleKeyDown(e: KeyboardEvent): void {
     if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
     const target = e.target as HTMLElement | null;
     if (
@@ -1346,21 +1357,32 @@ export class HandLabFallbackEngine {
     ) {
       return;
     }
-    // Same palette shortcuts as the WebGL engine; the fallback never had
-    // them, so `1–0` and Shift+1–5 did nothing on software-rendered machines.
-    if (e.shiftKey && e.code.startsWith("Digit")) {
-      const i = 9 + +e.code.slice(5);
-      if (i > 9 && i < SHAPES.length) this.setShape(SHAPES[i]);
-      return;
+    if (canFireSingleKeyShortcut(e, this.opts.canvas, this.shortcutsEnabled)) {
+      // Same palette shortcuts as the WebGL engine; the fallback never had
+      // them, so `1–0` and Shift+1–5 did nothing on software-rendered machines.
+      if (e.shiftKey && e.code.startsWith("Digit")) {
+        const i = 9 + +e.code.slice(5);
+        if (i > 9 && i < SHAPES.length) this.setShape(SHAPES[i]);
+        return;
+      }
+      if ((e.key >= "1" && e.key <= "9") || e.key === "0") {
+        const i = e.key === "0" ? 9 : +e.key - 1;
+        if (i < SHAPES.length) this.setShape(SHAPES[i]);
+      }
+      if (e.key === "l" || e.key === "L") {
+        this.setLineMode(!this.lineMode);
+        return;
+      }
+      if (e.key === "r" || e.key === "R") {
+        this.recenter();
+        return;
+      }
+      if (e.key === "p" || e.key === "P") {
+        this.placeCurrentShape();
+        return;
+      }
     }
-    if ((e.key >= "1" && e.key <= "9") || e.key === "0") {
-      const i = e.key === "0" ? 9 : +e.key - 1;
-      if (i < SHAPES.length) this.setShape(SHAPES[i]);
-    }
-    if (e.key === "l" || e.key === "L") this.setLineMode(!this.lineMode);
-    else if (e.key === "r" || e.key === "R") this.recenter();
-    else if (e.key === "p" || e.key === "P") this.placeCurrentShape();
-    else if (e.key === "Escape") {
+    if (e.key === "Escape") {
       this.activeLine = null;
       this.dragging = null;
     } else if ((e.key === "Delete" || e.key === "Backspace") && this.selected) {

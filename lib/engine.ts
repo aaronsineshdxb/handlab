@@ -34,6 +34,7 @@ import {
   type Pt,
 } from "./geometry/chainMath";
 import { onReducedMotionChange, prefersReducedMotion } from "./motion";
+import { canFireSingleKeyShortcut } from "./shortcuts";
 import {
   SCALE_MAX,
   SCALE_MIN,
@@ -89,6 +90,7 @@ export interface LabEngine {
   setShape: (s: ShapeName) => void;
   setColor: (c: string) => void;
   setLineMode: (on: boolean) => void;
+  setShortcutsEnabled: (on: boolean) => void;
   toggleSnap: () => void;
   setChainMathMode?: (kind: "angleSum" | "pythag", on: boolean) => void;
   toggleRuler: () => boolean;
@@ -250,6 +252,8 @@ export interface EngineOpts {
    *  tracker, MediaPipe inference runs off the main thread; when the worker
    *  path fails at runtime the engine silently falls back to inline. */
   trackerFactory?: TrackerFactory;
+  /** Whether single-character keyboard shortcuts are initially enabled. */
+  shortcutsEnabled?: boolean;
 }
 
 /* ---------- module-level helpers (no DOM access at import time) ---------- */
@@ -706,10 +710,12 @@ export class HandLabEngine {
   private tickRaf = 0;
   private handRaf = 0;
   private disposed = false;
+  private shortcutsEnabled = true;
 
   constructor(opts: EngineOpts) {
     this.opts = opts;
     this.trackerFactory = opts.trackerFactory ?? null;
+    this.shortcutsEnabled = opts.shortcutsEnabled ?? true;
     // iPadOS thermally throttles with camera + WebGL + WASM together, so
     // start cheaper there (no AA, 1024 shadows). Pixel ratio is capped at
     // 1.5x everywhere (PR_MAX_CAP); See lib/caps.ts — iPad is the only
@@ -1245,6 +1251,11 @@ export class HandLabEngine {
       if (this.rulerLabel) this.rulerLabel.visible = false;
     }
     return this.rulerOn;
+  }
+
+  /** Enable or disable single-character keyboard shortcuts (WCAG 2.1.4). */
+  setShortcutsEnabled(on: boolean): void {
+    this.shortcutsEnabled = on;
   }
 
   /** Student enters their real hand span (cm) — next both-hands pinch arms
@@ -2462,6 +2473,7 @@ export class HandLabEngine {
   private onWheel = (_e: WheelEvent): void => {};
 
   private onCanvasPointerDown = (e: PointerEvent): void => {
+    this.opts.canvas.focus?.({ preventScroll: true });
     if (this.handActive) return;
     this.mouseDown = true;
     this.shiftAtDown = e.shiftKey;
@@ -2849,6 +2861,10 @@ export class HandLabEngine {
   /* ---------- keyboard ---------- */
 
   private onKeyDown = (e: KeyboardEvent): void => {
+    this.handleKeyDown(e);
+  };
+
+  private handleKeyDown(e: KeyboardEvent): void {
     if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
     const target = e.target as HTMLElement | null;
     if (
@@ -2859,25 +2875,27 @@ export class HandLabEngine {
     ) {
       return;
     }
-    if (e.shiftKey && e.code.startsWith("Digit")) {
-      // Shift+1..5 reach the 11th..15th palette shapes, which `1–0` cannot
-      // select. Shift+6..9 fall through the SHAPES.length guard.
-      const i = 9 + +e.code.slice(5);
-      if (i > 9 && i < SHAPES.length) this.setShape(SHAPES[i]);
-      return;
+    if (canFireSingleKeyShortcut(e, this.opts.canvas, this.shortcutsEnabled)) {
+      if (e.shiftKey && e.code.startsWith("Digit")) {
+        // Shift+1..5 reach the 11th..15th palette shapes, which `1–0` cannot
+        // select. Shift+6..9 fall through the SHAPES.length guard.
+        const i = 9 + +e.code.slice(5);
+        if (i > 9 && i < SHAPES.length) this.setShape(SHAPES[i]);
+        return;
+      }
+      if (
+        (e.key >= "1" && e.key <= "9") ||
+        e.key === "0"
+      ) {
+        const i = e.key === "0" ? 9 : +e.key - 1;
+        if (i < SHAPES.length) this.setShape(SHAPES[i]);
+      }
+      if (e.key === "r" || e.key === "R") this.recenter();
+      if (e.key === "l" || e.key === "L") this.setLineMode(!this.lineMode);
+      // Place the current solid without leaving line mode (same as the
+      // toolbar "place" button; Shift+click is the mouse equivalent).
+      if (e.key === "p" || e.key === "P") this.placeCurrentShape();
     }
-    if (
-      (e.key >= "1" && e.key <= "9") ||
-      e.key === "0"
-    ) {
-      const i = e.key === "0" ? 9 : +e.key - 1;
-      if (i < SHAPES.length) this.setShape(SHAPES[i]);
-    }
-    if (e.key === "r" || e.key === "R") this.recenter();
-    if (e.key === "l" || e.key === "L") this.setLineMode(!this.lineMode);
-    // Place the current solid without leaving line mode (same as the
-    // toolbar "place" button; Shift+click is the mouse equivalent).
-    if (e.key === "p" || e.key === "P") this.placeCurrentShape();
     if (e.key === "Escape") {
       if (this.lineMode) {
         if (this.activeLine && this.activeLine.pts.length > 1) {
