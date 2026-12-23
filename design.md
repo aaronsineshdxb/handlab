@@ -30,8 +30,11 @@ Axes: light / geometric-sans / cool.
 - `--color-paper-3` oklch(95.5% 0.008 88)  — fills, inputs-at-rest
 - `--color-ink`     oklch(24% 0.012 85)    — text #27251E
 - `--color-ink-2`   oklch(38% 0.012 85)    — strong secondary
-- `--color-rule`    oklch(89% 0.008 85)    — hairlines
-- `--color-rule-2`  oklch(82% 0.01 85)     — stronger rules
+- `--color-rule`    oklch(89% 0.008 85)    — decorative hairlines, cards, tables, canvas grid
+- `--color-rule-2`  oklch(82% 0.01 85)     — stronger decorative rules
+- `--color-control-border` oklch(62% 0.01 85) — interactive control boundaries (#8A877E, ≥ 3.5:1 vs paper-2, ≥ 3.1:1 vs paper-3)
+- `--color-control-track`  oklch(63% 0.01 85) — unfilled slider & unchecked toggle tracks (#8C8981, ≥ 3:1 vs paper-2/paper-3)
+- `--color-control-active` oklch(43% 0.012 85) — active control thumb/state borders (#524F47, ≥ 3:1 vs adjacent tracks)
 - `--color-muted`   oklch(50% 0.01 85)     — smoke #66635B
 - `--color-neutral` oklch(45% 0.01 85)     — mid neutral
 - `--color-accent`  oklch(54.6% 0.215 263) — standard blue #2563EB
@@ -75,8 +78,11 @@ data and never change with the scheme.
 - `--color-paper-3` oklch(24.5% 0.008 85) — fills #262420
 - `--color-ink`     oklch(93% 0.008 90)   — warm white text
 - `--color-ink-2`   oklch(84% 0.01 85)
-- `--color-rule`    oklch(29% 0.008 85)
-- `--color-rule-2`  oklch(36% 0.01 85)
+- `--color-rule`    oklch(29% 0.008 85)    — decorative hairlines, cards, tables, canvas grid
+- `--color-rule-2`  oklch(36% 0.01 85)     — stronger decorative rules
+- `--color-control-border` oklch(56% 0.01 85) — interactive control boundaries (#77746C, ≥ 3.5:1 vs paper-2, ≥ 3.1:1 vs paper-3)
+- `--color-control-track`  oklch(54% 0.01 85) — unfilled slider & unchecked toggle tracks (#726F67, ≥ 3:1 vs paper-2/paper-3)
+- `--color-control-active` oklch(73% 0.01 85) — active control thumb/state borders (#ABA79E, ≥ 3:1 vs adjacent tracks)
 - `--color-muted`   oklch(66% 0.01 85)
 - `--color-neutral` oklch(56% 0.01 85)
 - `--color-accent`  oklch(72% 0.09 205)   — brightened teal #34B4C4
@@ -132,8 +138,9 @@ tokens (`var(--space-md)`), never raw values.
 ## CTA voice
 - Primary CTA: solid `--color-ink` fill, `--color-paper` text, pill radius,
   single verb ("Enable webcam", "Save", "Next"). `white-space: nowrap`.
-- Secondary CTA: `--color-paper-2` fill, 1px `--color-rule` border,
-  `--color-ink` text, pill radius. Hover deepens border to ink.
+- Secondary CTA: `--color-paper-2` fill, 1px `--color-control-border` border,
+  `--color-ink` text, pill radius. Hover deepens border to `--color-control-active` or ink.
+- Interactive control boundaries (inputs, selects, sliders, toggles, segmented controls, icon buttons, swatches) MUST use `--color-control-border`, `--color-control-track`, and `--color-control-active` to satisfy WCAG 2.2 SC 1.4.11 (≥ 3:1 non-text contrast). Reserve `--color-rule` and `--color-rule-2` strictly for decorative hairlines, cards, table dividers, and canvas grids.
 - Color: single round native well (`ColorWell`) + hex readout. Any color
   pickable; hand-pinch path matches `input`, so no extra wiring.
 - Teal is CTA-adjacent only: links, focus rings, active pills, citations —

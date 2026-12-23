@@ -12,6 +12,9 @@
   --color-ink-2: #4a473f;
   --color-rule: #dedcd4;
   --color-rule-2: #c9c6bc;
+  --color-control-border: #8a877e;
+  --color-control-track: #8c8981;
+  --color-control-active: #524f47;
   --color-muted: #66635b;
   --color-neutral: #5a5750;
   --color-accent: #2563eb;
@@ -84,6 +87,9 @@
   --color-ink-2: #d3d0c8;
   --color-rule: #34322d;
   --color-rule-2: #47443d;
+  --color-control-border: #77746c;
+  --color-control-track: #726f67;
+  --color-control-active: #aba79e;
   --color-muted: #a8a49b;
   --color-neutral: #858178;
   --color-accent: #60a5fa;
@@ -186,6 +192,9 @@
     --color-ink-2: oklch(38% 0.012 85);
     --color-rule: oklch(89% 0.008 85);
     --color-rule-2: oklch(82% 0.01 85);
+    --color-control-border: oklch(62% 0.01 85);
+    --color-control-track: oklch(63% 0.01 85);
+    --color-control-active: oklch(43% 0.012 85);
     --color-muted: oklch(50% 0.01 85);
     --color-neutral: oklch(45% 0.01 85);
     --color-accent: oklch(54.6% 0.215 263);
@@ -210,6 +219,9 @@
     --color-ink-2: oklch(84% 0.01 85);
     --color-rule: oklch(29% 0.008 85);
     --color-rule-2: oklch(36% 0.01 85);
+    --color-control-border: oklch(56% 0.01 85);
+    --color-control-track: oklch(54% 0.01 85);
+    --color-control-active: oklch(73% 0.01 85);
     --color-muted: oklch(66% 0.01 85);
     --color-neutral: oklch(56% 0.01 85);
     --color-accent: oklch(70.9% 0.165 254.6);
