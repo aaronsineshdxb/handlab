@@ -9,10 +9,12 @@ import {
   type ClipAxis,
   type HudNodes,
   type LabEngine,
+  type SceneObjectSummary,
   type ShapeName,
   type StudioMaterial,
   type UiState,
 } from "../lib/engine";
+import SceneController from "./SceneController";
 import SolidMath, { mathIdFor, type StudioState } from "./SolidMath";
 import { prefetchHandAssets } from "../lib/handAssets";
 import { createWorkerTracker } from "../lib/handTracker";
@@ -41,6 +43,7 @@ import {
   RotateCwIcon,
   SHAPE_LABELS,
   SaveIcon,
+  SceneControlIcon,
   SettingsIcon,
   ShapeGlyph,
   ShapesIcon,
@@ -74,7 +77,7 @@ import { createSceneSync } from "../lib/sceneSync";
 
 const FOUNDATIONS: ShapeName[] = ["cube", "prism", "sphere", "cylinder", "cone", "pyramid"];
 
-type DrawerId = "shapes" | "line" | "settings" | "help" | "lessons";
+type DrawerId = "shapes" | "line" | "controls" | "settings" | "help" | "lessons";
 type LabMode = "learn" | "studio";
 
 const MODE_OPTIONS: readonly { id: LabMode; label: string }[] = [
@@ -159,6 +162,7 @@ function UnifiedLab() {
   const drawerTriggerRefs = useRef<Record<DrawerId, HTMLButtonElement | null>>({
     shapes: null,
     line: null,
+    controls: null,
     settings: null,
     help: null,
     lessons: null,
@@ -703,6 +707,12 @@ function UnifiedLab() {
 
   const drawerClass = "sc-drawer" + (previewOpen ? " sc-drawer--compact" : "");
 
+  const sceneObjects: SceneObjectSummary[] = useMemo(() => {
+    void sceneTick;
+    if (engineRev === 0) return [];
+    return engineRef.current?.getSceneObjects() ?? [];
+  }, [engineRev, sceneTick]);
+
   if (fatal) {
     return (
       <main className="vr-fatal">
@@ -726,9 +736,19 @@ function UnifiedLab() {
           ref={canvasRef}
           id="scene"
           className="sc-canvas"
-          role="img"
+          tabIndex={0}
+          role="application"
+          aria-roledescription="3D workspace"
           aria-label="Interactive 3D hand-lab workspace"
+          aria-describedby="scene-description"
         />
+        <p id="scene-description" className="sr-only">
+          Interactive 3D geometry workspace. Focus this canvas to place shapes or drop line points
+          with Space, cycle placed solids with left and right brackets, move with Arrow keys and
+          PageUp or PageDown, delete with Delete or Backspace, and orbit, zoom, or reset the camera
+          with W, A, S, D, plus, minus, and 0. Single-pointer buttons are also available in the
+          Scene controller drawer.
+        </p>
         <div className="sc-grid-overlay" aria-hidden="true" />
       </main>
       <div id="cursor2d" ref={cursor2dRef}></div>
@@ -820,6 +840,18 @@ function UnifiedLab() {
           onClick={() => toggleDrawer("line")}
         >
           <span><LineToolIcon size={18} /></span><i>lines</i>
+        </button>
+        <button
+          ref={(el) => { drawerTriggerRefs.current.controls = el; }}
+          type="button"
+          className={"sc-fab" + (drawer === "controls" ? " active" : "")}
+          aria-expanded={drawer === "controls"}
+          aria-controls="sc-drawer-controls"
+          aria-label="Scene controller"
+          title="Keyboard & single-pointer scene controller"
+          onClick={() => toggleDrawer("controls")}
+        >
+          <span><SceneControlIcon size={18} /></span><i>control</i>
         </button>
         <button
           type="button"
@@ -928,6 +960,39 @@ function UnifiedLab() {
                 <span>Recenter</span>
               </button>
             </div>
+          </motion.aside>
+        )}
+
+        {drawer === "controls" && (
+          <motion.aside
+            key="drawer-controls"
+            id="sc-drawer-controls"
+            className={drawerClass}
+            aria-label="Scene controller"
+            {...drawerMotion}
+          >
+            <div className="sc-drawer__head">
+              <h2>Scene controller</h2>
+              <button type="button" aria-label="Close" onClick={() => closeDrawer(true)}>
+                <CloseXIcon size={14} />
+              </button>
+            </div>
+            <SceneController
+              variant="showcase"
+              objects={sceneObjects}
+              lineMode={ui.lineMode}
+              shapeLabel={shapeLabel}
+              onSelectObject={(idx) => engineRef.current?.selectObjectByIndex(idx)}
+              onCycleSelection={(d) => engineRef.current?.cycleSelection(d)}
+              onNudge={(dx, dy, dz) => engineRef.current?.nudgeSelectedOrCursor(dx, dy, dz)}
+              onDeleteSelected={() => { engineRef.current?.deleteSelected(); }}
+              onPlaceShape={() => engineRef.current?.placeCurrentShape()}
+              onDropLinePoint={() => engineRef.current?.dropLinePointAtCursor()}
+              onFinishLine={() => engineRef.current?.finishLine()}
+              onOrbit={(da, dp) => engineRef.current?.orbitCameraBy(da, dp)}
+              onZoom={(d) => engineRef.current?.zoomCameraBy(d)}
+              onResetView={() => engineRef.current?.resetCameraView()}
+            />
           </motion.aside>
         )}
 
@@ -1061,8 +1126,28 @@ function UnifiedLab() {
                 <span>Place {shapeLabel}</span>
                 <kbd>P</kbd>
               </button>
+              {ui.lineMode && (
+                <>
+                  <button
+                    type="button"
+                    className="sc-chip on"
+                    onClick={() => engineRef.current?.dropLinePointAtCursor()}
+                  >
+                    <span>Drop line point</span>
+                    <kbd>Space</kbd>
+                  </button>
+                  <button
+                    type="button"
+                    className="sc-chip"
+                    onClick={() => engineRef.current?.finishLine()}
+                  >
+                    <span>Finish</span>
+                    <kbd>Enter</kbd>
+                  </button>
+                </>
+              )}
             </div>
-            <p className="sc-note">Tap points to measure — lengths, angles, and area update live. Tap near dots to snap. Solids stay creatable in line mode via Place / <kbd>P</kbd> / Shift+click.</p>
+            <p className="sc-note">Tap points, press <kbd>Space</kbd> on the canvas, or click Drop line point to measure — lengths, angles, and area update live. Finish with <kbd>Enter</kbd>. Solids stay creatable in line mode via Place / <kbd>P</kbd>.</p>
           </motion.aside>
         )}
 
@@ -1071,20 +1156,21 @@ function UnifiedLab() {
             key="drawer-help"
             id="sc-drawer-help"
             className={drawerClass}
-            aria-label="Gesture map"
+            aria-label="Gesture and keyboard map"
             {...drawerMotion}
           >
             <div className="sc-drawer__head">
-              <h2>Gesture map</h2>
+              <h2>Controls &amp; shortcuts</h2>
               <button type="button" aria-label="Close" onClick={() => closeDrawer(true)}>
                 <CloseXIcon size={14} />
               </button>
             </div>
-            <p className="sc-note"><kbd>move index</kbd> cursor follows your view</p>
-            <p className="sc-note"><kbd>push in-out</kbd> depth along view axis</p>
-            <p className="sc-note"><kbd>pinch tap</kbd> place / select · <kbd>hold</kbd> grab + drag</p>
-            <p className="sc-note"><kbd>fist 0.6s</kbd> delete hovered · <kbd>L</kbd> line mode · <kbd>R</kbd> recenter</p>
-            <p className="sc-note">No webcam? Mouse moves on your view plane, click places, drag moves.</p>
+            <p className="sc-note"><kbd>Tab</kbd> focus canvas · <kbd>Space</kbd> place solid / drop line point</p>
+            <p className="sc-note"><kbd>[</kbd> <kbd>]</kbd> select solid · <kbd>Arrows</kbd> / <kbd>PgUp</kbd> <kbd>PgDn</kbd> move X/Y/Z (<kbd>Shift</kbd> fine)</p>
+            <p className="sc-note"><kbd>Del</kbd> delete selected · <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> orbit · <kbd>+</kbd> <kbd>-</kbd> zoom · <kbd>0</kbd> reset view</p>
+            <p className="sc-note"><kbd>L</kbd> line mode · <kbd>Enter</kbd> finish line · <kbd>P</kbd> place shape · <kbd>R</kbd> recenter</p>
+            <p className="sc-note">No dragging? Open the <b>Control</b> drawer for single-pointer object, nudge, line, and camera buttons.</p>
+            <p className="sc-note">Webcam: <kbd>pinch tap</kbd> place / select · <kbd>hold</kbd> grab + drag · <kbd>fist 0.6s</kbd> delete hovered.</p>
           </motion.aside>
         )}
 

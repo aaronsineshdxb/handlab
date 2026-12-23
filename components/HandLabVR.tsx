@@ -12,6 +12,7 @@ import Magnet from "./bits/Magnet";
 import ColorWell from "./bits/ColorWell";
 import ThemeToggle from "./bits/ThemeToggle";
 import { AccentSection } from "./bits/AccentPicker";
+import SceneController from "./SceneController";
 import {
   ArrowLeftIcon,
   DownloadIcon,
@@ -30,6 +31,7 @@ const initial: VrUiState = {
   xr: "ready",
   count: 0,
   hint: "",
+  objects: [],
 };
 
 export default function HandLabVR() {
@@ -39,6 +41,7 @@ export default function HandLabVR() {
   const [entering, setEntering] = useState(false);
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
   const [mobileHintOpen, setMobileHintOpen] = useState(false);
+  const [sceneControlsOpen, setSceneControlsOpen] = useState(false);
   const engineRef = useRef<VRHandLabEngine | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const toastRef = useRef<HTMLDivElement>(null);
@@ -163,15 +166,21 @@ export default function HandLabVR() {
         <canvas
           id="scene"
           ref={canvasRef}
-          role="img"
+          tabIndex={0}
+          role="application"
+          aria-roledescription="3D workspace"
           aria-label="Interactive 3D hand-lab VR workspace"
           aria-describedby="scene-description"
         >
-          Interactive 3D hand-lab VR scene. Use the VR palette and HUD controls to create and edit
-          objects.
+          Interactive 3D hand-lab VR scene. Use the VR palette, Scene controls, or canvas keyboard
+          shortcuts to create and edit objects.
         </canvas>
         <p id="scene-description" className="sr-only">
-          Interactive 3D VR workspace. The object count and current mode are available in the HUD.
+          Interactive 3D VR workspace. Focus the canvas to place shapes or drop line points with
+          Space, cycle solids with left and right brackets, move with Arrow keys and PageUp or
+          PageDown, delete with Delete or Backspace, and orbit, zoom, or reset the camera with W,
+          A, S, D, plus, minus, and 0. The object count and single-pointer scene controls are
+          available in the HUD and VR palette.
         </p>
       </main>
 
@@ -288,6 +297,17 @@ export default function HandLabVR() {
             <span>Line mode: {ui.lineMode ? "On" : "Off"}</span>
           </button>
         </Magnet>
+        {ui.lineMode && (
+          <div className="tool-row">
+            <button
+              type="button"
+              className="mini mini--full active"
+              onClick={() => eng()?.dropLinePointAtCursor()}
+            >
+              Drop line point
+            </button>
+          </div>
+        )}
         <div className="tool-row">
           <button type="button" className="mini" onClick={() => eng()?.finishLine()}>
             Finish
@@ -308,7 +328,7 @@ export default function HandLabVR() {
         </div>
         <div className="m-sub">
           {ui.lineMode
-            ? "Line mode: trigger places a point, tap a solid to select, Place adds a solid."
+            ? "Line mode: trigger, Space, or Drop line point adds a vertex; Finish or Enter ends the chain."
             : "Place button works in any mode."}
         </div>
         <div className="tool-row">
@@ -319,6 +339,38 @@ export default function HandLabVR() {
             Clear
           </button>
         </div>
+        <h2>SCENE CONTROLS</h2>
+        <div className="tool-row">
+          <button
+            type="button"
+            className={"mini mini--full" + (sceneControlsOpen ? " active" : "")}
+            aria-expanded={sceneControlsOpen}
+            aria-controls="vr-scene-controller"
+            onClick={() => setSceneControlsOpen((v) => !v)}
+          >
+            {sceneControlsOpen ? "Hide scene controller" : "Scene controller"}
+          </button>
+        </div>
+        {sceneControlsOpen && (
+          <div id="vr-scene-controller" className="vr-scene-controller">
+            <SceneController
+              variant="vr"
+              objects={ui.objects ?? []}
+              lineMode={ui.lineMode}
+              shapeLabel={shapeLabel}
+              onSelectObject={(idx) => eng()?.selectObjectByIndex(idx)}
+              onCycleSelection={(d) => eng()?.cycleSelection(d)}
+              onNudge={(dx, dy, dz) => eng()?.nudgeSelectedOrCursor(dx, dy, dz)}
+              onDeleteSelected={() => { eng()?.deleteSelected(); }}
+              onPlaceShape={() => eng()?.placeCurrentShape()}
+              onDropLinePoint={() => eng()?.dropLinePointAtCursor()}
+              onFinishLine={() => eng()?.finishLine()}
+              onOrbit={(da, dp) => eng()?.orbitCameraBy(da, dp)}
+              onZoom={(d) => eng()?.zoomCameraBy(d)}
+              onResetView={() => eng()?.resetCameraView()}
+            />
+          </div>
+        )}
         <h2>SCENE</h2>
         <div className="tool-row">
           <button type="button" className="mini" onClick={() => eng()?.saveToStorage()}>
@@ -384,7 +436,9 @@ export default function HandLabVR() {
       <aside
         id="vr-controls-hint"
         className={"hint vr-hint" + (mobileHintOpen ? "" : " is-mobile-hidden")}
-        aria-label="VR gesture map"
+        role="region"
+        tabIndex={0}
+        aria-label="VR and keyboard controls"
       >
         <h2>VR CONTROLS</h2>
         <div><kbd>trigger</kbd> tap = place / line point</div>
@@ -392,8 +446,12 @@ export default function HandLabVR() {
         <div><kbd>right stick ↕</kbd> ray depth</div>
         <div><kbd>left stick ↕</kbd> rig height</div>
         <div><kbd>pinch</kbd> (hands) = same as trigger</div>
-        <div><kbd>click</kbd> desktop preview = place</div>
-        <div><kbd>Del</kbd> delete hovered (preview)</div>
+        <h2>KEYBOARD &amp; PREVIEW</h2>
+        <div><kbd>Tab</kbd> focus canvas · <kbd>Space</kbd> place / line point</div>
+        <div><kbd>[</kbd> <kbd>]</kbd> select solid · <kbd>Del</kbd> delete selected</div>
+        <div><kbd>Arrows</kbd> / <kbd>PgUp</kbd> <kbd>PgDn</kbd> move (<kbd>Shift</kbd> fine)</div>
+        <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> orbit · <kbd>+</kbd> <kbd>-</kbd> zoom · <kbd>0</kbd> reset</div>
+        <div><kbd>Enter</kbd> finish line · open <b>Scene controller</b> for single-click buttons</div>
         {ui.hint && <div className="m-sub lesson-panel__text">{ui.hint}</div>}
       </aside>
 

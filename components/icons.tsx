@@ -216,6 +216,18 @@ export function ArrowLeftIcon({ size = 14, ...props }: IconProps) {
   );
 }
 
+export function SceneControlIcon({ size = 18, ...props }: IconProps) {
+  return (
+    <svg {...base(size, props)}>
+      <path d="M10 3V17M3 10H17" />
+      <path d="M7.5 5.5L10 3L12.5 5.5" />
+      <path d="M7.5 14.5L10 17L12.5 14.5" />
+      <path d="M5.5 7.5L3 10L5.5 12.5" />
+      <path d="M14.5 7.5L17 10L14.5 12.5" />
+    </svg>
+  );
+}
+
 /* ---------- 15 geometric solid wireframe glyphs ---------- */
 
 export function ShapeGlyph({

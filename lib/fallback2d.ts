@@ -54,6 +54,17 @@ import {
   isValidCustomHex,
   onThemeChange,
 } from "./theme";
+import {
+  KEYBOARD_FINE_STEP,
+  KEYBOARD_STEP,
+  ORBIT_FINE_STEP,
+  ORBIT_STEP,
+  ZOOM_FINE_STEP,
+  ZOOM_STEP,
+  formatCoords,
+  isEditableEventTarget,
+  type SceneObjectSummary,
+} from "./sceneControl";
 
 const SOFTWARE_WEBGL_RE =
   /swiftshader|llvmpipe|softpipe|software rasterizer|microsoft basic render|mesa offscreen|angle.*swiftshader/i;
@@ -151,6 +162,7 @@ export class HandLabFallbackEngine {
   private camYaw = 0.22;
   private camPitch = 0.26;
   private camDist = 9.0;
+  private defaultCamDist = 9.0;
   private orbiting = false;
   private pendingOrbit = false;
   private orbitStartX = 0;
@@ -649,7 +661,118 @@ export class HandLabFallbackEngine {
   setCameraDistance(d: number): void {
     if (!Number.isFinite(d)) return;
     this.camDist = Math.max(3.2, Math.min(16, d));
+    this.defaultCamDist = this.camDist;
     this.sw3d?.setCamera(this.camYaw, this.camPitch, this.camDist);
+  }
+
+  getSceneObjects(): SceneObjectSummary[] {
+    return this.objs.map((o, index) => ({
+      index,
+      shape: o.s,
+      color: o.c,
+      position: [o.x, o.y, o.z],
+      selected: o === this.selected,
+    }));
+  }
+
+  selectObjectByIndex(index: number | null): void {
+    if (index === null) {
+      this.selected = null;
+      this.opts.onScene?.();
+      this.toast("selection cleared");
+      return;
+    }
+    const target = this.objs[index];
+    if (!target) return;
+    this.selected = target;
+    this.opts.onScene?.();
+    this.toast(
+      `selected #${index + 1} ${target.s} at ${formatCoords(target.x, target.y, target.z)}`,
+    );
+  }
+
+  cycleSelection(delta = 1): void {
+    const n = this.objs.length;
+    if (n === 0) {
+      this.toast("no placed solids to select");
+      return;
+    }
+    const cur = this.selected ? this.objs.indexOf(this.selected) : -1;
+    const step = delta >= 0 ? 1 : -1;
+    const next = cur === -1 ? (step > 0 ? 0 : n - 1) : (cur + step + n) % n;
+    this.selectObjectByIndex(next);
+  }
+
+  nudgeSelectedOrCursor(dx: number, dy: number, dz: number): void {
+    const clampX = (v: number) => Math.max(-WORLD_W / 2, Math.min(WORLD_W / 2, v));
+    const clampY = (v: number) => Math.max(-WORLD_H / 2, Math.min(WORLD_H / 2, v));
+    const clampZ = (v: number) => Math.max(-3.9, Math.min(3.9, v));
+    if (this.selected && this.objs.includes(this.selected)) {
+      this.selected.x = clampX(this.selected.x + dx);
+      this.selected.y = clampY(this.selected.y + dy);
+      this.selected.z = clampZ(this.selected.z + dz);
+      this.opts.onScene?.();
+      const idx = this.objs.indexOf(this.selected);
+      this.toast(
+        `moved #${idx + 1} ${this.selected.s} to ${formatCoords(this.selected.x, this.selected.y, this.selected.z)}`,
+      );
+      return;
+    }
+    this.cursor.x = clampX(this.cursor.x + dx);
+    this.cursor.y = clampY(this.cursor.y + dy);
+    this.cursor.z = clampZ(this.cursor.z + dz);
+    this.toast(
+      `cursor at ${formatCoords(this.cursor.x, this.cursor.y, this.cursor.z)}`,
+    );
+  }
+
+  deleteSelected(): boolean {
+    const target = this.selected || this.dragging || this.hovered;
+    if (!target) return false;
+    const idx = this.objs.indexOf(target);
+    if (idx !== -1) this.objs.splice(idx, 1);
+    if (this.selected === target) this.selected = null;
+    if (this.dragging === target) this.dragging = null;
+    if (this.hovered === target) this.hovered = null;
+    this.setCount();
+    this.toast(`deleted ${target.s} (${this.objs.length} remaining)`);
+    return true;
+  }
+
+  dropLinePointAtCursor(): void {
+    if (!this.lineMode) {
+      this.setLineMode(true);
+    }
+    this.placeLinePoint({ x: this.cursor.x, y: this.cursor.y });
+  }
+
+  finishLine(): void {
+    if (this.activeLine) {
+      this.activeLine = null;
+      this.toast("chain done");
+      this.emitMath();
+    } else if (this.lineMode) {
+      this.setLineMode(false);
+    }
+  }
+
+  orbitCameraBy(dAzimuth: number, dPolar: number): void {
+    this.camYaw += dAzimuth;
+    this.camPitch = Math.max(-1.25, Math.min(1.25, this.camPitch + dPolar));
+    this.sw3d?.setCamera(this.camYaw, this.camPitch, this.camDist);
+  }
+
+  zoomCameraBy(delta: number): void {
+    this.camDist = Math.max(3.2, Math.min(16, this.camDist + delta));
+    this.sw3d?.setCamera(this.camYaw, this.camPitch, this.camDist);
+  }
+
+  resetCameraView(): void {
+    this.camYaw = 0.22;
+    this.camPitch = 0.26;
+    this.camDist = this.defaultCamDist;
+    this.sw3d?.setCamera(this.camYaw, this.camPitch, this.camDist);
+    this.toast("camera view reset");
   }
 
   private onWheel = (e: WheelEvent): void => {
@@ -954,16 +1077,99 @@ export class HandLabFallbackEngine {
   // `repeat` is excluded too: holding L flipped line mode once per repeat
   // and holding P placed a solid each time. No shortcut here steps by holding.
   private onKeyDown = (e: KeyboardEvent): void => {
-    if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
-    const target = e.target as HTMLElement | null;
-    if (
-      target &&
-      (target.tagName === "INPUT" ||
-        target.tagName === "TEXTAREA" ||
-        target.isContentEditable)
-    ) {
-      return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (isEditableEventTarget(e.target)) return;
+
+    const canvasFocused = document.activeElement === this.opts.canvas;
+
+    if (canvasFocused) {
+      const step = e.shiftKey ? KEYBOARD_FINE_STEP : KEYBOARD_STEP;
+      const orbitStep = e.shiftKey ? ORBIT_FINE_STEP : ORBIT_STEP;
+      const zoomStep = e.shiftKey ? ZOOM_FINE_STEP : ZOOM_STEP;
+      switch (e.key) {
+        case "ArrowLeft":
+          e.preventDefault();
+          this.nudgeSelectedOrCursor(-step, 0, 0);
+          return;
+        case "ArrowRight":
+          e.preventDefault();
+          this.nudgeSelectedOrCursor(step, 0, 0);
+          return;
+        case "ArrowUp":
+          e.preventDefault();
+          this.nudgeSelectedOrCursor(0, step, 0);
+          return;
+        case "ArrowDown":
+          e.preventDefault();
+          this.nudgeSelectedOrCursor(0, -step, 0);
+          return;
+        case "PageUp":
+          e.preventDefault();
+          this.nudgeSelectedOrCursor(0, 0, step);
+          return;
+        case "PageDown":
+          e.preventDefault();
+          this.nudgeSelectedOrCursor(0, 0, -step);
+          return;
+        case "w":
+        case "W":
+          e.preventDefault();
+          this.orbitCameraBy(0, -orbitStep);
+          return;
+        case "s":
+        case "S":
+          e.preventDefault();
+          this.orbitCameraBy(0, orbitStep);
+          return;
+        case "a":
+        case "A":
+          e.preventDefault();
+          this.orbitCameraBy(orbitStep, 0);
+          return;
+        case "d":
+        case "D":
+          e.preventDefault();
+          this.orbitCameraBy(-orbitStep, 0);
+          return;
+        case "+":
+        case "=":
+          e.preventDefault();
+          this.zoomCameraBy(-zoomStep);
+          return;
+        case "-":
+        case "_":
+          e.preventDefault();
+          this.zoomCameraBy(zoomStep);
+          return;
+      }
     }
+
+    if (e.repeat) return;
+
+    if (canvasFocused) {
+      if (e.key === "[") {
+        e.preventDefault();
+        this.cycleSelection(-1);
+        return;
+      }
+      if (e.key === "]") {
+        e.preventDefault();
+        this.cycleSelection(1);
+        return;
+      }
+      if (e.key === " " || e.code === "Space") {
+        e.preventDefault();
+        if (this.lineMode) this.dropLinePointAtCursor();
+        else this.placeCurrentShape();
+        return;
+      }
+      if (e.key === "0") {
+        e.preventDefault();
+        this.resetCameraView();
+        return;
+      }
+    }
+
     // Same palette shortcuts as the WebGL engine; the fallback never had
     // them, so `1–0` and Shift+1–5 did nothing on software-rendered machines.
     if (e.shiftKey && e.code.startsWith("Digit")) {
@@ -981,11 +1187,12 @@ export class HandLabFallbackEngine {
     else if (e.key === "Escape") {
       this.activeLine = null;
       this.dragging = null;
-    } else if ((e.key === "Delete" || e.key === "Backspace") && this.selected) {
-      const idx = this.objs.indexOf(this.selected);
-      if (idx !== -1) this.objs.splice(idx, 1);
-      this.selected = null;
-      this.setCount();
+    } else if (e.key === "Enter" && this.lineMode && this.activeLine) {
+      this.finishLine();
+    } else if (e.key === "Delete" || e.key === "Backspace") {
+      if (this.deleteSelected()) {
+        e.preventDefault();
+      }
     }
   };
 
@@ -1014,7 +1221,9 @@ export class HandLabFallbackEngine {
         this.activeLine.pts.push(p);
       }
     }
-    if (connected) this.toast("connected to line");
+    if (connected) this.toast("connected + point added");
+    else if (this.activeLine === null) this.toast("loop closed");
+    else this.toast(`line point ${this.activeLine.pts.length} added`);
     this.emitMath();
   }
 

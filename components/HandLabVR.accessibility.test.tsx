@@ -9,14 +9,24 @@ function elementById(markup: string, id: string): string {
 describe("HandLabVR accessibility", () => {
   const markup = renderToStaticMarkup(<HandLabVR />);
 
-  it("names and describes the VR canvas with a textual fallback", () => {
+  it("names and describes the focusable VR canvas with a textual fallback", () => {
     const canvas = elementById(markup, "scene");
 
-    expect(canvas).toContain('role="img"');
+    expect(canvas).toContain('tabindex="0"');
+    expect(canvas).toContain('role="application"');
+    expect(canvas).toContain('aria-roledescription="3D workspace"');
     expect(canvas).toContain('aria-label="Interactive 3D hand-lab VR workspace"');
     expect(canvas).toContain('aria-describedby="scene-description"');
     expect(markup).toContain('id="scene-description"');
     expect(markup).toContain("Interactive 3D hand-lab VR scene");
+  });
+
+  it("exposes focusable scrollable VR controls hint and scene controller toggle", () => {
+    const hint = elementById(markup, "vr-controls-hint");
+
+    expect(hint).toContain('role="region"');
+    expect(hint).toContain('tabindex="0"');
+    expect(markup).toContain('aria-controls="vr-scene-controller"');
   });
 
   it("exposes color and stable mode state", () => {
