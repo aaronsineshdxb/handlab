@@ -168,11 +168,9 @@ export class VRHandLabEngine {
   // tap vs hold per input source ("c0" | "c1" | "h0" | "h1")
   private pressT = new Map<string, number>();
   private pressPos = new Map<string, THREE.Vector3>();
-  private pressMoved = new Map<string, boolean>();
 
   // XR rigs
   private controllers: THREE.Group[] = [];
-  private controllerGrips: THREE.Group[] = [];
   private lasers: THREE.Line[] = [];
   private hands: THREE.Group[] = [];
   private handPinched = [false, false];
@@ -186,7 +184,6 @@ export class VRHandLabEngine {
   // desktop preview fallback
   private ray = new THREE.Raycaster();
   private ndc = new THREE.Vector2();
-  private mouseDownAt = 0;
   private mouseDownPos = new THREE.Vector3();
 
   // lines (lightweight chains)
@@ -405,7 +402,6 @@ export class VRHandLabEngine {
 
       const grip = this.renderer.xr.getControllerGrip(i) as THREE.Group;
       this.rig.add(grip);
-      this.controllerGrips.push(grip);
 
       // "connected" / "disconnected" are XR events three types loosely.
       type HandGroup = THREE.Group & {
@@ -494,7 +490,6 @@ export class VRHandLabEngine {
     this.handLost = [0, 0];
     this.pressT.clear();
     this.pressPos.clear();
-    this.pressMoved.clear();
     // The controller rays shorten this shared raycaster to their own reach;
     // the desktop preview then raycast no further than the last one (0.8–6 m)
     // and stopped highlighting shapes near the centre.
@@ -532,7 +527,6 @@ export class VRHandLabEngine {
   private onSourceDown(id: string): void {
     this.pressT.set(id, performance.now());
     this.pressPos.set(id, this.cursorPos.clone());
-    this.pressMoved.set(id, false);
     (this.core.material as THREE.MeshBasicMaterial).color.setHex(0x3ddc84);
     // Shapes stay grabbable in line mode so solids can be moved without
     // leaving line mode. Empty taps still drop line points (see tapAction);
@@ -561,7 +555,6 @@ export class VRHandLabEngine {
     }
     this.pressT.delete(id);
     this.pressPos.delete(id);
-    this.pressMoved.delete(id);
   }
 
   private onGrabStart(id: string): void {
@@ -889,7 +882,6 @@ export class VRHandLabEngine {
     const id = `h${i}`;
     this.pressT.delete(id);
     this.pressPos.delete(id);
-    this.pressMoved.delete(id);
     this.grabbed = null;
     if (this.pressT.size === 0) {
       (this.core.material as THREE.MeshBasicMaterial).color.setHex(this.cursorRest);
@@ -987,10 +979,6 @@ export class VRHandLabEngine {
         this.grabbed.position.copy(this.cursorPos).add(this.grabOffset);
         this.renderer.shadowMap.needsUpdate = true;
       }
-      const cid = `c${this.activeControllerIdx}`;
-      const start = this.pressPos.get(cid);
-      if (start && start.distanceTo(this.cursorPos) > 0.45)
-        this.pressMoved.set(cid, true);
     } else {
       this.controls?.update();
     }
@@ -1031,7 +1019,6 @@ export class VRHandLabEngine {
   private onPointerDown = (e: PointerEvent): void => {
     if (this.presenting) return;
     if ((e.target as HTMLElement) !== this.opts.canvas) return;
-    this.mouseDownAt = performance.now();
     this.ndc.set(
       (e.clientX / window.innerWidth) * 2 - 1,
       -(e.clientY / window.innerHeight) * 2 + 1,
@@ -1058,7 +1045,6 @@ export class VRHandLabEngine {
     const moved = this.mouseDownPos.distanceTo(this.cursorPos);
     this.pressT.delete("mouse");
     this.pressPos.delete("mouse");
-    this.pressMoved.delete("mouse");
     (this.core.material as THREE.MeshBasicMaterial).color.setHex(this.cursorRest);
     const wasGrabbing = this.grabbed !== null;
     if (isQuickTap(downAt, performance.now(), moved) && !wasGrabbing) this.tapAction();
