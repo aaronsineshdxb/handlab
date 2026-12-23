@@ -1,18 +1,29 @@
 "use client";
 
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
+import NumericCard from "./NumericCard";
 import QuizCard from "./QuizCard";
 import SegmentedControl from "./bits/SegmentedControl";
 import AnimatedList from "./bits/AnimatedList";
+import { CheckIcon } from "./icons";
 import type {
   CheckKind,
   Lesson,
+  NumericCheck,
   Progress,
   QuizCheck,
 } from "../lib/lessons/types";
 import { evalCheck, type SceneSnap } from "../lib/lessons/checks";
+import {
+  firstLockedIndex,
+  isPlaylistComplete,
+  type Playlist,
+} from "../lib/lessons/playlists";
 
 export type LessonLevelMode = "intro" | "advanced" | "both";
+
+/** Which list the panel browses: every lesson, or the ordered courses. */
+export type LessonPanelView = "lessons" | "courses";
 
 /** Plain-language description of a scene check, shown as a live checklist so
  *  a blocked step explains what the student still has to do. */
@@ -24,6 +35,16 @@ export function describeCheck(check: CheckKind): string {
       return `Close a loop of ${check.minPoints}+ points`;
     case "area-gt":
       return `Enclose an area greater than ${check.min} m²`;
+    case "angle-at":
+      return `Turn an angle between ${check.min}° and ${check.max}°`;
+    case "length-range":
+      return `Draw a chain between ${check.min} m and ${check.max} m long`;
+    case "numeric":
+      // Templates resolve to numbers before display; Number() keeps template
+      // strings from taking the "±" branch.
+      return Number(check.tolerance) > 0
+        ? `Type the value of ${check.question} (± ${check.tolerance})`
+        : `Type the value of ${check.question}`;
     default:
       return "Answer the question";
   }
@@ -45,9 +66,32 @@ export interface LessonPanelProps {
   onBack: (previousStepIdx: number) => void;
   progress?: Progress;
   onQuizAnswer?: (check: QuizCheck, answerIndex: number) => void;
+  /** Fires when the student submits a numeric answer (NaN-guarded upstream). */
+  onNumericAnswer?: (check: NumericCheck, value: number) => void;
   /** Live scene snapshot. When provided, scene-based checks (place-count,
    *  chain-closed, area-gt) gate progression instead of being ignored. */
   snap?: SceneSnap;
+  /** When true, renders inside an existing drawer without a nested <aside> or duplicate heading. */
+  embedded?: boolean;
+  /** Ordered courses for the Courses tab; empty/undefined hides the tab. */
+  playlists?: Playlist[];
+  /** Progress for every lesson — courses unlock-gating reads this. */
+  progressAll?: Record<string, Progress>;
+  /** True when the active lesson is a randomized template (shows "New numbers"). */
+  showReroll?: boolean;
+  /** Re-rolls the template variables for the active lesson. */
+  onReroll?: () => void;
+  /** Renders the step's solution scene as a ghost overlay (null clears).
+   *  Returns false when the engine could not render it (e.g. the 2D
+   *  fallback has no ghost overlay) so the ladder doesn't claim success. */
+  onShowSolution?: (json: string | null) => boolean | void;
+  /** Fires whenever the student reveals a hint or a solution ghost. */
+  onHintUsed?: () => void;
+  /** Lessons/Courses tab. Uncontrolled unless `view` is given: the lab
+   *  owns it because closing its drawer unmounts this panel, which would
+   *  otherwise reset the tab to "lessons" every time it reopens. */
+  view?: LessonPanelView;
+  onViewChange?: (view: LessonPanelView) => void;
 }
 
 function LessonPanel({
@@ -59,13 +103,32 @@ function LessonPanel({
   onBack,
   progress,
   onQuizAnswer,
+  onNumericAnswer,
   snap,
+  embedded = false,
+  playlists,
+  progressAll,
+  showReroll = false,
+  onReroll,
+  onShowSolution,
+  onHintUsed,
+  view: viewProp,
+  onViewChange,
 }: LessonPanelProps) {
   const lesson = lessons.find(({ id }) => id === active);
   const [levelMode, setLevelMode] = useState<LessonLevelMode>("both");
+  const [ownView, setOwnView] = useState<LessonPanelView>("lessons");
+  const view = viewProp ?? ownView;
+  const setView = onViewChange ?? setOwnView;
   const [completedQuizKey, setCompletedQuizKey] = useState<string | null>(null);
+  const [completedNumericKey, setCompletedNumericKey] = useState<string | null>(null);
   const [quizIncorrect, setQuizIncorrect] = useState(false);
   const [quizRun, setQuizRun] = useState(0);
+  // ---- hint ladder (#9): fails → hint → solution ghost ----
+  const [fails, setFails] = useState(0);
+  const [hintRevealed, setHintRevealed] = useState(false);
+  const [ghostOn, setGhostOn] = useState(false);
+  const ghostRef = useRef(false);
   const visibleStepIndexes = lesson ? getVisibleStepIndexes(lesson, levelMode) : [];
   const activeStepPosition = visibleStepIndexes.indexOf(stepIdx);
   const step = activeStepPosition >= 0 ? lesson?.steps[stepIdx] : undefined;
@@ -74,6 +137,9 @@ function LessonPanel({
   const previousStepIdx =
     activeStepPosition >= 0 ? visibleStepIndexes[activeStepPosition - 1] : undefined;
   const quizCheck = step?.checks.find((check) => check.kind === "quiz");
+  const numericCheck = step?.checks.find(
+    (check): check is NumericCheck => check.kind === "numeric",
+  );
   const maxResumeStepIdx = Math.max((lesson?.steps.length ?? 1) - 1, 0);
   const resumeStepIdx = Math.min(
     Math.max(Math.floor(progress?.stepIdx ?? 0), 0),
@@ -83,6 +149,10 @@ function LessonPanel({
   const quizKey =
     quizCheck?.kind === "quiz"
       ? `${active ?? ""}:${step?.id ?? ""}:${quizCheck.question}`
+      : null;
+  const numericKey =
+    numericCheck?.kind === "numeric"
+      ? `${active ?? ""}:${step?.id ?? ""}:${numericCheck.question}`
       : null;
   const firstVisibleStepIdx = visibleStepIndexes[0];
 
@@ -100,48 +170,111 @@ function LessonPanel({
 
   useEffect(() => {
     setCompletedQuizKey(null);
+    setCompletedNumericKey(null);
     setQuizIncorrect(false);
+    setFails(0);
+    setHintRevealed(false);
+    setGhostOn(false);
   }, [active, stepIdx, step?.id, quizCheck?.question, quizRun]);
+
+  // Ghost overlay cleanup: leaving a step (or the lesson) that had the
+  // solution ghost showing clears it in the engine.
+  useEffect(() => {
+    ghostRef.current = ghostOn;
+    return () => {
+      if (ghostRef.current) onShowSolution?.(null);
+    };
+  }, [active, stepIdx, step?.id, ghostOn, onShowSolution]);
+
+  // A wrong attempt reveals the hint, so it is a hint used exactly as if
+  // "Show hint" was pressed — and like it, counted once per step. Only when
+  // the step has one: the ladder shows nothing otherwise.
+  const countRevealedHint = (): void => {
+    if (!step?.hint || hintRevealed) return;
+    setHintRevealed(true);
+    onHintUsed?.();
+  };
 
   const handleQuizAnswer = (answerIndex: number) => {
     if (quizCheck?.kind !== "quiz") return;
     const correct = answerIndex === quizCheck.answer;
     setCompletedQuizKey(correct ? quizKey : null);
     setQuizIncorrect(!correct);
+    if (!correct) {
+      setFails((f) => f + 1);
+      countRevealedHint();
+    }
     onQuizAnswer?.(quizCheck, answerIndex);
   };
 
-  const isPreviouslyCompleted =
-    !!progress &&
-    (progress.stepIdx > stepIdx ||
-      (progress.stepIdx === stepIdx && progress.done));
+  const handleNumericAnswer = (value: number) => {
+    if (numericCheck?.kind !== "numeric" || !Number.isFinite(value)) return;
+    // Checks arrive instantiated (plain numbers); Number() only satisfies
+    // the NumVal authoring type.
+    const correct =
+      Math.abs(value - Number(numericCheck.answer)) <= Number(numericCheck.tolerance);
+    setCompletedNumericKey(correct ? numericKey : null);
+    setQuizIncorrect(!correct);
+    if (!correct) {
+      setFails((f) => f + 1);
+      countRevealedHint();
+    }
+    onNumericAnswer?.(numericCheck, value);
+  };
+
+  // Furthest step reached, so this step was completed on an earlier visit.
+  // `done` is lesson-wide (lib/lessons/progress.ts) and says nothing about
+  // the step itself.
+  const isPreviouslyCompleted = !!progress && progress.stepIdx >= stepIdx;
   const quizComplete =
     (quizCheck?.kind === "quiz" && completedQuizKey === quizKey) ||
     isPreviouslyCompleted;
   const quizIncomplete = quizCheck?.kind === "quiz" && !quizComplete;
+  const numericComplete =
+    (numericCheck?.kind === "numeric" && completedNumericKey === numericKey) ||
+    isPreviouslyCompleted;
+  const numericIncomplete = numericCheck?.kind === "numeric" && !numericComplete;
 
   // Scene checks are evaluated against the live scene. Without a snapshot
   // (e.g. the standalone physics/chemistry labs) they can't be verified, so
   // they're treated as satisfied rather than silently blocking the student.
-  const sceneChecks = (step?.checks ?? []).filter((c) => c.kind !== "quiz");
+  // quiz/numeric are excluded: they're answered in their own cards, not by
+  // placing objects.
+  const sceneChecks = (step?.checks ?? []).filter(
+    (c) => c.kind !== "quiz" && c.kind !== "numeric",
+  );
   const checkStatus = sceneChecks.map((check) => ({
     check,
     label: describeCheck(check),
     passed: snap ? evalCheck(check, snap) : true,
   }));
   const sceneIncomplete = checkStatus.some((c) => !c.passed);
-  const stepBlocked = quizIncomplete || sceneIncomplete;
+  const stepBlocked = quizIncomplete || numericIncomplete || sceneIncomplete;
 
   const resetQuiz = () => {
     setCompletedQuizKey(null);
+    setCompletedNumericKey(null);
     setQuizIncorrect(false);
     setQuizRun((run) => run + 1);
   };
 
+  // Hint ladder: prompt always visible; hint text unlocks on demand or
+  // automatically after the first failed attempt; the solution ghost unlocks
+  // after a failed attempt (or after the hint was revealed).
+  const hintShown = hintRevealed || fails >= 1;
+  const ghostAvailable = fails >= 1 || hintRevealed;
+  const hasVars =
+    !!lesson?.vars && Object.keys(lesson.vars).length > 0;
+
+  const Container = embedded ? "div" : "aside";
+  const containerProps = embedded
+    ? { className: "lesson-panel" }
+    : { className: "hint lesson-panel", "aria-label": "Lessons" };
+
   return (
-    <aside className="hint lesson-panel" aria-label="Lessons">
-      <h2>LESSONS</h2>
-      <div style={{ marginBottom: 8 }}>
+    <Container {...containerProps}>
+      {!embedded && <h2>LESSONS</h2>}
+      <div className="lesson-panel__seg">
         <SegmentedControl
           label="Lesson level mode"
           value={levelMode}
@@ -153,16 +286,28 @@ function LessonPanel({
           ]}
         />
       </div>
+      {playlists && playlists.length > 0 && (
+        <div className="lesson-panel__seg">
+          <SegmentedControl
+            label="Browse mode"
+            value={view}
+            onChange={setView}
+            options={[
+              { id: "lessons", label: "Lessons" },
+              { id: "courses", label: "Courses" },
+            ]}
+          />
+        </div>
+      )}
+      {showReroll && hasVars && (
+        <div className="lesson-panel__seg">
+          <button type="button" className="btn ghost" onClick={onReroll}>
+            New numbers
+          </button>
+        </div>
+      )}
       {lesson && progress && (
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 8,
-            marginBottom: 8,
-          }}
-        >
+        <div className="lesson-panel__progress">
           <span className="m-sub">Resume · Step {resumeStepIdx + 1}</span>
           <span
             role="progressbar"
@@ -170,54 +315,103 @@ function LessonPanel({
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={scorePercent}
+            className="lesson-panel__ring"
             style={{
-              width: 32,
-              height: 32,
-              borderRadius: "50%",
-              background: `conic-gradient(var(--good) ${scorePercent}%, var(--border) 0)`,
-              display: "grid",
-              placeItems: "center",
-              flexShrink: 0,
+              background: `conic-gradient(var(--color-good) ${scorePercent}%, var(--color-rule) 0)`,
             }}
           >
-            <span
-              className="m-sub"
-              style={{
-                width: 24,
-                height: 24,
-                borderRadius: "50%",
-                background: "var(--surface)",
-                display: "grid",
-                placeItems: "center",
-                color: "var(--fg)",
-                fontSize: 8,
-              }}
-            >
+            <span className="lesson-panel__ring-inner">
               {scorePercent}%
             </span>
           </span>
         </div>
       )}
-      <nav aria-label="Lesson list">
-        <AnimatedList>
-          {lessons.map(({ id, title, level }) => (
-            <button
-              key={id}
-              type="button"
-              className={"mini" + (active === id ? " active" : "")}
-              aria-pressed={active === id}
-              onClick={() => onSelect(id)}
-            >
-              {title} · {level}
-            </button>
-          ))}
-        </AnimatedList>
-      </nav>
+      {view === "lessons" ? (
+        <nav aria-label="Lesson list">
+          <AnimatedList>
+            {lessons.map(({ id, title, level }) => (
+              <button
+                key={id}
+                type="button"
+                className={"mini" + (active === id ? " active" : "")}
+                aria-pressed={active === id}
+                onClick={() => onSelect(id)}
+              >
+                {title} · {level}
+              </button>
+            ))}
+          </AnimatedList>
+        </nav>
+      ) : (
+        <div className="lesson-playlists">
+          {(playlists ?? []).map((playlist) => {
+            const unlockedUpTo = firstLockedIndex(
+              playlist,
+              lessons,
+              progressAll ?? {},
+            );
+            const complete = isPlaylistComplete(
+              playlist,
+              lessons,
+              progressAll ?? {},
+            );
+            return (
+              <section key={playlist.id} className="lesson-playlist" aria-label={playlist.title}>
+                <h4 className="solid-math__h lesson-playlist__title">
+                  {playlist.title}
+                  {complete && (
+                    <span className="lesson-playlist__badge" aria-label="Course complete">
+                      <CheckIcon size={13} />
+                    </span>
+                  )}
+                </h4>
+                <ol className="lesson-playlist__list">
+                  {playlist.lessonIds.map((id, index) => {
+                    const entry = lessons.find(({ id: lid }) => lid === id);
+                    if (!entry) return null;
+                    const locked = index >= unlockedUpTo;
+                    const done = progressAll?.[id]?.done === true;
+                    return (
+                      <li key={id}>
+                        <button
+                          type="button"
+                          className={"mini" + (active === id ? " active" : "")}
+                          disabled={locked}
+                          title={locked ? "Finish the previous lesson to unlock" : undefined}
+                          onClick={() => onSelect(id)}
+                        >
+                          {done ? "✓ " : ""}
+                          {entry.title}
+                          {locked ? " · locked" : ""}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ol>
+              </section>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Persistent live region mounted before text updates */}
+      <div aria-live="polite" aria-atomic="true" className="sr-only">
+        {step ? `Step ${activeStepPosition + 1}: ${step.title}` : ""}
+      </div>
+      <div aria-live="assertive" aria-atomic="true" className="sr-only">
+        {quizIncorrect && step?.hint ? `Hint: ${step.hint}` : ""}
+      </div>
+
+      {!lesson && (
+        <p className="m-sub lesson-panel__empty">
+          Choose a lesson above to start a guided exercise.
+        </p>
+      )}
 
       {lesson && (
         <>
-          <h3 className="m-sub">OBJECTIVES</h3>
-          <ul className="m-sub" style={{ paddingLeft: 18, listStyle: "disc" }}>
+          <h3 className="solid-math__h lesson-panel__h">Objectives</h3>
+          <ul className="m-sub lesson-panel__objectives">
             {lesson.objectives.map((objective, index) => (
               <li key={`${objective}-${index}`}>{objective}</li>
             ))}
@@ -231,48 +425,63 @@ function LessonPanel({
 
           {step && (
             <>
-              {/* Announce step navigation only. A polite live region wrapping
-                  the checklist re-announced it on every scene sync, which is
-                  every 100ms while a student drags a shape. */}
-              <div aria-live="polite" aria-atomic="true">
-                <h3 className="m-sub">STEP {activeStepPosition + 1}</h3>
+              <div>
+                <h3 className="solid-math__h lesson-panel__h">Step {activeStepPosition + 1}</h3>
                 <p>{step.title}</p>
               </div>
-              <p className="m-sub" style={{ marginTop: 8 }}>
+              <p className="lesson-panel__prompt lesson-panel__text">
                 {step.prompt}
               </p>
-              {step.hint && (
-                <p
-                  className="m-sub"
-                  style={{ marginTop: 8 }}
-                  aria-live={quizIncorrect ? "assertive" : undefined}
+              {step.hint && !hintShown && (
+                <button
+                  type="button"
+                  className="btn ghost lesson-panel__ladder-btn"
+                  onClick={() => {
+                    setHintRevealed(true);
+                    onHintUsed?.();
+                  }}
                 >
+                  Show hint
+                </button>
+              )}
+              {step.hint && hintShown && (
+                <p className="m-sub lesson-panel__text">
                   Hint: {step.hint}
+                </p>
+              )}
+              {step.solution && ghostAvailable && !ghostOn && (
+                <button
+                  type="button"
+                  className="btn ghost lesson-panel__ladder-btn"
+                  onClick={() => {
+                    const accepted = onShowSolution?.(JSON.stringify(step.solution));
+                    if (accepted === false) return;
+                    setGhostOn(true);
+                    onHintUsed?.();
+                  }}
+                >
+                  Show me
+                </button>
+              )}
+              {ghostOn && (
+                <p className="m-sub lesson-panel__text" role="status">
+                  Solution ghost showing — match it, then hide it by going back
+                  or forward.
                 </p>
               )}
               {checkStatus.length > 0 && (
                 <ul
                   className="m-sub lesson-checks"
                   aria-label="Step requirements"
-                  style={{
-                    listStyle: "none",
-                    padding: 0,
-                    margin: "8px 0 0",
-                    display: "grid",
-                    gap: 4,
-                  }}
                 >
                   {checkStatus.map(({ check, label, passed }, index) => (
                     <li
                       key={`${check.kind}-${index}`}
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 6,
-                        color: passed ? "var(--good)" : "var(--muted)",
-                      }}
+                      className={"lesson-checks__item" + (passed ? " is-passed" : "")}
                     >
-                      <span aria-hidden="true">{passed ? "✓" : "○"}</span>
+                      <span className="lesson-checks__icon" aria-hidden="true">
+                        {passed ? <CheckIcon size={13} /> : "○"}
+                      </span>
                       <span>
                         <span className="sr-only">
                           {passed ? "Done: " : "Not done: "}
@@ -293,46 +502,55 @@ function LessonPanel({
                   onAnswer={handleQuizAnswer}
                 />
               )}
+              {numericCheck?.kind === "numeric" && (
+                <NumericCard
+                  key={`${active}:${step.id}:${numericCheck.question}:${quizRun}`}
+                  question={numericCheck.question}
+                  answer={Number(numericCheck.answer)}
+                  tolerance={Number(numericCheck.tolerance)}
+                  onAnswer={handleNumericAnswer}
+                />
+              )}
             </>
+          )}
+
+          <div className="tool-row lesson-panel__nav">
+            <button
+              type="button"
+              className="btn ghost"
+              disabled={previousStepIdx === undefined}
+              onClick={() => {
+                if (previousStepIdx === undefined) return;
+                resetQuiz();
+                onBack(previousStepIdx);
+              }}
+            >
+              Back
+            </button>
+            <button
+              type="button"
+              className="btn"
+              disabled={nextStepIdx === undefined || stepBlocked}
+              aria-describedby={nextStepIdx !== undefined && stepBlocked ? "next-blocked" : undefined}
+              onClick={() => {
+                if (nextStepIdx === undefined) return;
+                resetQuiz();
+                onNext(nextStepIdx);
+              }}
+            >
+              Next
+            </button>
+          </div>
+          {nextStepIdx !== undefined && stepBlocked && (
+            <p id="next-blocked" className="m-sub lesson-panel__blocked" role="status">
+              {sceneIncomplete
+                ? "Finish the step requirements above to continue."
+                : "Answer the question correctly to continue."}
+            </p>
           )}
         </>
       )}
-
-      <div className="tool-row" style={{ marginTop: 14 }}>
-        <button
-          type="button"
-          className="btn ghost"
-          disabled={previousStepIdx === undefined}
-          onClick={() => {
-            if (previousStepIdx === undefined) return;
-            resetQuiz();
-            onBack(previousStepIdx);
-          }}
-        >
-          Back
-        </button>
-        <button
-          type="button"
-          className="btn"
-          disabled={nextStepIdx === undefined || stepBlocked}
-          aria-describedby={nextStepIdx !== undefined && stepBlocked ? "next-blocked" : undefined}
-          onClick={() => {
-            if (nextStepIdx === undefined) return;
-            resetQuiz();
-            onNext(nextStepIdx);
-          }}
-        >
-          Next
-        </button>
-        {nextStepIdx !== undefined && stepBlocked && (
-          <p id="next-blocked" className="m-sub" role="status" style={{ marginTop: 6 }}>
-            {sceneIncomplete
-              ? "Finish the step requirements above to continue."
-              : "Answer the question correctly to continue."}
-          </p>
-        )}
-      </div>
-    </aside>
+    </Container>
   );
 }
 

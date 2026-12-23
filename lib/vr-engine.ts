@@ -1,3 +1,4 @@
+import { onReducedMotionChange, prefersReducedMotion } from "./motion";
 /**
  * Standalone VR engine for the isolated `/vr` page.
  * No MediaPipe, no Depth Anything, no 2D fallback — WebXR only.
@@ -51,6 +52,28 @@ export const VR_SHAPES: VrShapeName[] = [
   "octa",
   "capsule",
 ];
+
+/** Desktop solids the headset has no geometry for, and the nearest one it
+ *  does. Both labs share one scene format, and rejecting the whole file — as
+ *  this used to — lost a student's scene over a rectangular prism. */
+const VR_SHAPE_FALLBACK: Record<string, VrShapeName> = {
+  prism: "cube",
+  pyramid: "cone",
+  dome: "sphere",
+  hexPrism: "cylinder",
+  triPrism: "cylinder",
+};
+
+const vrShapeFor = (s: unknown): VrShapeName | null =>
+  VR_SHAPES.includes(s as VrShapeName)
+    ? (s as VrShapeName)
+    : Object.hasOwn(VR_SHAPE_FALLBACK, s as string)
+      ? VR_SHAPE_FALLBACK[s as string]
+      : null;
+
+/** Frames a hand may go unposed before its pinch is released: one dropped
+ *  pose (tracking jitter) must not drop a held object. */
+const HAND_LOST_FRAMES = 4;
 
 export type VrXrState = "ready" | "presenting" | "unsupported";
 
@@ -115,12 +138,16 @@ export class VRHandLabEngine {
   private rig = new THREE.Group();
   private controls: OrbitControls | null = null;
   private grid: THREE.GridHelper;
-  private clock = new THREE.Clock();
+  private lastFrameMs = 0;
+  private activeControllerIdx = 0;
+  private controllerCleanups: Array<() => void> = [];
   private hemi: THREE.HemisphereLight;
   private rimLight: THREE.DirectionalLight;
   private boundsMat: THREE.LineBasicMaterial;
   private floorMat: THREE.ShadowMaterial;
   private themeOff: (() => void) | null = null;
+  private reducedMotion = prefersReducedMotion();
+  private motionOff: (() => void) | null = null;
 
   private cursor = new THREE.Group();
   private core: THREE.Mesh;
@@ -129,7 +156,8 @@ export class VRHandLabEngine {
 
   private spawnables: THREE.Mesh[] = [];
   private shape: VrShapeName = "cube";
-  private color = "#5EEAD4";
+  private color = "#2563eb";
+  private cursorRest = sceneThemeNow().cursor;
   private geoCache: Partial<Record<VrShapeName, THREE.BufferGeometry>> = {};
   private matCache: Record<string, THREE.MeshStandardMaterial> = {};
   private hovered: THREE.Mesh | null = null;
@@ -148,6 +176,10 @@ export class VRHandLabEngine {
   private lasers: THREE.Line[] = [];
   private hands: THREE.Group[] = [];
   private handPinched = [false, false];
+  /** Per slot: its input source is a hand right now, and how long its joints
+   *  have gone unposed. three reuses a slot for whichever source is active. */
+  private slotIsHand = [false, false];
+  private handLost = [0, 0];
   private rayLength = [3, 3];
   private presenting = false;
 
@@ -197,17 +229,19 @@ export class VRHandLabEngine {
         { cause: err },
       );
     }
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, ipad ? 1.5 : 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = true;
     // PCFSoftShadowMap was removed in three r186; see lib/engine.ts.
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
     this.renderer.xr.enabled = true;
     this.renderer.xr.setReferenceSpaceType("local-floor");
 
-    this.scene.background = new THREE.Color(0xFCFCF9);
-    this.scene.fog = new THREE.Fog(0xFCFCF9, 14, 30);
+    const initTheme = sceneThemeNow();
+    this.scene.background = new THREE.Color(initTheme.bg);
+    this.scene.fog = new THREE.Fog(initTheme.bg, 14, 30);
 
     this.camera = new THREE.PerspectiveCamera(
       55,
@@ -221,25 +255,26 @@ export class VRHandLabEngine {
 
     // desktop orbit preview (disabled while presenting)
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
-    this.controls.enableDamping = true;
+    this.controls.enableDamping = !this.reducedMotion;
     this.controls.target.set(0, 0.4, 0);
     this.controls.maxDistance = 16;
     this.controls.minDistance = 1;
 
-    this.hemi = new THREE.HemisphereLight(0xffffff, 0xd8cfb8, 0.9);
+    this.cursorRest = initTheme.cursor;
+    this.hemi = new THREE.HemisphereLight(initTheme.hemiSky, initTheme.hemiGround, 0.9);
     this.scene.add(this.hemi);
     const key = new THREE.DirectionalLight(0xffffff, 2.1);
     key.position.set(4, 7, 5);
     key.castShadow = true;
     key.shadow.mapSize.set(1024, 1024);
     this.scene.add(key);
-    this.rimLight = new THREE.DirectionalLight(0x016A71, 0.7);
+    this.rimLight = new THREE.DirectionalLight(initTheme.rim, initTheme.rimIntensity);
     this.rimLight.position.set(-5, 3, -4);
     this.scene.add(this.rimLight);
 
-    this.grid = new THREE.GridHelper(14, 28, 0xCFC9B8, 0xE3DED0);
+    this.grid = new THREE.GridHelper(14, 28, initTheme.gridCenter, initTheme.gridMain);
     this.scene.add(this.grid);
-    this.floorMat = new THREE.ShadowMaterial({ opacity: 0.32 });
+    this.floorMat = new THREE.ShadowMaterial({ opacity: initTheme.floorOpacity });
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(30, 30),
       this.floorMat,
@@ -248,11 +283,13 @@ export class VRHandLabEngine {
     floor.position.y = -1.4;
     floor.receiveShadow = true;
     this.scene.add(floor);
-    this.boundsMat = new THREE.LineBasicMaterial({ color: 0xD8D2C2 });
+    this.boundsMat = new THREE.LineBasicMaterial({ color: initTheme.bounds });
+    const boundsBox = new THREE.BoxGeometry(8.4, 5.4, 8);
     const bounds = new THREE.LineSegments(
-      new THREE.EdgesGeometry(new THREE.BoxGeometry(8.4, 5.4, 8)),
+      new THREE.EdgesGeometry(boundsBox),
       this.boundsMat,
     );
+    boundsBox.dispose();
     bounds.position.y = 0.4;
     this.scene.add(bounds);
 
@@ -279,6 +316,10 @@ export class VRHandLabEngine {
 
     this.applySceneTheme(currentTheme());
     this.themeOff = onThemeChange((t) => this.applySceneTheme(t));
+    this.motionOff = onReducedMotionChange((reduced) => {
+      this.reducedMotion = reduced;
+      if (this.controls) this.controls.enableDamping = !reduced;
+    });
 
     this.hoverRing = new THREE.Mesh(
       new THREE.TorusGeometry(0.55, 0.025, 10, 40),
@@ -321,22 +362,43 @@ export class VRHandLabEngine {
     for (let i = 0; i < 2; i++) {
       type XRController = THREE.Group & {
         addEventListener(type: string, listener: () => void): void;
+        removeEventListener(type: string, listener: () => void): void;
       };
       const c = this.renderer.xr.getController(i) as XRController;
       c.add(
         new THREE.Line(
           laserGeo,
-          new THREE.LineBasicMaterial({ color: 0x016A71, transparent: true, opacity: 0.7 }),
+          new THREE.LineBasicMaterial({ color: this.cursorRest, transparent: true, opacity: 0.7 }),
         ),
       );
       const idx = i;
-      c.addEventListener("connected", () => {
+      const onConnected = () => {
         this.toast(idx === 0 ? "right input connected" : "left input connected");
+      };
+      const onSelectStart = () => {
+        this.activeControllerIdx = idx;
+        this.setCursorFromController(idx);
+        this.onSourceDown(`c${idx}`);
+      };
+      const onSelectEnd = () => this.onSourceUp(`c${idx}`);
+      const onSqueezeStart = () => {
+        this.activeControllerIdx = idx;
+        this.setCursorFromController(idx);
+        this.onGrabStart(`c${idx}`);
+      };
+      const onSqueezeEnd = () => this.onGrabEnd();
+      c.addEventListener("connected", onConnected);
+      c.addEventListener("selectstart", onSelectStart);
+      c.addEventListener("selectend", onSelectEnd);
+      c.addEventListener("squeezestart", onSqueezeStart);
+      c.addEventListener("squeezeend", onSqueezeEnd);
+      this.controllerCleanups.push(() => {
+        c.removeEventListener("connected", onConnected);
+        c.removeEventListener("selectstart", onSelectStart);
+        c.removeEventListener("selectend", onSelectEnd);
+        c.removeEventListener("squeezestart", onSqueezeStart);
+        c.removeEventListener("squeezeend", onSqueezeEnd);
       });
-      c.addEventListener("selectstart", () => this.onSourceDown(`c${idx}`));
-      c.addEventListener("selectend", () => this.onSourceUp(`c${idx}`));
-      c.addEventListener("squeezestart", () => this.onGrabStart(`c${idx}`));
-      c.addEventListener("squeezeend", () => this.onGrabEnd());
       this.rig.add(c);
       this.controllers.push(c);
       this.lasers.push(c.children[0] as THREE.Line);
@@ -345,25 +407,63 @@ export class VRHandLabEngine {
       this.rig.add(grip);
       this.controllerGrips.push(grip);
 
-      const hand = this.renderer.xr.getHand(i) as THREE.Group;
+      // "connected" / "disconnected" are XR events three types loosely.
+      type HandGroup = THREE.Group & {
+        addEventListener(type: string, listener: (e: { data?: XRInputSource }) => void): void;
+        removeEventListener(type: string, listener: (e: { data?: XRInputSource }) => void): void;
+      };
+      const hand = this.renderer.xr.getHand(i) as HandGroup;
       try {
         const factory = new XRHandModelFactory();
+        // three's default hand profile path is a jsdelivr CDN URL, which this
+        // app's CSP (connect-src 'self') blocks — and the load happens on the
+        // controller's "connected" event, long after this try/catch, so a
+        // blocked fetch fails silently. The generic hand meshes are vendored
+        // under /models/hand/ instead.
+        factory.setPath("/models/hand/");
         hand.add(factory.createHandModel(hand, "mesh"));
       } catch {
         /* hand mesh optional — joints still tracked */
       }
       this.rig.add(hand);
       this.hands.push(hand);
+      // A hand group keeps its last joint transforms when its slot stops
+      // being a hand, so remember what the slot currently holds.
+      const onHandConnected = (e: { data?: XRInputSource }): void => {
+        this.slotIsHand[idx] = !!e.data?.hand;
+      };
+      const onHandDisconnected = (): void => {
+        this.slotIsHand[idx] = false;
+      };
+      hand.addEventListener("connected", onHandConnected);
+      hand.addEventListener("disconnected", onHandDisconnected);
+      this.controllerCleanups.push(() => {
+        hand.removeEventListener("connected", onHandConnected);
+        hand.removeEventListener("disconnected", onHandDisconnected);
+      });
     }
   }
 
   async enterVR(): Promise<boolean> {
+    let session: XRSession | null = null;
     try {
-      const session = await requestVRSession();
+      session = await requestVRSession();
+      // "local-floor" is requested as an OPTIONAL feature, so the session can
+      // start without it — and three asks for the reference space by type,
+      // so a UA that cannot grant it rejects *after* the session exists.
+      // Use the reference space the UA actually granted.
+      const granted = (session as XRSession & { enabledFeatures?: string[] })
+        .enabledFeatures;
+      if (granted && !granted.includes("local-floor")) {
+        this.renderer.xr.setReferenceSpaceType("local");
+      }
       await this.renderer.xr.setSession(session);
       return true;
     } catch (err) {
       console.error(err);
+      // End the session we started: a failed setSession leaves it alive, and
+      // the user would be stuck in the headset with a black screen.
+      if (session) await session.end().catch(() => undefined);
       this.toast("VR session failed — HTTPS + headset browser required");
       return false;
     }
@@ -385,6 +485,20 @@ export class VRHandLabEngine {
   private onSessionEnd = (): void => {
     this.presenting = false;
     this.grabbed = null;
+    // Reset everything a session can leave latched: the left-stick dolly
+    // (rig height) would otherwise carry into the desktop preview and the
+    // next session, and a pinch held at exit stays latched.
+    this.rig.position.y = 0;
+    this.handPinched = [false, false];
+    this.slotIsHand = [false, false];
+    this.handLost = [0, 0];
+    this.pressT.clear();
+    this.pressPos.clear();
+    this.pressMoved.clear();
+    // The controller rays shorten this shared raycaster to their own reach;
+    // the desktop preview then raycast no further than the last one (0.8–6 m)
+    // and stopped highlighting shapes near the centre.
+    this.ray.far = Infinity;
     if (this.controls) this.controls.enabled = true;
     this.emit("desktop preview — Enter VR on a headset for hand tracking");
   };
@@ -399,9 +513,11 @@ export class VRHandLabEngine {
     this.ray.set(this._v1, this._v2.normalize());
     this.ray.far = this.rayLength[idx];
     const hits = this.ray.intersectObjects(this.spawnables, false);
+    const laser = this.lasers[idx];
     if (hits.length > 0) {
       this.cursorPos.copy(hits[0].point);
       this.setHover(hits[0].object as THREE.Mesh);
+      if (laser) laser.scale.z = Math.max(0.05, hits[0].distance);
     } else {
       this.cursorPos
         .copy(this._v1)
@@ -409,6 +525,7 @@ export class VRHandLabEngine {
       const [x, y, z] = clampTarget([this.cursorPos.x, this.cursorPos.y, this.cursorPos.z]);
       this.cursorPos.set(x, y, z);
       this.setHover(this.nearestTo(this.cursorPos, 0.6));
+      if (laser) laser.scale.z = this.rayLength[idx];
     }
   }
 
@@ -433,7 +550,7 @@ export class VRHandLabEngine {
     const moved = start ? start.distanceTo(this.cursorPos) : 99;
     const quick = isQuickTap(downAt, performance.now(), moved);
     const wasGrabbing = this.grabbed !== null;
-    (this.core.material as THREE.MeshBasicMaterial).color.setHex(0x016A71);
+    (this.core.material as THREE.MeshBasicMaterial).color.setHex(this.cursorRest);
     if (quick && !wasGrabbing) this.tapAction();
     if (!quick || !wasGrabbing) {
       // hold-release drops a grabbed object
@@ -443,6 +560,7 @@ export class VRHandLabEngine {
       this.grabbed = null;
     }
     this.pressT.delete(id);
+    this.pressPos.delete(id);
     this.pressMoved.delete(id);
   }
 
@@ -459,6 +577,7 @@ export class VRHandLabEngine {
 
   private onGrabEnd(): void {
     this.grabbed = null;
+    (this.core.material as THREE.MeshBasicMaterial).color.setHex(this.cursorRest);
   }
 
   private tapAction(): void {
@@ -688,7 +807,7 @@ export class VRHandLabEngine {
       return bad();
     for (const o of data.objects) {
       if (
-        !o || !VR_SHAPES.includes(o.s) || typeof o.c !== "string" ||
+        !o || !vrShapeFor(o.s) || typeof o.c !== "string" ||
         !/^#[0-9a-fA-F]{6}$/.test(o.c) || !isNum3(o.p) || !isNum3(o.r)
       )
         return bad();
@@ -698,8 +817,18 @@ export class VRHandLabEngine {
     }
     this.clearAll();
     this.clearLines();
-    for (const o of data.objects)
-      this.placeAt(new THREE.Vector3(o.p[0], o.p[1], o.p[2]), o.s, o.c, o.r, o.k);
+    let substituted = 0;
+    for (const o of data.objects) {
+      const shape = vrShapeFor(o.s)!;
+      if (shape !== o.s) substituted++;
+      this.placeAt(
+        new THREE.Vector3(o.p[0], o.p[1], o.p[2]),
+        shape,
+        o.c,
+        o.r,
+        o.k,
+      );
+    }
     for (const ch of data.chains) {
       if (!ch.length) continue;
       const chain = ch.map((p) => new THREE.Vector3(p[0], p[1], p[2]));
@@ -707,7 +836,10 @@ export class VRHandLabEngine {
     }
     this.activeChain = null;
     this.rebuildChains();
-    this.toast(`scene loaded — ${data.objects.length} objects`);
+    this.toast(
+      `scene loaded — ${data.objects.length} objects` +
+        (substituted ? ` (${substituted} as the nearest headset solid)` : ""),
+    );
     this.emit();
     return true;
   }
@@ -747,18 +879,48 @@ export class VRHandLabEngine {
 
   /* ---------------- per-frame ---------------- */
 
-  private pollHands(): void {
+  /** Hand `i` has been out of tracking for a while: end a pinch it had in
+   *  flight without acting on it, so a hand leaving the frame neither places
+   *  a shape nor keeps a grab. */
+  private releaseHand(i: number): void {
+    this.handLost[i] = 0;
+    if (!this.handPinched[i]) return;
+    this.handPinched[i] = false;
+    const id = `h${i}`;
+    this.pressT.delete(id);
+    this.pressPos.delete(id);
+    this.pressMoved.delete(id);
+    this.grabbed = null;
+    if (this.pressT.size === 0) {
+      (this.core.material as THREE.MeshBasicMaterial).color.setHex(this.cursorRest);
+    }
+  }
+
+  private pollHands(): boolean {
+    let handActive = false;
     for (let i = 0; i < this.hands.length; i++) {
       const hand = this.hands[i] as unknown as {
         joints?: Record<string, THREE.Object3D>;
       };
-      const joints = hand.joints;
-      if (!joints) continue;
-      const thumb = joints["thumb-tip"];
-      const index = joints["index-finger-tip"];
-      if (!thumb || !index) continue;
+      const thumb = hand.joints?.["thumb-tip"];
+      const index = hand.joints?.["index-finger-tip"];
+      // A slot drives only while its input source is a hand AND the headset
+      // posed its joints this frame. three leaves a joint at its last
+      // position (flagged invisible) when tracking drops, and never clears it
+      // when a controller takes the slot over — so a hand that left the frame
+      // kept pinching from its stale pose: the cursor froze there and
+      // controllers did nothing after a hands session.
+      if (!this.slotIsHand[i] || !thumb?.visible || !index?.visible) {
+        if (++this.handLost[i] >= HAND_LOST_FRAMES) this.releaseHand(i);
+        continue;
+      }
+      this.handLost[i] = 0;
+      // Never posed: three leaves an unposed joint's own transform at the
+      // origin. (World positions would not do — they sit at the rig's height.)
+      if (thumb.position.lengthSq() === 0 && index.position.lengthSq() === 0) continue;
       thumb.getWorldPosition(this._v1);
       index.getWorldPosition(this._v2);
+      handActive = true;
       const d = jointDistance(
         { x: this._v1.x, y: this._v1.y, z: this._v1.z },
         { x: this._v2.x, y: this._v2.y, z: this._v2.z },
@@ -767,23 +929,22 @@ export class VRHandLabEngine {
       const now = latchPinch(d, was);
       this.handPinched[i] = now;
       const id = `h${i}`;
+      const [x, y, z] = clampTarget([this._v2.x, this._v2.y, this._v2.z]);
+      this.cursorPos.set(x, y, z);
       if (now && !was) {
-        // index fingertip becomes the cursor
-        this.cursorPos.copy(this._v2);
-        const [x, y, z] = clampTarget([this.cursorPos.x, this.cursorPos.y, this.cursorPos.z]);
-        this.cursorPos.set(x, y, z);
         this.onSourceDown(id);
       } else if (!now && was) {
         this.onSourceUp(id);
       } else if (now) {
-        this.cursorPos.copy(this._v2);
-        const [x, y, z] = clampTarget([this.cursorPos.x, this.cursorPos.y, this.cursorPos.z]);
-        this.cursorPos.set(x, y, z);
         if (this.grabbed) {
           this.grabbed.position.copy(this.cursorPos).add(this.grabOffset);
+          this.renderer.shadowMap.needsUpdate = true;
         }
+      } else {
+        this.setHover(this.nearestTo(this.cursorPos, 0.6));
       }
     }
+    return handActive;
   }
 
   private pollSticks(dt: number): void {
@@ -791,17 +952,21 @@ export class VRHandLabEngine {
     if (!session) return;
     for (const src of session.inputSources) {
       const gp = src.gamepad as Gamepad | null | undefined;
-      if (!gp || gp.axes.length < 4) continue;
-      // right stick Y (axes[3]) adjusts active ray depth
-      const dz = stickToDepthDZ(gp.axes[3] ?? 0, 2.2, dt);
-      if (dz !== 0) {
-        const idx = src.handedness === "left" ? 1 : 0;
-        this.rayLength[idx] = Math.min(6, Math.max(0.8, this.rayLength[idx] + dz));
-      }
-      // left stick Y (axes[1]) dollies the rig for comfort
-      const dy = gp.axes[1] ?? 0;
-      if (Math.abs(dy) > 0.2 && src.handedness === "left") {
-        this.rig.position.y = Math.min(1, Math.max(-1, this.rig.position.y - dy * dt));
+      if (!gp || gp.axes.length < 2) continue;
+      // xr-standard thumbstick Y is axes[3] (fallback axes[1] on 2-axis gamepads)
+      const stickY = gp.axes.length >= 4 ? (gp.axes[3] ?? 0) : (gp.axes[1] ?? 0);
+      if (src.handedness === "left") {
+        // left stick Y dollies the rig vertically for comfort
+        if (Math.abs(stickY) > 0.2) {
+          this.rig.position.y = Math.min(1, Math.max(-1, this.rig.position.y - stickY * dt));
+        }
+      } else {
+        // right stick Y adjusts active ray depth
+        const dz = stickToDepthDZ(stickY, 2.2, dt);
+        if (dz !== 0) {
+          const idx = this.activeControllerIdx;
+          this.rayLength[idx] = Math.min(6, Math.max(0.8, this.rayLength[idx] + dz));
+        }
       }
     }
   }
@@ -809,23 +974,23 @@ export class VRHandLabEngine {
   private tick = (): void => {
     if (this.disposed) return;
     if (document.hidden && !this.presenting) return;
-    const dt = Math.min(this.clock.getDelta(), 0.1);
+    const nowMs = performance.now();
+    const dt = this.lastFrameMs === 0 ? 0.016 : Math.min(Math.max(0, nowMs - this.lastFrameMs) / 1000, 0.1);
+    this.lastFrameMs = nowMs;
     if (this.presenting) {
-      this.setCursorFromController(0);
-      if (this.controllers[1]) {
-        // keep second controller laser length in sync for hover feedback
-        const c = this.controllers[1];
-        this._v1.set(0, 0, 0);
-        c.getWorldPosition(this._v1);
+      const handAimed = this.pollHands();
+      if (!handAimed) {
+        this.setCursorFromController(this.activeControllerIdx);
       }
-      this.pollHands();
       this.pollSticks(dt);
       if (this.grabbed) {
         this.grabbed.position.copy(this.cursorPos).add(this.grabOffset);
+        this.renderer.shadowMap.needsUpdate = true;
       }
-      const start = this.pressPos.get("c0");
+      const cid = `c${this.activeControllerIdx}`;
+      const start = this.pressPos.get(cid);
       if (start && start.distanceTo(this.cursorPos) > 0.45)
-        this.pressMoved.set("c0", true);
+        this.pressMoved.set(cid, true);
     } else {
       this.controls?.update();
     }
@@ -849,6 +1014,18 @@ export class VRHandLabEngine {
       (e.clientX / window.innerWidth) * 2 - 1,
       -(e.clientY / window.innerHeight) * 2 + 1,
     );
+    this.ray.setFromCamera(this.ndc, this.camera);
+    if (this.grabbed) {
+      const t = -this.ray.ray.origin.z / (this.ray.ray.direction.z || -1);
+      this._v1.copy(this.ray.ray.origin).addScaledVector(this.ray.ray.direction, Math.min(Math.max(t, 1), 8));
+      const [x, y, z] = clampTarget([this._v1.x, this._v1.y, this._v1.z]);
+      this.cursorPos.set(x, y, z);
+      this.grabbed.position.copy(this.cursorPos).add(this.grabOffset);
+      this.renderer.shadowMap.needsUpdate = true;
+    } else {
+      const hits = this.ray.intersectObjects(this.spawnables, false);
+      this.setHover(hits.length > 0 ? (hits[0].object as THREE.Mesh) : null);
+    }
   };
 
   private onPointerDown = (e: PointerEvent): void => {
@@ -880,13 +1057,16 @@ export class VRHandLabEngine {
     const downAt = this.pressT.get("mouse") ?? 0;
     const moved = this.mouseDownPos.distanceTo(this.cursorPos);
     this.pressT.delete("mouse");
-    (this.core.material as THREE.MeshBasicMaterial).color.setHex(0x016A71);
+    this.pressPos.delete("mouse");
+    this.pressMoved.delete("mouse");
+    (this.core.material as THREE.MeshBasicMaterial).color.setHex(this.cursorRest);
     const wasGrabbing = this.grabbed !== null;
     if (isQuickTap(downAt, performance.now(), moved) && !wasGrabbing) this.tapAction();
     this.grabbed = null;
   };
 
   private onKeyDown = (e: KeyboardEvent): void => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
     const target = e.target as HTMLElement | null;
     if (
       target &&
@@ -896,7 +1076,10 @@ export class VRHandLabEngine {
     ) {
       return;
     }
-    if (e.key === "Escape" || e.key === "Enter") {
+    if (e.key === "Escape") {
+      if (this.lineMode) this.finishLine();
+    } else if (e.key === "Enter") {
+      if (target?.closest("button, a, select")) return;
       if (this.lineMode) this.finishLine();
     }
     if (e.key === "Delete" || e.key === "Backspace") {
@@ -904,6 +1087,7 @@ export class VRHandLabEngine {
         this.scene.remove(this.hovered);
         this.spawnables = this.spawnables.filter((m) => m !== this.hovered);
         this.setHover(null);
+        this.renderer.shadowMap.needsUpdate = true;
         this.setCount();
         this.emit();
       }
@@ -955,17 +1139,23 @@ export class VRHandLabEngine {
     this.rimLight.intensity = p.rimIntensity;
     this.boundsMat.color.setHex(p.bounds);
     this.floorMat.opacity = p.floorOpacity;
+    const gridWasVisible = this.grid.visible;
     this.scene.remove(this.grid);
     this.grid.geometry.dispose();
     (this.grid.material as THREE.Material).dispose();
     this.grid = new THREE.GridHelper(14, 28, p.gridCenter, p.gridMain);
+    this.grid.visible = gridWasVisible;
     this.scene.add(this.grid);
     // Guarded: applySceneTheme now runs after cursor creation, but keep this
     // safe against future reorderings.
+    this.cursorRest = p.cursor;
     if (this.core)
       (this.core.material as THREE.MeshBasicMaterial).color.setHex(p.cursor);
     if (this.ring)
       (this.ring.material as THREE.MeshBasicMaterial).color.setHex(p.cursor);
+    for (const laser of this.lasers) {
+      (laser.material as THREE.LineBasicMaterial).color.setHex(p.cursor);
+    }
   }
 
   dispose(): void {
@@ -974,6 +1164,8 @@ export class VRHandLabEngine {
     if (session) void session.end().catch(() => undefined);
     this.themeOff?.();
     this.themeOff = null;
+    this.motionOff?.();
+    this.motionOff = null;
     this.renderer.setAnimationLoop(null);
     window.removeEventListener("resize", this.onResize);
     window.visualViewport?.removeEventListener("resize", this.onResize);
@@ -1012,6 +1204,9 @@ export class VRHandLabEngine {
       this.scene.remove(o);
     }
     this.scene.remove(this.cursor);
+    this.scene.remove(this.grid);
+    this.grid.geometry.dispose();
+    (this.grid.material as THREE.Material).dispose();
     this.floorMat.dispose();
     this.boundsMat.dispose();
     this.scene.traverse((o) => {
@@ -1026,11 +1221,13 @@ export class VRHandLabEngine {
         mesh.geometry.dispose();
       }
     });
-    // Lasers share one BufferGeometry across both controllers.
+    // Remove XR controller listeners and dispose shared laser geometry.
+    for (const off of this.controllerCleanups) off();
+    this.controllerCleanups.length = 0;
     const laserGeo = this.lasers[0]?.geometry as THREE.BufferGeometry | undefined;
     for (const l of this.lasers) {
       (l.material as THREE.Material)?.dispose?.();
-      this.scene.remove(l);
+      l.parent?.remove(l);
     }
     laserGeo?.dispose?.();
     // XR hand meshes are owned by XRHandModelFactory.

@@ -1,3 +1,4 @@
+import { onReducedMotionChange, prefersReducedMotion } from "./motion";
 /* HANDLAB 2D fallback engine — used when WebGL context creation fails.
  * Same public API surface as HandLabEngine (lib/engine.ts) so
  * components/HandLab.tsx can drive either one through a union type.
@@ -12,16 +13,33 @@ import type {
 import {
   SHAPES,
   initialUiState,
+  unpackLandmarks,
   type CamState,
+  type ClipAxis,
   type EngineOpts,
   type HudNodes,
   type Measurement,
   type SceneData,
   type ShapeName,
+  type StudioMaterial,
   type UiState,
 } from "./engine";
+import { Sw3dRenderer, parseHexColor } from "./sw3d";
 import type { SceneSnap } from "./lessons/checks";
+import { pythagorasOf } from "./geometry/chainMath";
+import {
+  MODEL_URL,
+  MODEL_GZ_URL,
+  WASM_URL,
+  WASM_GZ_URL,
+  gzAssetsAvailable,
+} from "./handAssets";
+import { acquireCamera } from "./camera";
 import { shouldDetect } from "./handRate";
+import { perf } from "./perf/recorder";
+import { PalmDepthProvider } from "./depth/palm";
+import { DEPTH_RANGE } from "./depth/fusion";
+import type { HandTracker, TrackerResult } from "./handTracker";
 import {
   SCALE_MAX,
   SCALE_MIN,
@@ -30,7 +48,10 @@ import {
   scaleFactorForDist,
 } from "./twoHandScale";
 import {
+  sceneThemeNow,
   ACCENTS,
+  SCENE_THEMES,
+  currentTheme,
   isAccentName,
   isValidCustomHex,
   onThemeChange,
@@ -38,6 +59,30 @@ import {
 
 export { SHAPES, initialUiState };
 export type { CamState, EngineOpts, HudNodes, Measurement, SceneData, ShapeName, UiState };
+
+const SOFTWARE_WEBGL_RE =
+  /swiftshader|llvmpipe|softpipe|software rasterizer|microsoft basic render|mesa offscreen|angle.*swiftshader/i;
+
+/** True when WebGL is backed by a slow CPU software rasterizer (SwiftShader,
+ *  llvmpipe, WARP) where the Rust/WASM 3D engine is significantly faster. */
+export function isSoftwareWebGL(): boolean {
+  try {
+    const cv = document.createElement("canvas");
+    const gl =
+      (cv.getContext("webgl2") as WebGLRenderingContext | null) ??
+      (cv.getContext("webgl") as WebGLRenderingContext | null);
+    if (!gl) return false;
+    const dbg = gl.getExtension("WEBGL_debug_renderer_info");
+    const renderer = dbg
+      ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) ?? "")
+      : String(gl.getParameter(gl.RENDERER) ?? "");
+    const lose = gl.getExtension("WEBGL_lose_context");
+    lose?.loseContext();
+    return SOFTWARE_WEBGL_RE.test(renderer);
+  } catch {
+    return false;
+  }
+}
 
 export function isWebGLAvailable(): boolean {
   try {
@@ -62,11 +107,8 @@ export function isWebGLAvailable(): boolean {
   }
 }
 
-const TASKS_VISION_VERSION = "1.0.1";
-// Supply-chain hardening (audit §2.1): same vendored assets as lib/engine.ts.
-// See the comment there for re-vendoring + checksum verification steps.
-const WASM_URL = "/wasm";
-const MODEL_URL = "/models/hand_landmarker.task";
+// Same vendored assets as lib/engine.ts; constants + supply-chain notes live
+// in lib/handAssets.ts.
 
 function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
   let t: ReturnType<typeof setTimeout> | undefined;
@@ -92,6 +134,8 @@ interface Obj2D {
   c: string;
   x: number;
   y: number;
+  /** Depth (toward the camera). 0 = the original single plane. */
+  z: number;
   rot: number;
   /** Uniform scale (two-hand pinch). Defaults to 1 for legacy objects. */
   k: number;
@@ -144,7 +188,7 @@ export class HandLabFallbackEngine {
   private activeLine: Chain2D | null = null;
   private idSeq = 0;
 
-  private cursor = { x: 0, y: 0 };
+  private cursor = { x: 0, y: 0, z: 0 };
   private hovered: Obj2D | null = null;
   private selected: Obj2D | null = null;
   private dragging: Obj2D | null = null;
@@ -164,6 +208,25 @@ export class HandLabFallbackEngine {
   private viewH = 0;
   private viewBase = 1;
   private themeOff: (() => void) | null = null;
+  private reducedMotion = prefersReducedMotion();
+  private motionOff: (() => void) | null = null;
+  // Rust/WASM software 3D rasterizer (loaded async, zero WebGL required).
+  private sw3d: Sw3dRenderer | null = null;
+  private wireframe = false;
+  private matMode: StudioMaterial = "standard";
+  private detail = 1;
+  private clipAxis: ClipAxis = null;
+  private clipPos = 0;
+  private camYaw = 0.22;
+  private camPitch = 0.26;
+  private camDist = 9.0;
+  private orbiting = false;
+  private pendingOrbit = false;
+  private orbitStartX = 0;
+  private orbitStartY = 0;
+  private orbitLastX = 0;
+  private orbitLastY = 0;
+  private lastSw3dSig = 0;
   private cachedC: {
     bg: string;
     gridFaint: string;
@@ -179,16 +242,32 @@ export class HandLabFallbackEngine {
 
   // webcam / hand tracking
   private landmarker: HandLandmarker | null = null;
+  // Worker-backed detector (see lib/handTracker.ts) with the same
+  // one-bitmap-in-flight backpressure as the WebGL engine.
+  private tracker: HandTracker | null = null;
+  private bmpInFlight = false;
   private stream: MediaStream | null = null;
   private camStarting = false;
   private camRequest = 0;
   private camLive = false;
   private handRaf = 0;
+  private loopStarted = false;
   private lastVideoT = -1;
   private lastDetectAt = -Infinity;
   private frames = 0;
   private fT = performance.now();
+  // 1s-window detect-cost accumulator feeding the "t-detect" HUD readout.
+  private detectAccum = 0;
+  private detectN = 0;
   private lostFrames = 0;
+  // Cursor depth (parity with the WebGL engine's drive): palm-size baseline
+  // rate-limited through smoothZ, plus the second-hand height slider.
+  // Positive = toward the camera; the sw3d path renders objects off the
+  // z=0 plane, the plain top-down canvas path ignores z by design.
+  private palm = new PalmDepthProvider();
+  private smoothZ = 0;
+  private fSize = 0;
+  private sizeInit = false;
   private pinchState = false;
   private pinchState2 = false;
   private handActive = false;
@@ -216,6 +295,13 @@ export class HandLabFallbackEngine {
     this.onResize();
     this.refreshTheme();
     this.themeOff = onThemeChange(() => this.refreshTheme());
+    this.motionOff = onReducedMotionChange((reduced) => {
+      this.reducedMotion = reduced;
+      if (reduced && this.spin) {
+        this.spin = false;
+        this.emit();
+      }
+    });
     window.addEventListener("pointermove", this.onPointerMove);
     window.addEventListener("pointerup", this.onPointerUp);
     // Zoom disabled: no wheel listener.
@@ -224,12 +310,35 @@ export class HandLabFallbackEngine {
     window.visualViewport?.addEventListener("resize", this.onResize);
     window.addEventListener("orientationchange", this.onResize);
     opts.canvas.addEventListener("pointerdown", this.onCanvasPointerDown);
+    opts.canvas.addEventListener("contextmenu", this.onContextMenu);
+    opts.canvas.addEventListener("wheel", this.onWheel, { passive: false });
+
+    // Load the Rust/WASM 3D software rasterizer asynchronously (~59KB).
+    // Until it resolves, draw() uses the instant 2D canvas path so first paint
+    // is never blocked.
+    void Sw3dRenderer.load()
+      .then((renderer) => {
+        if (this.disposed) return;
+        this.sw3d = renderer;
+        this.syncSw3dTheme();
+        this.syncSw3dFlags();
+        renderer.setCamera(this.camYaw, this.camPitch, this.camDist);
+      })
+      .catch(() => {
+        /* stay on 2D canvas fallback if WASM fails to load */
+      });
 
     // Start with an empty scene — user places shapes.
     this.setCount();
     this.emit();
     this.lastT = performance.now();
     this.loop(this.lastT);
+
+    // Debug handle, mirrors lib/engine.ts (console: __lab.cursor/.engine).
+    (window as unknown as Record<string, unknown>).__lab = {
+      cursor: this.cursor,
+      engine: this,
+    };
   }
 
   dispose(): void {
@@ -239,6 +348,8 @@ export class HandLabFallbackEngine {
     cancelAnimationFrame(this.handRaf);
     this.themeOff?.();
     this.themeOff = null;
+    this.motionOff?.();
+    this.motionOff = null;
     window.removeEventListener("pointermove", this.onPointerMove);
     window.removeEventListener("pointerup", this.onPointerUp);
     // No wheel listener (zoom disabled) — nothing to remove.
@@ -250,6 +361,12 @@ export class HandLabFallbackEngine {
       "pointerdown",
       this.onCanvasPointerDown,
     );
+    this.opts.canvas.removeEventListener("contextmenu", this.onContextMenu);
+    this.opts.canvas.removeEventListener("wheel", this.onWheel);
+    this.sw3d = null;
+    // The pointer handlers style <body> (pointer/grab); without this the
+    // cursor leaks onto every page the in-app <Link>s navigate to.
+    document.body.style.cursor = "";
     if (this.toastT) clearTimeout(this.toastT);
     try {
       this.landmarker?.close();
@@ -257,8 +374,11 @@ export class HandLabFallbackEngine {
       /* noop */
     }
     this.landmarker = null;
+    this.tracker?.dispose();
+    this.tracker = null;
     this.stream?.getTracks().forEach((t) => t.stop());
     this.stream = null;
+    delete (window as unknown as Record<string, unknown>).__lab;
   }
 
   /* ---------- public UI API (mirrors HandLabEngine) ---------- */
@@ -301,12 +421,19 @@ export class HandLabFallbackEngine {
   }
   recenter(): void {
     this.anchor = null;
+    this.smoothZ = 0;
+    this.palm.reset();
     this.toast("recentered — hold hand still, move from here");
   }
   /** Place the current shape at the live cursor — works in any mode,
    *  including line mode, so solids stay creatable while drawing chains. */
   placeCurrentShape(): void {
     this.placeShapeAt({ x: this.cursor.x, y: this.cursor.y });
+  }
+  /** Showcase first paint: hero solid at the world centre (API parity with
+   *  the WebGL engine's placeCenter, so the landing stage isn't empty). */
+  placeCenter(): void {
+    this.placeShapeAt({ x: 0, y: 0 });
   }
   toggleSpin(): void {
     this.spin = !this.spin;
@@ -322,15 +449,24 @@ export class HandLabFallbackEngine {
     this.toast("depth AI needs WebGL mode — unavailable in 2D fallback");
   }
 
+  /** The two-hand ruler measures in the WebGL scene — no-ops here, kept for
+   *  API parity so the drawer chip stays inert in 2D fallback. */
+  toggleRuler(): boolean {
+    return false;
+  }
+  setRulerSpanCm(_cm: number): void {}
+
   exportScene(): SceneData {
     return {
       version: 1,
       objects: this.objs.map((o) => ({
         s: o.s,
         c: o.c,
-        p: [o.x, o.y, 0],
+        p: [o.x, o.y, o.z ?? 0],
         r: [0, 0, o.rot],
-        k: [o.k, o.k, 1],
+        // k is a uniform scale: a z of 1 flattened the shape in the WebGL
+        // engine, which applies all three components.
+        k: [o.k, o.k, o.k],
       })),
       chains: this.chains.map((L) =>
         L.pts.map((p) => [p.x, p.y, 0] as [number, number, number]),
@@ -389,6 +525,7 @@ export class HandLabFallbackEngine {
         c: o.c,
         x: o.p[0],
         y: o.p[1],
+        z: Math.max(-4, Math.min(4, o.p[2] ?? 0)),
         rot: o.r[2] ?? 0,
         k: o.k?.[0] && Number.isFinite(o.k[0]) ? Math.min(SCALE_MAX, Math.max(SCALE_MIN, o.k[0])) : 1,
       });
@@ -467,59 +604,118 @@ export class HandLabFallbackEngine {
     this.camStarting = true;
     const req = ++this.camRequest;
     const stale = (): boolean => req !== this.camRequest;
+    // The pipeline being replaced. Nothing touches it until the swap below,
+    // so a restart that fails before then keeps tracking on it.
+    const prevStream = this.stream;
     this.emitCam("loading");
     try {
-      const { FilesetResolver, HandLandmarker } = await withTimeout(
-        import("@mediapipe/tasks-vision"),
-        30000,
-        "vision module",
-      );
-      if (stale() || this.disposed) return;
-      const files = await withTimeout(
-        FilesetResolver.forVisionTasks(WASM_URL),
-        30000,
-        "wasm backend",
-      );
-      if (stale() || this.disposed) return;
-      // CPU delegate: works without WebGL/GPU (the whole point of 2D mode)
-      const nextLandmarker = await withTimeout(
-        HandLandmarker.createFromOptions(files, {
-          baseOptions: { modelAssetPath: MODEL_URL, delegate: "CPU" },
-          runningMode: "VIDEO",
-          numHands: 2,
-          minHandDetectionConfidence: 0.5,
-          minTrackingConfidence: 0.5,
-        }),
-        30000,
-        "model load",
-      );
-      if (stale() || this.disposed) {
-        try {
-          nextLandmarker.close();
-        } catch {
-          /* noop */
-        }
-        return;
-      }
-      const stream = await withTimeout(
-        navigator.mediaDevices.getUserMedia({
+      // Start webcam permission/hardware warm-up in parallel with MediaPipe WASM/model load.
+      // acquireCamera stops a stream that arrives after this request was
+      // cancelled, disposed or timed out — one nobody would consume.
+      const streamPromise = acquireCamera(
+        {
           video: {
             width: 640,
             height: 480,
             facingMode: "user",
-            frameRate: { max: 45 },
+            frameRate: { ideal: 30, max: 30 },
           },
-        }),
-        30000,
-        "camera",
+        },
+        () => !stale() && !this.disposed,
       );
+      // Preferred: worker-backed detector (same rationale as the WebGL
+      // engine); any failure degrades to inline CPU detection below.
+      let nextTracker = this.opts.trackerFactory?.() ?? null;
+      // Precompressed vendored payload when present (~13MB less cold).
+      const gz = await gzAssetsAvailable();
       if (stale() || this.disposed) {
-        stream.getTracks().forEach((t) => t.stop());
+        nextTracker?.dispose();
+        return;
+      }
+      const wasmUrl = gz ? WASM_GZ_URL : WASM_URL;
+      const modelUrl = gz ? MODEL_GZ_URL : MODEL_URL;
+      const modelPromise = (async () => {
+        if (nextTracker) {
+          try {
+            await withTimeout(
+              nextTracker.start(wasmUrl, modelUrl),
+              30000,
+              "model load",
+            );
+            if (stale() || this.disposed) {
+              nextTracker.dispose();
+              nextTracker = null;
+              return null;
+            }
+            return null;
+          } catch {
+            // the stale branch above may already have disposed + nulled it
+            nextTracker?.dispose();
+            nextTracker = null;
+            // fall through to the inline path
+          }
+        }
+        const { FilesetResolver, HandLandmarker } = await withTimeout(
+          import("@mediapipe/tasks-vision"),
+          30000,
+          "vision module",
+        );
+        if (stale() || this.disposed) return null;
+        const files = await withTimeout(
+          FilesetResolver.forVisionTasks(wasmUrl),
+          30000,
+          "wasm backend",
+        );
+        if (stale() || this.disposed) return null;
+        // CPU delegate: works without WebGL/GPU (the whole point of 2D mode)
+        return withTimeout(
+          HandLandmarker.createFromOptions(files, {
+            baseOptions: { modelAssetPath: modelUrl, delegate: "CPU" },
+            runningMode: "VIDEO",
+            numHands: 2,
+            minHandDetectionConfidence: 0.5,
+            minTrackingConfidence: 0.5,
+          }),
+          30000,
+          "model load",
+        );
+      })();
+      let nextLandmarker: HandLandmarker | null = null;
+      let stream: MediaStream | null = null;
+      const [modelRes, streamRes] = await Promise.allSettled([
+        modelPromise,
+        streamPromise,
+      ]);
+      if (modelRes.status === "fulfilled" && modelRes.value)
+        nextLandmarker = modelRes.value;
+      if (streamRes.status === "fulfilled") stream = streamRes.value;
+      if (modelRes.status === "rejected" || streamRes.status === "rejected") {
+        stream?.getTracks().forEach((t) => t.stop());
         try {
-          nextLandmarker.close();
+          nextLandmarker?.close();
         } catch {
           /* noop */
         }
+        nextTracker?.dispose();
+        throw modelRes.status === "rejected"
+          ? modelRes.reason
+          : (streamRes as PromiseRejectedResult).reason;
+      }
+      // At least one model path (worker or inline) must have succeeded.
+      const modelReady = !!(nextLandmarker || nextTracker);
+      if (!modelReady) {
+        stream?.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      if (!stream) {
+        nextLandmarker?.close();
+        nextTracker?.dispose();
+        return;
+      }
+      if (stale() || this.disposed) {
+        stream.getTracks().forEach((t) => t.stop());
+        nextLandmarker?.close();
+        nextTracker?.dispose();
         return;
       }
       try {
@@ -527,39 +723,55 @@ export class HandLabFallbackEngine {
       } catch {
         /* noop */
       }
-      this.stream?.getTracks().forEach((t) => t.stop());
+      this.tracker?.dispose();
+      this.tracker = nextTracker;
+      this.tracker?.onResult(this.onTrackerResult);
+      this.tracker?.onError(this.onTrackerError);
+      this.bmpInFlight = false;
       this.landmarker = nextLandmarker;
       this.stream = stream;
+      // Retire the previous stream only now that the new one is installed.
+      prevStream?.getTracks().forEach((t) => t.stop());
       const video = this.opts.video;
       video.srcObject = stream;
       await video.play();
-      if (stale() || this.disposed) return;
+      if (stale() || this.disposed) {
+        // Superseded while the video was starting. The swap above already
+        // retired the previous pipeline, so there is nothing to keep: release
+        // this one too and hand input to the mouse (dispose() has already
+        // done so if the engine is gone).
+        if (!this.disposed && req + 1 === this.camRequest) {
+          this.cameraLost();
+          this.toast("model load cancelled");
+        }
+        return;
+      }
       this.camLive = true;
+      stream.getVideoTracks()[0]?.addEventListener("ended", this.onTrackEnded);
       this.setText("t-model", "hand model: live (2D)");
       this.emitCam("live");
       this.toast("webcam live (2D) — move your index finger");
       this.opts.onCamLive?.();
-      this.handLoop(performance.now());
+      if (!this.loopStarted) {
+        // handLoop reschedules itself: a second call per restart stacked
+        // another loop on top (and multiplied the HUD fps readout).
+        this.loopStarted = true;
+        this.handLoop(performance.now());
+      }
     } catch (err) {
       if (stale()) return;
-      this.stream?.getTracks().forEach((t) => t.stop());
-      this.stream = null;
-      try { this.landmarker?.close(); } catch {}
-      this.landmarker = null;
       console.error(err);
       const msg = err instanceof Error ? err.message : String(err);
-      if (!this.camLive) {
-        this.handActive = false;
-        this.pinchState = false;
-        this.pinchHeld = false;
-        this.anchor = null;
-        this.setText("t-model", "camera unavailable — mouse fallback");
-        this.emitCam("idle");
-        this.toast("camera/model failed: " + msg);
-      } else {
+      if (prevStream && this.stream === prevStream) {
+        // Restart failed before the swap: the previous stream and model were
+        // never touched, so tracking simply continues on them.
         this.toast("webcam restart failed, keeping previous stream: " + msg);
         this.emitCam("live");
+        return;
       }
+      // First start, or the swap already replaced the previous pipeline.
+      this.cameraLost();
+      this.toast("camera/model failed: " + msg);
     } finally {
       if (req === this.camRequest) this.camStarting = false;
     }
@@ -576,6 +788,60 @@ export class HandLabFallbackEngine {
     } else {
       this.emitCam("live");
     }
+  }
+
+  /** The camera is gone and nothing replaced it — a failed first start, a
+   *  restart that could not finish, or the track ending mid-session. Release
+   *  whatever is installed and hand input back to the mouse. */
+  private cameraLost(): void {
+    try {
+      this.landmarker?.close();
+    } catch {
+      /* noop */
+    }
+    this.landmarker = null;
+    this.tracker?.dispose();
+    this.tracker = null;
+    this.bmpInFlight = false;
+    const stream = this.stream;
+    this.stream = null;
+    stream?.getTracks().forEach((t) => t.stop());
+    if (this.opts.video.srcObject) this.opts.video.srcObject = null;
+    this.camLive = false;
+    this.resetHandInput();
+    this.setText("t-model", "camera unavailable — mouse fallback");
+    this.emitCam("idle");
+  }
+
+  /** A live track ends on its own when the camera is unplugged, its hardware
+   *  privacy switch closes, or another app takes it. Nothing else polls for
+   *  that: without this the engine stays "live" on a frozen frame with the
+   *  last hand state latched. */
+  private onTrackEnded = (): void => {
+    if (this.disposed || !this.stream) return;
+    this.cameraLost();
+    this.toast("camera disconnected — click to restart");
+  };
+
+  /** Hand tracking is gone — the hand left, or the camera was released:
+   *  drop every gesture so nothing sticks, and report waiting. */
+  private resetHandInput(): void {
+    this.handActive = false;
+    this.pinchState = false;
+    this.pinchState2 = false;
+    this.endTwoHandScale(true);
+    this.pinchHeld = false;
+    this.dragging = null;
+    this.anchor = null;
+    this.smoothZ = 0;
+    this.sizeInit = false;
+    // Same anchor reset as recenter(): the palm baseline is measured against
+    // the distance the hand had when it was last seen, so keeping it would
+    // report a stale depth delta when the hand (or camera) comes back.
+    this.palm.reset();
+    this.opts.hud["d-hand"].className = "dot off";
+    this.opts.hud["t-hand"].textContent = "none";
+    this.setText("t-pinch", "waiting");
   }
 
   /* ---------- internals ---------- */
@@ -696,6 +962,11 @@ export class HandLabFallbackEngine {
         angles.push((Math.acos(cos) * 180) / Math.PI);
       }
     }
+    // Mirrors lib/engine.ts getMeasurements: sum of interior angles for
+    // closed loops, Pythagoras triple data for open 3-point chains.
+    const angleSum =
+      L.closed && angles.length > 0 ? angles.reduce((s, a) => s + a, 0) : null;
+    const pythag = !L.closed ? pythagorasOf(pts) : null;
     return {
       id: L.id || i,
       pts,
@@ -709,6 +980,8 @@ export class HandLabFallbackEngine {
       angles,
       minAngle: angles.length ? Math.min(...angles) : null,
       maxAngle: angles.length ? Math.max(...angles) : null,
+      angleSum,
+      pythag,
     };
   }
 
@@ -728,7 +1001,68 @@ export class HandLabFallbackEngine {
     this.viewBase = Math.min(w / WORLD_W, h / WORLD_H) * this.zoom;
   }
 
+  /** Wireframe overlay for placed solids (Rust/WASM 3D Studio). */
+  setWireframe(on: boolean): void {
+    this.wireframe = on;
+    this.syncSw3dFlags();
+  }
+
+  /** Material shading mode (standard / clay / flat) in Rust/WASM 3D. */
+  setMaterialMode(mode: StudioMaterial): void {
+    this.matMode = mode;
+    this.syncSw3dFlags();
+  }
+
+  /** Tessellation level 0-2 in Rust/WASM 3D. */
+  setDetail(level: number): void {
+    this.detail = Math.min(2, Math.max(0, Math.round(level)));
+    this.syncSw3dFlags();
+  }
+
+  /** Cross-section slicing plane in Rust/WASM 3D. */
+  setClip(axis: ClipAxis, pos: number): void {
+    this.clipAxis = axis;
+    this.clipPos = Number.isFinite(pos) ? Math.min(3, Math.max(-3, pos)) : 0;
+    this.syncSw3dFlags();
+  }
+
+  /** Match WebGL camera distance framing (used by ShowcaseLab hero paint). */
+  setCameraDistance(d: number): void {
+    if (!Number.isFinite(d)) return;
+    this.camDist = Math.max(3.2, Math.min(16, d));
+    this.sw3d?.setCamera(this.camYaw, this.camPitch, this.camDist);
+  }
+
+  private onWheel = (e: WheelEvent): void => {
+    if (!this.sw3d) return;
+    e.preventDefault();
+    this.camDist = Math.max(3.2, Math.min(16, this.camDist + e.deltaY * 0.006));
+    this.sw3d.setCamera(this.camYaw, this.camPitch, this.camDist);
+  };
+
+  private syncSw3dFlags(): void {
+    this.sw3d?.setFlags({
+      showGrid: this.grid,
+      wireframe: this.wireframe,
+      matMode: this.matMode,
+      detail: this.detail,
+      clipAxis: this.clipAxis,
+      clipPos: this.clipPos,
+    });
+  }
+
+  private syncSw3dTheme(): void {
+    if (!this.sw3d) return;
+    const t = SCENE_THEMES[currentTheme()];
+    this.sw3d.setTheme(t.bg, t.gridMain, t.gridCenter, t.bounds);
+  }
+
+  private onContextMenu = (e: MouseEvent): void => {
+    if (this.sw3d) e.preventDefault();
+  };
+
   private refreshTheme(): void {
+    this.syncSw3dTheme();
     // Mirrors sceneAccentFor() in lib/theme.ts — keep the preset/custom
     // mapping in sync if that function changes.
     const dark = document.documentElement.dataset.theme === "dark";
@@ -752,7 +1086,7 @@ export class HandLabFallbackEngine {
     const ag = (accentNum >> 8) & 255;
     const ab = accentNum & 255;
     this.cachedC = {
-      bg: dark ? "#100E12" : "#FCFCF9",
+      bg: dark ? "#11100E" : "#FCFCF9",
       gridFaint: dark ? "rgba(237,233,226,.10)" : "rgba(39,37,30,.12)",
       grid: dark ? "#2A2721" : "#CFC9B8",
       snap: dark ? "#3ddc84" : "#2E7D46",
@@ -769,6 +1103,12 @@ export class HandLabFallbackEngine {
     // Cached viewport (see updateViewCache): canvas is fullscreen fixed.
     const w = this.viewW || window.innerWidth || 1;
     const h = this.viewH || window.innerHeight || 1;
+    // When the Rust/WASM 3D engine is active, intersect the perspective camera
+    // ray with the z=0 plane so picking/dragging aligns at any orbit angle.
+    if (this.sw3d) {
+      const hit = this.sw3d.unprojectZ0(clientX / w, clientY / h);
+      if (hit) return hit;
+    }
     const base = this.viewBase || Math.min(w / WORLD_W, h / WORLD_H);
     const px = clientX;
     const py = clientY;
@@ -875,23 +1215,51 @@ export class HandLabFallbackEngine {
   };
 
   private onPointerMove = (e: PointerEvent): void => {
+    if (this.pendingOrbit && this.sw3d && !this.orbiting) {
+      if (Math.hypot(e.clientX - this.orbitStartX, e.clientY - this.orbitStartY) > 4) {
+        this.orbiting = true;
+        this.pinchHeld = false;
+        document.body.style.cursor = "grabbing";
+      }
+    }
+    if (this.orbiting && this.sw3d) {
+      const dx = e.clientX - this.orbitLastX;
+      const dy = e.clientY - this.orbitLastY;
+      this.orbitLastX = e.clientX;
+      this.orbitLastY = e.clientY;
+      this.camYaw -= dx * 0.008;
+      this.camPitch = Math.max(-1.25, Math.min(1.25, this.camPitch + dy * 0.008));
+      this.sw3d.setCamera(this.camYaw, this.camPitch, this.camDist);
+      return;
+    }
     if (this.handActive) return; // hand drives the cursor when live
     const p = this.toWorld(e.clientX, e.clientY);
     this.cursor.x = p.x;
     this.cursor.y = p.y;
+    // The mouse ray intersects the z=0 plane (toWorld/unprojectZ0) — depth is
+    // hand-only, so a pointer move lands the cursor back on the base plane.
+    this.cursor.z = 0;
     if (this.dragging) {
       this.dragging.x = p.x;
       this.dragging.y = p.y;
     } else {
       this.hovered = this.nearestObj(p.x, p.y, 0.5);
-      document.body.style.cursor = this.hovered ? "pointer" : "default";
+      document.body.style.cursor = this.hovered ? "pointer" : this.sw3d ? "grab" : "default";
     }
   };
 
   private onCanvasPointerDown = (e: PointerEvent): void => {
+    if (this.sw3d && (e.button === 2 || e.button === 1 || e.altKey)) {
+      this.orbiting = true;
+      this.orbitLastX = e.clientX;
+      this.orbitLastY = e.clientY;
+      document.body.style.cursor = "grabbing";
+      return;
+    }
     const p = this.toWorld(e.clientX, e.clientY);
     this.cursor.x = p.x;
     this.cursor.y = p.y;
+    this.cursor.z = 0;
     this.downPos = { ...p };
     this.pinchDownAt = performance.now();
     this.pinchHeld = true;
@@ -919,24 +1287,40 @@ export class HandLabFallbackEngine {
     if (hit) {
       this.selected = hit;
       this.dragging = hit;
+    } else if (this.sw3d) {
+      // In Rust/WASM 3D mode, left-dragging empty space orbits the camera
+      // (matching Three.js OrbitControls), while a quick click places a shape.
+      this.pendingOrbit = true;
+      this.orbitStartX = e.clientX;
+      this.orbitStartY = e.clientY;
+      this.orbitLastX = e.clientX;
+      this.orbitLastY = e.clientY;
     } else {
       this.placeShapeAt(p);
     }
   };
 
   private onPointerUp = (): void => {
+    if (this.pendingOrbit && !this.orbiting) {
+      this.placeShapeAt(this.downPos);
+    }
+    this.pendingOrbit = false;
+    this.orbiting = false;
     this.pinchHeld = false;
     this.dragging = null;
+    document.body.style.cursor = this.hovered ? "pointer" : this.sw3d ? "grab" : "default";
   };
 
-  /** Shared shape spawn (mouse Shift+click, keyboard P, toolbar place). */
-  private placeShapeAt(p: { x: number; y: number }): void {
+  /** Shared shape spawn (mouse Shift+click, keyboard P, toolbar place).
+   *  z defaults to the live cursor depth (mouse hits the z=0 plane). */
+  private placeShapeAt(p: { x: number; y: number; z?: number }): void {
     const o: Obj2D = {
       id: this.idSeq++,
       s: this.shape,
       c: this.color,
       x: p.x,
       y: p.y,
+      z: p.z ?? this.cursor.z,
       rot: 0,
       k: 1,
     };
@@ -947,9 +1331,12 @@ export class HandLabFallbackEngine {
   }
 
   // Zoom disabled: view scale stays fixed — wheel does nothing.
-  private onWheel = (_e: WheelEvent): void => {};
 
+
+  // `repeat` is excluded too: holding L flipped line mode once per repeat
+  // and holding P placed a solid each time. No shortcut here steps by holding.
   private onKeyDown = (e: KeyboardEvent): void => {
+    if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
     const target = e.target as HTMLElement | null;
     if (
       target &&
@@ -958,6 +1345,17 @@ export class HandLabFallbackEngine {
         target.isContentEditable)
     ) {
       return;
+    }
+    // Same palette shortcuts as the WebGL engine; the fallback never had
+    // them, so `1–0` and Shift+1–5 did nothing on software-rendered machines.
+    if (e.shiftKey && e.code.startsWith("Digit")) {
+      const i = 9 + +e.code.slice(5);
+      if (i > 9 && i < SHAPES.length) this.setShape(SHAPES[i]);
+      return;
+    }
+    if ((e.key >= "1" && e.key <= "9") || e.key === "0") {
+      const i = e.key === "0" ? 9 : +e.key - 1;
+      if (i < SHAPES.length) this.setShape(SHAPES[i]);
     }
     if (e.key === "l" || e.key === "L") this.setLineMode(!this.lineMode);
     else if (e.key === "r" || e.key === "R") this.recenter();
@@ -1011,43 +1409,81 @@ export class HandLabFallbackEngine {
     this.frames++;
     if (now - this.fT > 1000) {
       this.setText("t-fps", this.frames + " fps (2D)");
+      this.setText(
+        "t-detect",
+        this.detectN
+          ? (this.detectAccum / this.detectN).toFixed(1) + " ms"
+          : "— ms",
+      );
       this.frames = 0;
       this.fT = now;
+      this.detectAccum = 0;
+      this.detectN = 0;
     }
     const video = this.opts.video;
     if (
-      !this.landmarker ||
+      (!this.landmarker && !this.tracker) ||
       video.readyState < 2 ||
       video.currentTime === this.lastVideoT ||
       !shouldDetect(now, this.lastDetectAt)
     )
       return;
+    if (this.tracker) {
+      // Worker path: one bitmap in flight, results arrive in onTrackerResult.
+      if (this.bmpInFlight) return;
+      // Stamp the rate limiter only when a frame is really submitted: a frame
+      // skipped because the worker is still busy must not consume the
+      // detection window, or every skipped frame postpones the next detection.
+      this.lastVideoT = video.currentTime;
+      this.lastDetectAt = now;
+      this.bmpInFlight = true;
+      let bmp: ImageBitmap | null = null;
+      void createImageBitmap(video)
+        .then((b) => {
+          bmp = b;
+          // The tracker can be disposed/swapped while the bitmap decodes;
+          // submitting to a dead tracker (or leaking the bitmap) would wedge
+          // bmpInFlight forever.
+          if (this.disposed || !this.tracker) {
+            b.close();
+            this.bmpInFlight = false;
+            return;
+          }
+          this.tracker.submit(b, now);
+        })
+        .catch(() => {
+          // submit() itself can throw (e.g. DataCloneError) — the bitmap has
+          // to be released or every failure leaks GPU memory.
+          bmp?.close();
+          this.bmpInFlight = false;
+        });
+      return;
+    }
+    // Inline path: detection happens right here, so stamp the rate limiter.
     this.lastVideoT = video.currentTime;
     this.lastDetectAt = now;
     let res: {
       landmarks?: NormalizedLandmark[][];
       handednesses?: { categoryName?: string }[][];
     };
+    const inferT0 = performance.now();
     try {
-      res = this.landmarker.detectForVideo(video, now) as unknown as typeof res;
+      res = this.landmarker!.detectForVideo(video, now) as unknown as typeof res;
     } catch {
       return;
     }
-    const hands = res.landmarks ?? [];
+    const inferMs = performance.now() - inferT0;
+    perf.detect.push(inferMs, performance.now());
+    this.detectAccum += inferMs;
+    this.detectN++;
+    this.processHands(res.landmarks ?? []);
+  };
+
+  /** Shared tail of both detection paths (inline + worker), 2D flavor. */
+  private processHands(hands: NormalizedLandmark[][]): void {
     this.drawSkel(hands, this.pinchState || this.pinchState2);
     if (!hands.length) {
-      if (++this.lostFrames >= 4) {
-        this.handActive = false;
-        this.pinchState = false;
-        this.pinchState2 = false;
-        this.endTwoHandScale(true);
-        this.pinchHeld = false;
-        this.dragging = null;
-        this.anchor = null;
-        this.opts.hud["d-hand"].className = "dot off";
-        this.opts.hud["t-hand"].textContent = "none";
-        this.setText("t-pinch", "waiting");
-      }
+      if (++this.lostFrames >= 4) this.resetHandInput();
       return;
     }
     this.lostFrames = 0;
@@ -1056,6 +1492,20 @@ export class HandLabFallbackEngine {
     this.opts.hud["t-hand"].textContent =
       hands.length + (hands.length > 1 ? " hands" : " hand");
     this.drive(hands);
+  }
+
+  /** Worker result: unpack packed landmarks, then the usual 2D pipeline. */
+  private onTrackerResult = (r: TrackerResult): void => {
+    this.bmpInFlight = false;
+    if (this.disposed) return;
+    perf.detect.push(r.detectMs, performance.now());
+    this.detectAccum += r.detectMs;
+    this.detectN++;
+    this.processHands(r.hands.map((h) => unpackLandmarks(h.pts)));
+  };
+
+  private onTrackerError = (): void => {
+    this.bmpInFlight = false;
   };
 
   private interPinchDist2D(
@@ -1132,6 +1582,34 @@ export class HandLabFallbackEngine {
     this.cursor.x = Math.max(-WORLD_W / 2, Math.min(WORLD_W / 2, this.cursor.x));
     this.cursor.y = Math.max(-WORLD_H / 2, Math.min(WORLD_H / 2, this.cursor.y));
 
+    // Depth inputs (same semantics as lib/engine.ts drive): pushing the hand
+    // toward the camera grows the palm in frame → smoothZ toward the viewer;
+    // a second un-pinched hand's height owns the slider outright.
+    const rawSize = Math.max(
+      Math.hypot(lm[0].x - lm[9].x, lm[0].y - lm[9].y),
+      1e-4,
+    );
+    if (!this.sizeInit) {
+      this.fSize = rawSize;
+      this.sizeInit = true;
+    } else {
+      this.fSize += (rawSize - this.fSize) * 0.3;
+    }
+    this.palm.observe(this.fSize);
+    const palmS = this.palm.sample();
+    const dzRaw = palmS ? palmS.dzMeters : 0;
+    // The per-frame cap is a fraction of the usable range (0.6 of the old
+    // ±9 clamp), so retuning the gains changes how far the cursor travels,
+    // not how fast it gets there.
+    const dzStep = DEPTH_RANGE * 0.0667;
+    const dzDelta = Math.max(-dzStep, Math.min(dzStep, dzRaw - this.smoothZ));
+    this.smoothZ += dzDelta * 0.35;
+    const bothHeld = !!(other && this.pinchState && this.pinchState2);
+    // the hand's height spans the full 0..1 frame -> the full range
+    const z =
+      other && !bothHeld ? (0.5 - other[8].y) * 2 * DEPTH_RANGE : this.smoothZ;
+    this.cursor.z = Math.max(-DEPTH_RANGE, Math.min(DEPTH_RANGE, z));
+
     const d = Math.hypot(thumb.x - tip.x, thumb.y - tip.y);
     // second-hand pinch (same absolute thresholds as the 2D main latch)
     if (other) {
@@ -1147,6 +1625,9 @@ export class HandLabFallbackEngine {
     }
     if (!this.pinchState && d < 0.045) {
       this.pinchState = true;
+      // Tints the cursor for the pinch like a mouse press does; it was only
+      // ever set on the mouse path, so the primary input never showed it.
+      this.pinchHeld = true;
       this.setText("t-pinch", "pinch");
       // treat as click at cursor — suppressed while two-hand scaling owns it
       if (!this.pinchState2) {
@@ -1173,6 +1654,7 @@ export class HandLabFallbackEngine {
               c: this.color,
               x: this.cursor.x,
               y: this.cursor.y,
+              z: this.cursor.z,
               rot: 0,
               k: 1,
             };
@@ -1184,6 +1666,7 @@ export class HandLabFallbackEngine {
       }
     } else if (this.pinchState && d > 0.065) {
       this.pinchState = false;
+      this.pinchHeld = false;
       this.dragging = null;
       if (this.twoHandScaling) this.endTwoHandScale();
       this.setText("t-pinch", "open");
@@ -1236,10 +1719,16 @@ export class HandLabFallbackEngine {
       vw > 0 && vh > 0 ? W - (nx * vw * s - cropX) : (1 - nx) * W;
     const mapY = (ny: number): number =>
       vw > 0 && vh > 0 ? ny * vh * s - cropY : ny * H;
+    const accentNum = sceneThemeNow().cursor;
+    const ar = (accentNum >> 16) & 255;
+    const ag = (accentNum >> 8) & 255;
+    const ab = accentNum & 255;
+    const accentStroke = `rgba(${ar},${ag},${ab},.92)`;
+    const accentJoint = `rgb(${Math.min(255, ar + 45)},${Math.min(255, ag + 45)},${Math.min(255, ab + 45)})`;
     (all || []).forEach((lm) => {
       g.strokeStyle = pinched
         ? "rgba(61,220,132,.95)"
-        : "rgba(77,163,255,.9)";
+        : accentStroke;
       g.lineWidth = 1.4;
       g.beginPath();
       EDGES.forEach(([a, b]) => {
@@ -1247,7 +1736,7 @@ export class HandLabFallbackEngine {
         g.lineTo(mapX(lm[b].x), mapY(lm[b].y));
       });
       g.stroke();
-      g.fillStyle = pinched ? "#3ddc84" : "#9cc6ff";
+      g.fillStyle = pinched ? "#3ddc84" : accentJoint;
       lm.forEach((p, i) => {
         if (i === 0 || i === 4 || i === 8 || i === 12 || i === 16 || i === 20) {
           g.beginPath();
@@ -1264,22 +1753,29 @@ export class HandLabFallbackEngine {
     if (this.disposed) return;
     this.raf = requestAnimationFrame(this.loop);
     if (document.hidden) return;
-    const dt = Math.min(0.05, (now - this.lastT) / 1000);
+    // Raw delta before the clamp so perf.render sees real jank.
+    const rawDtMs = now - this.lastT;
+    perf.render.push(rawDtMs, now);
+    const dt = Math.min(0.05, rawDtMs / 1000);
     this.lastT = now;
-    if (this.spin) {
+    if (this.spin && !this.reducedMotion) {
       for (const o of this.objs) o.rot += dt * 0.6;
     }
     this.draw();
     if (!this.handActive) {
       this.setText(
         "t-xyz",
-        `${this.cursor.x.toFixed(1)}, ${this.cursor.y.toFixed(1)}, 0.0`,
+        `${this.cursor.x.toFixed(1)}, ${this.cursor.y.toFixed(1)}, ${this.cursor.z.toFixed(1)}`,
       );
     }
-    this.setText("t-z", "0.0");
+    this.setText("t-z", this.cursor.z.toFixed(1));
   };
 
   private draw(): void {
+    if (this.sw3d) {
+      this.drawSw3d(this.sw3d);
+      return;
+    }
     const cv = this.opts.canvas;
     const g = this.ctx;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -1392,6 +1888,134 @@ export class HandLabFallbackEngine {
     }
   }
 
+  /** Render the scene via the Rust/WASM 3D software rasterizer and blit to 2D canvas. */
+  private drawSw3d(sw: Sw3dRenderer): void {
+    const cv = this.opts.canvas;
+    const g = this.ctx;
+    const cssW = Math.max(1, this.viewW || window.innerWidth);
+    const cssH = Math.max(1, this.viewH || window.innerHeight);
+    if (cv.style.width !== `${cssW}px` || cv.style.height !== `${cssH}px`) {
+      cv.style.width = `${cssW}px`;
+      cv.style.height = `${cssH}px`;
+    }
+    // Render at full crisp native CSS resolution (and up to 1.25x on HiDPI
+    // when idle), stepping to 0.72x only while actively orbiting so drags
+    // stay fluid and snap immediately back to tack-sharp full res on release.
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
+    // One scale for both axes. The backing store is stretched over the
+    // viewport, and clamping width and height separately made it non-16:9 —
+    // spheres came out as ovals, 13% wide on a 1512×982 display.
+    const resScale = Math.min(this.orbiting ? 0.72 : dpr, 1920 / cssW, 1080 / cssH);
+    const rw = Math.max(160, Math.round(cssW * resScale));
+    const rh = Math.max(120, Math.round(cssH * resScale));
+    if (cv.width !== rw || cv.height !== rh) {
+      cv.width = rw;
+      cv.height = rh;
+      this.lastSw3dSig = 0;
+    }
+    // Render-on-demand: skip full CPU rasterization + putImageData when the
+    // scene, camera, cursor, theme, and studio flags are unchanged.
+    // Numeric FNV-1a over quantized fields — same coverage as the old string
+    // signature (toFixed(3) → round(x*1000)) with zero per-frame allocation,
+    // mirroring the skeleton preview hash.
+    let sig = 0x01000193;
+    const q = (v: number): void => {
+      sig = Math.imul(sig ^ (Math.round(v * 1000) | 0), 0x01000193);
+    };
+    const qStr = (s: string): void => {
+      for (let i = 0; i < s.length; i++) {
+        sig = Math.imul(sig ^ s.charCodeAt(i), 0x01000193);
+      }
+    };
+    q(rw);
+    q(rh);
+    q(this.camYaw);
+    q(this.camPitch);
+    q(this.camDist);
+    sig = Math.imul(sig ^ (this.grid ? 1 : 0), 0x01000193);
+    sig = Math.imul(sig ^ (this.wireframe ? 1 : 0), 0x01000193);
+    q(this.matMode === "clay" ? 2 : this.matMode === "flat" ? 3 : 1);
+    q(this.detail);
+    sig = Math.imul(
+      sig ^ (this.clipAxis ? this.clipAxis.charCodeAt(0) : 0),
+      0x01000193,
+    );
+    q(this.clipPos);
+    q(this.cursor.x);
+    q(this.cursor.y);
+    q(this.cursor.z);
+    sig = Math.imul(sig ^ (this.pinchHeld ? 1 : 0), 0x01000193);
+    qStr(currentTheme());
+    sig = Math.imul(sig ^ this.objs.length, 0x01000193);
+    sig = Math.imul(sig ^ this.chains.length, 0x01000193);
+    for (const o of this.objs) {
+      qStr(o.s);
+      q(o.x);
+      q(o.y);
+      q(o.z ?? 0);
+      q(o.k ?? 1);
+      q(o.rot);
+      qStr(o.c);
+      sig = Math.imul(sig ^ (o === this.hovered ? 1 : 0), 0x01000193);
+      sig = Math.imul(sig ^ (o === this.selected ? 2 : 0), 0x01000193);
+    }
+    for (const L of this.chains) {
+      sig = Math.imul(
+        sig ^ ((L.closed ? 1 : 0) ^ L.pts.length),
+        0x01000193,
+      );
+      for (const p of L.pts) {
+        q(p.x);
+        q(p.y);
+      }
+    }
+    if (sig === this.lastSw3dSig) return;
+    this.lastSw3dSig = sig;
+
+    sw.resize(rw, rh);
+    this.syncSw3dFlags();
+    sw.beginFrame();
+
+    const C = this.cachedC;
+    const lineRgb = parseHexColor(C?.line ?? "#f59e0b", 0xf59e0b);
+    const snapRgb = parseHexColor(C?.snap ?? "#2e7d46", 0x2e7d46);
+    const themeFallback = sceneThemeNow().cursor;
+    const cursorRgb = parseHexColor(
+      this.pinchHeld ? (C?.pinch ?? "#2e7d46") : (C?.cursor ?? ""),
+      themeFallback,
+    );
+
+    for (const o of this.objs) {
+      const k = o.k ?? 1;
+      sw.pushObject({
+        shape: o.s,
+        x: o.x,
+        y: o.y,
+        z: o.z ?? 0,
+        sx: k,
+        sy: k,
+        sz: k,
+        rotY: o.rot,
+        rotX: 0.2,
+        rgb: parseHexColor(o.c, 0x0ea5e9),
+        hovered: o === this.hovered,
+        selected: o === this.selected,
+      });
+    }
+
+    for (const L of this.chains) {
+      if (L.pts.length < 2) continue;
+      sw.pushLine(
+        L.pts.map((p) => ({ x: p.x, y: p.y, z: 0 })),
+        L.closed,
+        L.closed ? snapRgb : lineRgb,
+      );
+    }
+
+    sw.setCursor(true, this.cursor.x, this.cursor.y, this.cursor.z, cursorRgb);
+    sw.renderAndBlit(g);
+  }
+
   private paintShape(
     g: CanvasRenderingContext2D,
     s: ShapeName,
@@ -1436,14 +2060,23 @@ export class HandLabFallbackEngine {
         g.arc(0, 0, r * 0.7, 0, 7);
         g.stroke();
         break;
-      case "cylinder":
+      case "cylinder": {
+        // proper cylinder silhouette: body + bottom bulge + visible top rim
+        const eh = r * 0.32;
         g.beginPath();
-        if (typeof (g as CanvasRenderingContext2D & { roundRect?: unknown }).roundRect === "function")
-          (g as CanvasRenderingContext2D & { roundRect: (x: number, y: number, w: number, h: number, r: number) => void }).roundRect(-r, -r * 0.7, r * 2, r * 1.4, 6);
-        else g.rect(-r, -r * 0.7, r * 2, r * 1.4);
+        g.moveTo(-r, -eh);
+        g.lineTo(-r, eh);
+        g.ellipse(0, eh, r, eh, 0, Math.PI, 0, true);
+        g.lineTo(r, -eh);
+        g.ellipse(0, -eh, r, eh, 0, 0, Math.PI, true);
+        g.closePath();
         g.fill();
         g.stroke();
+        g.beginPath();
+        g.ellipse(0, -eh, r, eh, 0, 0, Math.PI * 2);
+        g.stroke();
         break;
+      }
       case "icosa":
       case "octa":
         g.beginPath();

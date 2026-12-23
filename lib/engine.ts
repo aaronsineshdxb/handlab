@@ -4,12 +4,36 @@ import type {
   HandLandmarker,
   NormalizedLandmark,
 } from "@mediapipe/tasks-vision";
-import { fuseDepth } from "./depth/fusion";
+import { DEPTH_RANGE, fuseDepth } from "./depth/fusion";
 import { DepthAnythingV2Provider } from "./depth/monocular";
 import { PalmDepthProvider } from "./depth/palm";
+import {
+  MODEL_URL,
+  MODEL_GZ_URL,
+  WASM_URL,
+  WASM_GZ_URL,
+  gzAssetsAvailable,
+} from "./handAssets";
 import { shouldDetect } from "./handRate";
+import { perf } from "./perf/recorder";
+import { createLandmarker, withTimeout } from "./landmarker";
+import { acquireCamera } from "./camera";
+import type {
+  HandTracker,
+  TrackerFactory,
+  TrackerResult,
+} from "./handTracker";
 import { nextPixelRatio, PR_MAX_CAP } from "./adaptivePr";
 import { isIPadOS } from "./caps";
+import {
+  angleSumText,
+  interiorAnglesDeg,
+  pythagorasOf,
+  pythagText,
+  sumDegrees,
+  type Pt,
+} from "./geometry/chainMath";
+import { onReducedMotionChange, prefersReducedMotion } from "./motion";
 import {
   SCALE_MAX,
   SCALE_MIN,
@@ -19,6 +43,7 @@ import {
   pinchMid,
   scaleFactorForDist,
 } from "./twoHandScale";
+import { cmPerMeterFor, ndcFromLandmark, rulerText } from "./ruler";
 import type { SceneSnap } from "./lessons/checks";
 import {
   SCENE_THEMES,
@@ -53,6 +78,46 @@ export type CamState = "idle" | "loading" | "live";
 export type StudioMaterial = "standard" | "clay" | "flat";
 export type ClipAxis = "x" | "y" | "z" | null;
 
+/** Shared engine contract implemented by both HandLabEngine (WebGL) and
+ *  HandLabFallbackEngine (2D canvas). 3D-only Studio methods are optional. */
+export interface LabEngine {
+  setWireframe?: (on: boolean) => void;
+  setMaterialMode?: (mode: StudioMaterial) => void;
+  setDetail?: (level: number) => void;
+  setClip?: (axis: ClipAxis, pos: number) => void;
+  setSpawnScale?: (x: number, y: number, z: number) => void;
+  setShape: (s: ShapeName) => void;
+  setColor: (c: string) => void;
+  setLineMode: (on: boolean) => void;
+  toggleSnap: () => void;
+  setChainMathMode?: (kind: "angleSum" | "pythag", on: boolean) => void;
+  toggleRuler: () => boolean;
+  setRulerSpanCm: (cm: number) => void;
+  clearLines: () => void;
+  undo: () => void;
+  clearAll: () => void;
+  recenter: () => void;
+  toggleSpin: () => void;
+  toggleGrid: () => void;
+  saveToStorage: () => void;
+  loadFromStorage: () => void;
+  exportPNG: () => string | null;
+  exportScene: () => SceneData;
+  exportCheckSnap: (quizAnswers?: Record<string, number>) => SceneSnap;
+  importSceneJson: (text: string) => boolean;
+  /** Ghost overlay: render a target scene JSON as a translucent overlay the
+   *  student can match. 3D-only; the 2D fallback does not implement these. */
+  setGhostScene?: (text: string) => boolean;
+  clearGhost?: () => void;
+  enableWebcam: () => Promise<void> | void;
+  cancelWebcamLoad: () => void;
+  setDepthEnabled?: (on: boolean) => Promise<void> | void;
+  setCameraDistance?: (d: number) => void;
+  placeCenter: () => void;
+  placeCurrentShape: () => void;
+  dispose: () => void;
+}
+
 export interface UiState {
   shape: ShapeName;
   color: string;
@@ -67,14 +132,14 @@ export interface UiState {
 
 export const initialUiState: UiState = {
   shape: "cube",
-  color: "#5EEAD4",
+  color: "#2563eb",
   lineMode: false,
   snapOn: true,
   spin: false,
   grid: true,
   cam: "idle",
   depthOn: true,
-  depth: "waiting for camera — enable webcam to start depth AI",
+  depth: "depth v2 — starts with webcam",
 };
 
 export const SHAPES: ShapeName[] = [
@@ -103,6 +168,7 @@ export interface HudNodes {
   "t-count": HTMLElement;
   "t-model": HTMLElement;
   "t-fps": HTMLElement;
+  "t-detect": HTMLElement;
   "t-pr": HTMLElement;
   "t-z": HTMLElement;
   depthi: HTMLElement;
@@ -121,6 +187,16 @@ export interface Measurement {
   angles: number[];
   minAngle: number | null;
   maxAngle: number | null;
+  /** Sum of interior angles in degrees — closed loops only, else null. */
+  angleSum: number | null;
+  /** Pythagoras triple for open 3-point chains, else null. */
+  pythag: {
+    a: number;
+    b: number;
+    c: number;
+    residual: number;
+    right: boolean;
+  } | null;
 }
 
 export interface SceneObjectData {
@@ -170,6 +246,10 @@ export interface EngineOpts {
   /** Fired whenever the set of objects or the line geometry changes, so
    *  lesson checks can re-evaluate against the live scene. */
   onScene?: () => void;
+  /** Optional factory for the worker-backed detector. When it returns a
+   *  tracker, MediaPipe inference runs off the main thread; when the worker
+   *  path fails at runtime the engine silently falls back to inline. */
+  trackerFactory?: TrackerFactory;
 }
 
 /* ---------- module-level helpers (no DOM access at import time) ---------- */
@@ -198,32 +278,46 @@ type LabelSprite = THREE.Sprite & {
   userData: { set(t: string): void; last?: string };
 };
 
-const LABEL_FONT = '600 52px "IBM Plex Mono",monospace';
+const LABEL_FONT = '600 44px ui-monospace, SFMono-Regular, Menlo, monospace';
 
-function makeLabel(color = "#ffd76a"): LabelSprite {
+function makeLabel(color = "#fde68a"): LabelSprite {
   const cv = document.createElement("canvas");
-  cv.width = 256;
-  cv.height = 128;
+  cv.width = 320;
+  cv.height = 112;
   const tex = new THREE.CanvasTexture(cv);
   const sp = new THREE.Sprite(
     new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }),
   ) as LabelSprite;
-  sp.scale.set(1.15, 0.58, 1);
+  sp.scale.set(1.3, 0.46, 1);
   sp.renderOrder = 999;
   sp.userData.set = (t: string) => {
     if (sp.userData.last === t) return;
     sp.userData.last = t; // skip canvas redraws
     const g = cv.getContext("2d");
     if (!g) return;
-    g.clearRect(0, 0, 256, 128);
+    g.clearRect(0, 0, 320, 112);
     g.font = LABEL_FONT;
+    const w = Math.min(300, Math.max(120, g.measureText(t).width + 44));
+    const h = 76;
+    const x = (320 - w) / 2;
+    const y = (112 - h) / 2;
+    const r = h / 2;
+    g.beginPath();
+    g.moveTo(x + r, y);
+    g.arcTo(x + w, y, x + w, y + h, r);
+    g.arcTo(x + w, y + h, x, y + h, r);
+    g.arcTo(x, y + h, x, y, r);
+    g.arcTo(x, y, x + w, y, r);
+    g.closePath();
+    g.fillStyle = "rgba(27, 26, 23, 0.88)";
+    g.fill();
+    g.lineWidth = 3;
+    g.strokeStyle = "rgba(252, 252, 249, 0.22)";
+    g.stroke();
     g.textAlign = "center";
     g.textBaseline = "middle";
-    g.lineWidth = 8;
-    g.strokeStyle = "rgba(0,0,0,.85)";
-    g.strokeText(t, 128, 64);
     g.fillStyle = color;
-    g.fillText(t, 128, 64);
+    g.fillText(t, 160, 57);
     tex.needsUpdate = true;
   };
   return sp;
@@ -311,64 +405,9 @@ interface Anchor {
   base: THREE.Vector3;
 }
 
-const TASKS_VISION_VERSION = "1.0.1";
-// Supply-chain hardening (audit §2.1): WASM runtime + hand-landmarker model
-// are vendored under /public so no third-party CDN executes WASM at runtime.
-//   public/wasm/  <- copy of node_modules/@mediapipe/tasks-vision@1.0.1/wasm/
-//   public/models/hand_landmarker.task <- float16/1 from GCS, md5 15318430ea3851670fe9914116a9cfad
-// Re-vendor with: cp node_modules/@mediapipe/tasks-vision/wasm/* public/wasm/
-// and re-download the .task URL below, verifying the md5 against x-goog-hash.
-const WASM_URL = "/wasm";
-const MODEL_URL = "/models/hand_landmarker.task";
-
-/**
- * Create the HandLandmarker, preferring the GPU delegate.
- *
- * `delegate: "GPU"` throws outright on blocklisted drivers and some integrated
- * GPUs, which previously killed the whole webcam path and dropped the user to
- * mouse-only. The 2D fallback engine already retries on CPU
- * (lib/fallback2d.ts); do the same here so a weak GPU degrades to a slower
- * tracker instead of no tracker at all.
- */
-async function createLandmarker(
-  files: unknown,
-  Ctor: {
-    createFromOptions(
-      files: unknown,
-      options: {
-        baseOptions: { modelAssetPath: string; delegate: "GPU" | "CPU" };
-        runningMode: "VIDEO";
-        numHands: number;
-        minHandDetectionConfidence: number;
-        minTrackingConfidence: number;
-      },
-    ): Promise<HandLandmarker>;
-  },
-): Promise<{ landmarker: HandLandmarker; usedCpu: boolean }> {
-  const shared = {
-    runningMode: "VIDEO" as const,
-    numHands: 2,
-    minHandDetectionConfidence: 0.5,
-    minTrackingConfidence: 0.5,
-  };
-  try {
-    return {
-      landmarker: await Ctor.createFromOptions(files, {
-        baseOptions: { modelAssetPath: MODEL_URL, delegate: "GPU" },
-        ...shared,
-      }),
-      usedCpu: false,
-    };
-  } catch {
-    return {
-      landmarker: await Ctor.createFromOptions(files, {
-        baseOptions: { modelAssetPath: MODEL_URL, delegate: "CPU" },
-        ...shared,
-      }),
-      usedCpu: true,
-    };
-  }
-}
+// MODEL_URL/WASM_URL and their supply-chain notes live in lib/handAssets.ts.
+// createLandmarker + withTimeout moved to lib/landmarker.ts so the detector
+// worker can share them without importing three.js.
 
 /**
  * Reduce a full scene to the minimal shape lesson checks need.
@@ -390,17 +429,19 @@ export function toCheckSnap(
   };
 }
 
-// ponytail: rejects if the model/camera promises stall, so the UI can't hang on "Loading model…" forever
-function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
-  let t: ReturnType<typeof setTimeout> | undefined;
-  const limit = new Promise<never>(
-    (_, rej) =>
-      (t = setTimeout(
-        () => rej(new Error(`${what} timed out after ${ms / 1000}s`)),
-        ms,
-      )),
-  );
-  return Promise.race([p, limit]).finally(() => clearTimeout(t));
+/**
+ * Unpack a worker landmark buffer (21 x,y,z triplets) back into the
+ * NormalizedLandmark shape the gesture math (drive) and skeleton preview
+ * read. Fresh objects per result: gesture code holds no references across
+ * frames, but the deferred skeleton draw does — a shared pool would tear.
+ */
+export function unpackLandmarks(pts: Float32Array): NormalizedLandmark[] {
+  const n = Math.min(21, Math.floor(pts.length / 3));
+  const out: NormalizedLandmark[] = new Array(n);
+  for (let i = 0; i < n; i++) {
+    out[i] = { x: pts[i * 3], y: pts[i * 3 + 1], z: pts[i * 3 + 2], visibility: 1 };
+  }
+  return out;
 }
 
 /* ================= the engine ================= */
@@ -413,7 +454,8 @@ export class HandLabEngine {
   private camera: THREE.PerspectiveCamera;
   private controls: OrbitControls;
   private grid: THREE.GridHelper;
-  private clock = new THREE.Clock();
+  private lastFrameMs = 0;
+  private elapsedSec = 0;
   private hemi: THREE.HemisphereLight;
   private rimLight: THREE.DirectionalLight;
   private boundsMat: THREE.LineBasicMaterial;
@@ -422,6 +464,7 @@ export class HandLabEngine {
   private cursorPinch = 0x2E7D46;
   private cursorLine = 0xB26A00;
   private themeOff: (() => void) | null = null;
+  private motionOff: (() => void) | null = null;
 
   private cursor = new THREE.Group();
   private core: THREE.Mesh;
@@ -450,11 +493,12 @@ export class HandLabEngine {
   private _sd = new THREE.Vector3();
   private _aa = new THREE.Vector3();
   private _ab = new THREE.Vector3();
+  private rulerA = new THREE.Vector3(); // ruler: first hand's plane intersection
   private UP_Y = new THREE.Vector3(0, 1, 0);
 
   private spawnables: THREE.Mesh[] = [];
   private shape: ShapeName = "cube";
-  private color = "#5EEAD4";
+  private color = "#2563eb";
   /** Scale applied to newly placed meshes (driven by the solid-math panel
    *  sliders). Stored as ratios so defaults keep the exact legacy sizes. */
   private spawnScale: [number, number, number] = [1, 1, 1];
@@ -485,6 +529,23 @@ export class HandLabEngine {
   private pinchDistSmooth = 0;
   private scaleFactor = 1;
 
+  // two-hand pinch ruler (line-drawer chip): while armed, the both-hands
+  // spread measures instead of scaling — each pinch midpoint is projected
+  // onto the camera plane through the cursor target and the distance floats
+  // as a label; a calibrated real hand span converts readouts to local cm.
+  private rulerOn = false;
+  private rulerLabel: LabelSprite | null = null;
+  private rulerGroup = new THREE.Group();
+  private rulerCalibrating = false;
+  private rulerSpanCm = 0;
+  private rulerCmPerMeter: number | null = null;
+  private rulerSpanMeters = 0;
+
+  // chain label variants (line-drawer chips): Σ-angle-sum on closed loops /
+  // a²+b²−c² residual on open 3-point chains. OFF = existing text unchanged.
+  private angleSumLabels = false;
+  private pythagLabels = false;
+
   // lines + measurement
   private lineMode = false;
   private snapOn = true;
@@ -493,6 +554,29 @@ export class HandLabEngine {
   private handleOffset = new THREE.Vector3();
   private polylines: Polyline[] = [];
   private junctionGroup = new THREE.Group();
+  /* ---------- ghost scene overlay (hint ladder / target diff) ----------
+   * A separate group rendered on top of the workspace: translucent target
+   * objects + chain outlines the student can match. Contents never enter
+   * spawnables/polylines, so picking (nearestTo scans spawnables only),
+   * measurement, exportScene and exportCheckSnap are untouched for free. */
+  private ghostGroup = new THREE.Group();
+  private ghostObjectMat = new THREE.MeshStandardMaterial({
+    color: 0x7c86a0,
+    transparent: true,
+    opacity: 0.22,
+    depthWrite: false,
+    roughness: 0.7,
+    metalness: 0,
+  });
+  private ghostLineMat = new THREE.LineBasicMaterial({
+    color: 0x7c86a0,
+    transparent: true,
+    opacity: 0.55,
+    depthWrite: false,
+  });
+  /** Per-chain buffer geometries created for ghost lines — disposed on clear. */
+  private ghostGeos: THREE.BufferGeometry[] = [];
+
   private snapMarker: THREE.Mesh;
   private previewLine: THREE.Line;
   private SEG_GEO = new THREE.CylinderGeometry(0.035, 0.035, 1, 10);
@@ -514,8 +598,8 @@ export class HandLabEngine {
   private ray = new THREE.Raycaster();
   private ndc = new THREE.Vector2();
   private camPlane = new THREE.Plane();
-  private LIM_MIN = new THREE.Vector3(-4.2, -2.6, -4);
-  private LIM_MAX = new THREE.Vector3(4.2, 2.6, 4);
+  private LIM_MIN = new THREE.Vector3(-4.2, -2.6, -DEPTH_RANGE);
+  private LIM_MAX = new THREE.Vector3(4.2, 2.6, DEPTH_RANGE);
   private PLACE_MIN = new THREE.Vector3(-4, -2.5, -3.9);
   private PLACE_MAX = new THREE.Vector3(4, 2.5, 3.9);
   private mouseDown = false;
@@ -525,16 +609,34 @@ export class HandLabEngine {
   // hand tracking
   private handActive = false;
   private landmarker: HandLandmarker | null = null;
+  // Worker-backed detector when available (see lib/handTracker.ts): at most
+  // one bitmap is in flight, so a slow worker backpressures naturally.
+  private tracker: HandTracker | null = null;
+  private trackerFactory: TrackerFactory | null = null;
+  private trackerUsedCpu = false;
+  private bmpInFlight = false;
   private stream: MediaStream | null = null;
   private anchor: Anchor | null = null;
   private lastVideoT = -1;
   private lastDetectAt = -Infinity;
   private skelRaf = 0;
   private lastHands: NormalizedLandmark[][] = [];
-  private lastSkelSig = "";
+  private lastSkelHash = 0;
+  private skelW = 248;
+  private skelH = 140;
+  private skelRo: ResizeObserver | null = null;
+  private lastCur2dVis = false;
+  private lastHandOn: boolean | null = null;
+  private lastHandCount = -1;
+  private lastCursorHex = -1;
+  private lastDropX = NaN;
+  private lastDropY = NaN;
+  private lastDropZ = NaN;
   private landmarkerUsedCpu = false;
   private onVisibility: (() => void) | null = null;
   private wasHidden = false;
+  /** OS reduced-motion: skip decorative loop motion, snap the cursor. */
+  private reducedMotion = prefersReducedMotion();
   private pinchState = false;
   private smoothZ = 0;
   private fistSince = 0;
@@ -553,11 +655,11 @@ export class HandLabEngine {
   private camLive = false;
   private loopStarted = false;
 
-  // depth providers: palm-size baseline (always) + Depth Anything V2 (on by default)
+  // depth providers: Depth Anything V2 fused with palm-size baseline (always on)
   private palm = new PalmDepthProvider();
   private mono = new DepthAnythingV2Provider();
   private depthOn = true;
-  private depthStatus = "waiting for camera — enable webcam to start depth AI";
+  private depthStatus = "depth v2 — starts with webcam";
 
   // frame / HUD
   private hudCache: Record<string, string> = {};
@@ -576,6 +678,30 @@ export class HandLabEngine {
   private toastT: ReturnType<typeof setTimeout> | undefined;
   private frames = 0;
   private fT = 0;
+  // 1s-window detect-cost accumulator for the HUD (perf.detect keeps the
+  // full distribution; this only feeds the "t-detect" readout).
+  private detectAccum = 0;
+  private detectN = 0;
+
+  /**
+   * Consume a packed detection from the worker. Runs on the main thread but
+   * never during inference: by the time results arrive, the frame that paid
+   * for the model has long been rendered.
+   */
+  private onTrackerResult = (r: TrackerResult): void => {
+    this.bmpInFlight = false;
+    if (this.disposed) return;
+    perf.detect.push(r.detectMs, performance.now());
+    this.detectAccum += r.detectMs;
+    this.detectN++;
+    const hands = r.hands.map((h) => unpackLandmarks(h.pts));
+    const handednesses = r.hands.map((h) => [{ categoryName: h.handed }]);
+    this.processHands(hands, handednesses);
+  };
+
+  private onTrackerError = (): void => {
+    this.bmpInFlight = false;
+  };
 
   private tickRaf = 0;
   private handRaf = 0;
@@ -583,19 +709,17 @@ export class HandLabEngine {
 
   constructor(opts: EngineOpts) {
     this.opts = opts;
+    this.trackerFactory = opts.trackerFactory ?? null;
     // iPadOS thermally throttles with camera + WebGL + WASM together, so
-    // start cheaper there (no AA, 1.5x PR cap, 1024 shadows). Desktop keeps
-    // full fidelity. See lib/caps.ts — iPad is the only visual-downgrade
-    // exception.
+    // start cheaper there (no AA, 1024 shadows). Pixel ratio is capped at
+    // 1.5x everywhere (PR_MAX_CAP); See lib/caps.ts — iPad is the only
+    // remaining visual-downgrade exception.
     const ipad = isIPadOS();
     this.isIPad = ipad;
     const dpr = window.devicePixelRatio || 1;
-    this.prNow = Math.min(dpr, ipad ? 1.5 : PR_MAX_CAP);
-    this.PR_MAX = Math.min(dpr, ipad ? 1.5 : PR_MAX_CAP);
-    if (ipad) {
-      this.depthOn = false;
-      this.depthStatus = "off — tap depth v2 to enable (iPad saves ~50MB)";
-    }
+    this.prNow = Math.min(dpr, PR_MAX_CAP);
+    this.PR_MAX = Math.min(dpr, PR_MAX_CAP);
+    // Depth Anything V2 is always enabled by default; caps.ts selects q8 on constrained devices.
 
     /* ---------- renderer / scene ---------- */
     try {
@@ -619,7 +743,7 @@ export class HandLabEngine {
         );
       }
     }
-    this.renderer.setPixelRatio(Math.min(dpr, ipad ? 1.5 : 2));
+    this.renderer.setPixelRatio(this.prNow);
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = true;
     // PCFSoftShadowMap was removed in three r186 and is silently coerced to
@@ -629,8 +753,9 @@ export class HandLabEngine {
     this.renderer.shadowMap.autoUpdate = false; // static scene: re-render shadows only when something moves
     this.renderer.localClippingEnabled = true; // studio slicing planes
 
-    this.scene.background = new THREE.Color(0xF8FAFC);
-    this.scene.fog = new THREE.Fog(0xF8FAFC, 14, 30);
+    const initTheme = sceneThemeNow();
+    this.scene.background = new THREE.Color(initTheme.bg);
+    this.scene.fog = new THREE.Fog(initTheme.bg, 14, 30);
 
     this.camera = new THREE.PerspectiveCamera(
       55,
@@ -647,20 +772,20 @@ export class HandLabEngine {
     this.controls.maxDistance = 16;
     this.controls.minDistance = 3;
 
-    this.hemi = new THREE.HemisphereLight(0xffffff, 0xd8cfb8, 0.9);
+    this.hemi = new THREE.HemisphereLight(initTheme.hemiSky, initTheme.hemiGround, 0.9);
     this.scene.add(this.hemi);
     const key = new THREE.DirectionalLight(0xffffff, 2.1);
     key.position.set(4, 7, 5);
     key.castShadow = true;
-    key.shadow.mapSize.set(ipad ? 1024 : 2048, ipad ? 1024 : 2048);
+    key.shadow.mapSize.set(1024, 1024);
     this.scene.add(key);
-    this.rimLight = new THREE.DirectionalLight(0x016A71, 0.7);
+    this.rimLight = new THREE.DirectionalLight(initTheme.rim, initTheme.rimIntensity);
     this.rimLight.position.set(-5, 3, -4);
     this.scene.add(this.rimLight);
 
-    this.grid = new THREE.GridHelper(14, 28, 0xCBD5E1, 0xE2E8F0);
+    this.grid = new THREE.GridHelper(14, 28, initTheme.gridCenter, initTheme.gridMain);
     this.scene.add(this.grid);
-    this.floorMat = new THREE.ShadowMaterial({ opacity: 0.32 });
+    this.floorMat = new THREE.ShadowMaterial({ opacity: initTheme.floorOpacity });
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(30, 30),
       this.floorMat,
@@ -670,11 +795,13 @@ export class HandLabEngine {
     floor.receiveShadow = true;
     this.scene.add(floor);
 
-    this.boundsMat = new THREE.LineBasicMaterial({ color: 0xD8D2C2 });
+    this.boundsMat = new THREE.LineBasicMaterial({ color: initTheme.bounds });
+    const boundsBox = new THREE.BoxGeometry(8.4, 5.4, 8);
     const bounds = new THREE.LineSegments(
-      new THREE.EdgesGeometry(new THREE.BoxGeometry(8.4, 5.4, 8)),
+      new THREE.EdgesGeometry(boundsBox),
       this.boundsMat,
     );
+    boundsBox.dispose();
     this.scene.add(bounds);
 
     /* ---------- floating cursor (the 3-axis pointer) ---------- */
@@ -718,13 +845,20 @@ export class HandLabEngine {
       }),
     );
     this.dropLine.computeLineDistances();
-    this.cursor.add(this.core, this.ring, this.zAxis, this.glow, this.dropLine);
+    this.cursor.add(this.core, this.ring, this.zAxis, this.glow);
     this.cursor.position.set(0, 0, 0);
-    this.scene.add(this.cursor);
+    this.scene.add(this.cursor, this.dropLine);
 
     // Runs after cursor meshes exist so accent re-skin covers zAxis/dropLine.
     this.applySceneTheme(currentTheme());
     this.themeOff = onThemeChange((t) => this.applySceneTheme(t));
+    this.motionOff = onReducedMotionChange((reduced) => {
+      this.reducedMotion = reduced;
+      if (reduced && this.controls.autoRotate) {
+        this.controls.autoRotate = false;
+        this.emit();
+      }
+    });
 
     /* ---------- hover + selection rings ---------- */
     this.hoverRing = new THREE.Mesh(
@@ -755,6 +889,9 @@ export class HandLabEngine {
 
     /* ---------- lines infra ---------- */
     this.scene.add(this.junctionGroup);
+    this.scene.add(this.ghostGroup);
+    // two-hand ruler label park — same group lifecycle as junctionGroup
+    this.scene.add(this.rulerGroup);
     this.snapMarker = new THREE.Mesh(
       new THREE.TorusGeometry(0.2, 0.03, 10, 32),
       new THREE.MeshBasicMaterial({ color: 0x2E7D46 }),
@@ -789,17 +926,32 @@ export class HandLabEngine {
     opts.canvas.addEventListener("webglcontextlost", this.onCtxLost);
 
     this.sctx = opts.skel.getContext("2d");
+    this.skelW = opts.skel.clientWidth || 248;
+    this.skelH = opts.skel.clientHeight || 140;
+    if (typeof ResizeObserver !== "undefined") {
+      this.skelRo = new ResizeObserver((entries) => {
+        const cr = entries[0]?.contentRect;
+        if (cr && cr.width > 0 && cr.height > 0) {
+          this.skelW = cr.width;
+          this.skelH = cr.height;
+        }
+      });
+      this.skelRo.observe(opts.skel);
+    }
 
     /* ---------- start with an empty scene — user places shapes ---------- */
 
-    const self = this;
-    (window as unknown as Record<string, unknown>).__lab = {
-      get polylines() {
-        return self.getMeasurements();
-      },
-      target: this.target,
-      cursor: this.cursor,
-    };
+    // Debug handle (console: __lab.polylines / __lab.target / __lab.cursor).
+    // Object-literal getters can't capture lexical `this`, so the getter is
+    // defined with an arrow closure instead of a `const self = this` alias.
+    const lab = {} as Record<string, unknown>;
+    Object.defineProperty(lab, "polylines", {
+      get: () => this.getMeasurements(),
+      enumerable: true,
+    });
+    lab.target = this.target;
+    lab.cursor = this.cursor;
+    (window as unknown as Record<string, unknown>).__lab = lab;
 
     this.fT = performance.now();
     this.tick();
@@ -875,10 +1027,12 @@ export class HandLabEngine {
     this.rimLight.intensity = p.rimIntensity;
     this.boundsMat.color.setHex(p.bounds);
     this.floorMat.opacity = p.floorOpacity;
+    const gridWasVisible = this.grid.visible;
     this.scene.remove(this.grid);
     this.grid.geometry.dispose();
     (this.grid.material as THREE.Material).dispose();
     this.grid = new THREE.GridHelper(14, 28, p.gridCenter, p.gridMain);
+    this.grid.visible = gridWasVisible;
     this.scene.add(this.grid);
     this.cursorRest = p.cursor;
     // applySceneTheme runs once before the cursor meshes exist — guard it.
@@ -896,6 +1050,11 @@ export class HandLabEngine {
     this.disposed = true;
     this.themeOff?.();
     this.themeOff = null;
+    this.motionOff?.();
+    this.motionOff = null;
+    // setHover styles <body>; without this the cursor leaks onto every page
+    // the in-app <Link>s navigate to.
+    document.body.style.cursor = "";
     this.camRequest++; // invalidate any in-flight enableWebcam()
     if (this.onVisibility) {
       document.removeEventListener("visibilitychange", this.onVisibility);
@@ -904,6 +1063,8 @@ export class HandLabEngine {
     cancelAnimationFrame(this.tickRaf);
     cancelAnimationFrame(this.handRaf);
     cancelAnimationFrame(this.skelRaf);
+    this.skelRo?.disconnect();
+    this.skelRo = null;
     window.removeEventListener("pointermove", this.onPointerMove);
     // No wheel listener (zoom disabled) — nothing to remove.
     this.opts.canvas.removeEventListener(
@@ -919,11 +1080,13 @@ export class HandLabEngine {
     if (this.toastT) clearTimeout(this.toastT);
     this.landmarker?.close();
     this.landmarker = null;
+    this.tracker?.dispose();
+    this.tracker = null;
     this.mono.stop();
     this.stream?.getTracks().forEach((t) => t.stop());
     this.stream = null;
     if (this.opts.video.srcObject) this.opts.video.srcObject = null;
-    delete (window as any).__lab;
+    delete (window as unknown as Record<string, unknown>).__lab;
     // Lines / junctions own label sprites + CanvasTextures — dispose those,
     // but shared SEG/HANDLE meshes are flagged userData.shared and skipped.
     for (const L of this.polylines) {
@@ -934,6 +1097,12 @@ export class HandLabEngine {
     this.activeLine = null;
     disposeGroup(this.junctionGroup);
     this.scene.remove(this.junctionGroup);
+    disposeGroup(this.rulerGroup);
+    this.scene.remove(this.rulerGroup);
+    this.rulerLabel = null;
+    this.clearGhostMeshes();
+    this.ghostObjectMat.dispose();
+    this.ghostLineMat.dispose();
     const disposeObj = (o: THREE.Object3D): void => {
       const mesh = o as THREE.Mesh;
       mesh.geometry?.dispose?.();
@@ -946,6 +1115,7 @@ export class HandLabEngine {
       }
       this.scene.remove(o);
     };
+    disposeObj(this.dropLine);
     disposeObj(this.previewLine);
     disposeObj(this.snapMarker);
     disposeObj(this.hoverRing);
@@ -1052,6 +1222,40 @@ export class HandLabEngine {
   toggleSnap(): void {
     this.snapOn = !this.snapOn;
     this.emit();
+  }
+
+  /** Line-drawer chip toggles for the Σ-angle-sum / Pythagoras label variants. */
+  setChainMathMode(kind: "angleSum" | "pythag", on: boolean): void {
+    if (kind === "angleSum") this.angleSumLabels = on;
+    else this.pythagLabels = on;
+    this.updateLineLabelsAll();
+  }
+
+  /** Line-drawer ruler chip: while ON, the both-hands spread measures (the
+   *  ruler owns that gesture; scale may not arm under it). Returns the new
+   *  state so the chip reflects reality even if the engine re-arms around it. */
+  toggleRuler(): boolean {
+    this.rulerOn = !this.rulerOn;
+    if (this.rulerOn && this.twoHandScaling) this.endTwoHandScale(true);
+    if (this.rulerOn) {
+      // A span set before arming must still calibrate on the next pinch.
+      this.rulerCalibrating = this.rulerSpanCm > 0;
+    } else {
+      this.rulerCalibrating = false;
+      if (this.rulerLabel) this.rulerLabel.visible = false;
+    }
+    return this.rulerOn;
+  }
+
+  /** Student enters their real hand span (cm) — next both-hands pinch arms
+   *  the conversion factor from that sample's projected metres. */
+  setRulerSpanCm(cm: number): void {
+    this.rulerSpanCm = cm;
+    this.rulerCalibrating = cm > 0 && this.rulerOn;
+  }
+
+  private updateLineLabelsAll(): void {
+    this.polylines.forEach((L) => this.updateLine(L));
   }
 
   clearLines(): void {
@@ -1179,7 +1383,9 @@ export class HandLabEngine {
     }
     this.clearAll();
     this.clearLines();
-    this.spawnScale = [1, 1, 1];
+    // spawnScale is deliberately kept: imported objects carry their own
+    // scale, and resetting it only shrank solids placed afterwards while the
+    // dimension sliders still showed the values it had just discarded.
     for (const o of data.objects) {
       this.placeAt(
         new THREE.Vector3(o.p[0], o.p[1], o.p[2]),
@@ -1212,6 +1418,89 @@ export class HandLabEngine {
       this.toast("scene file is not valid JSON");
       return false;
     }
+  }
+
+  /* ---------- ghost scene overlay ---------- */
+
+  /**
+   * Render a target scene (same JSON format as scene export) as a
+   * translucent overlay. Unlike importScene, nothing in the live scene is
+   * touched: ghost meshes live in their own group, never enter
+   * spawnables/polylines, and are therefore invisible to picking,
+   * measurement, lesson checks, and scene export by construction.
+   * Returns false (with a toast) on invalid JSON or an unknown shape.
+   */
+  setGhostScene(text: string): boolean {
+    let data: SceneData;
+    try {
+      data = JSON.parse(text) as SceneData;
+    } catch {
+      this.toast("ghost scene is not valid JSON");
+      return false;
+    }
+    const bad = (): boolean => {
+      this.toast("ghost scene data invalid");
+      return false;
+    };
+    if (!data || data.version !== 1) return bad();
+    if (
+      !Array.isArray(data.objects) ||
+      !Array.isArray(data.chains) ||
+      data.objects.length > 500 ||
+      data.chains.length > 100
+    )
+      return bad();
+    for (const o of data.objects) {
+      if (
+        !o ||
+        !SHAPES.includes(o.s) ||
+        typeof o.c !== "string" ||
+        !isNum3(o.p) ||
+        !isNum3(o.r) ||
+        (o.k !== undefined && !isNum3(o.k))
+      )
+        return bad();
+    }
+    for (const ch of data.chains) {
+      if (!Array.isArray(ch) || ch.length > 200 || !ch.every(isNum3))
+        return bad();
+    }
+    this.clearGhostMeshes();
+    const clampScale = (v: number): number =>
+      Math.min(SCALE_MAX, Math.max(SCALE_MIN, v));
+    for (const o of data.objects) {
+      const m = new THREE.Mesh(this.geoFor(o.s), this.ghostObjectMat);
+      m.userData.shape = o.s;
+      m.position.set(o.p[0], o.p[1], o.p[2]);
+      m.rotation.set(o.r[0], o.r[1], o.r[2]);
+      if (o.k) m.scale.set(clampScale(o.k[0]), clampScale(o.k[1]), clampScale(o.k[2]));
+      m.renderOrder = 5;
+      this.ghostGroup.add(m);
+    }
+    for (const ch of data.chains) {
+      if (ch.length < 2) continue;
+      const geo = new THREE.BufferGeometry().setFromPoints(
+        ch.map((p) => new THREE.Vector3(p[0], p[1], p[2])),
+      );
+      this.ghostGeos.push(geo);
+      const line = new THREE.Line(geo, this.ghostLineMat);
+      line.renderOrder = 6;
+      this.ghostGroup.add(line);
+    }
+    this.toast(
+      `ghost loaded — ${data.objects.length} objects, ${data.chains.length} chains`,
+    );
+    return true;
+  }
+
+  clearGhost(): void {
+    this.clearGhostMeshes();
+  }
+
+  private clearGhostMeshes(): void {
+    this.ghostGroup.clear();
+    for (const geo of this.ghostGeos) geo.dispose();
+    this.ghostGeos.length = 0;
   }
 
   private static STORE_KEY = "handlab.scene.v1";
@@ -1271,53 +1560,122 @@ export class HandLabEngine {
     this.camStarting = true;
     const req = ++this.camRequest;
     const stale = (): boolean => req !== this.camRequest;
+    // The pipeline being replaced. Nothing touches it until the swap below,
+    // so a restart that fails before then keeps tracking on it.
+    const prevStream = this.stream;
     this.emitCam("loading");
     try {
-      const { FilesetResolver, HandLandmarker } = await withTimeout(
-        import("@mediapipe/tasks-vision"),
-        30000,
-        "vision module",
-      );
-      if (stale() || this.disposed) return;
-      const files = await withTimeout(
-        FilesetResolver.forVisionTasks(WASM_URL),
-        30000,
-        "wasm backend",
-      );
-      if (stale() || this.disposed) return;
-      const { landmarker: nextLandmarker, usedCpu } = await withTimeout(
-        createLandmarker(files, HandLandmarker),
-        30000,
-        "model load",
-      );
-      this.landmarkerUsedCpu = usedCpu;
-      if (stale() || this.disposed) {
-        try {
-          nextLandmarker.close();
-        } catch {
-          /* noop */
-        }
-        return;
-      }
-      const stream = await withTimeout(
-        navigator.mediaDevices.getUserMedia({
+      // Start webcam permission/hardware warm-up in parallel with MediaPipe WASM/model load.
+      // acquireCamera stops a stream that arrives after this request was
+      // cancelled, disposed or timed out — one nobody would consume.
+      const maxFps = this.isIPad ? 24 : 30;
+      const idealFps = this.isIPad ? 20 : 30;
+      const streamPromise = acquireCamera(
+        {
           video: {
             width: 640,
             height: 480,
             facingMode: "user",
-            frameRate: { max: 45 },
+            frameRate: { ideal: idealFps, max: maxFps },
           },
-        }),
-        30000,
-        "camera",
+        },
+        () => !stale() && !this.disposed,
       );
+      // Preferred path: the detector worker owns MediaPipe entirely, so
+      // inference never blocks the render loop. Created synchronously here so
+      // the model promise below can race it against the camera warm-up; any
+      // failure degrades silently to the inline main-thread path.
+      let nextTracker = this.trackerFactory?.() ?? null;
+      // Precompressed vendored payload when present (~13MB less cold).
+      const gz = await gzAssetsAvailable();
       if (stale() || this.disposed) {
-        stream.getTracks().forEach((t) => t.stop());
+        nextTracker?.dispose();
+        return;
+      }
+      const wasmUrl = gz ? WASM_GZ_URL : WASM_URL;
+      const modelUrl = gz ? MODEL_GZ_URL : MODEL_URL;
+      const modelPromise = (async () => {
+        if (nextTracker) {
+          try {
+            const started = await withTimeout(
+              nextTracker.start(wasmUrl, modelUrl),
+              30000,
+              "model load",
+            );
+            if (stale() || this.disposed) {
+              nextTracker.dispose();
+              nextTracker = null;
+              return null;
+            }
+            this.trackerUsedCpu = started.usedCpu;
+            return null;
+          } catch {
+            // the stale branch above may already have disposed + nulled it
+            nextTracker?.dispose();
+            nextTracker = null;
+            // fall through to the inline path
+          }
+        }
+        const { FilesetResolver, HandLandmarker } = await withTimeout(
+          import("@mediapipe/tasks-vision"),
+          30000,
+          "vision module",
+        );
+        if (stale() || this.disposed) return null;
+        const files = await withTimeout(
+          FilesetResolver.forVisionTasks(wasmUrl),
+          30000,
+          "wasm backend",
+        );
+        if (stale() || this.disposed) return null;
+        return withTimeout(
+          createLandmarker(files, HandLandmarker, modelUrl),
+          30000,
+          "model load",
+        );
+      })();
+      let nextLandmarker: HandLandmarker | null = null;
+      let usedCpu = false;
+      let stream: MediaStream | null = null;
+      const [modelRes, streamRes] = await Promise.allSettled([
+        modelPromise,
+        streamPromise,
+      ]);
+      if (modelRes.status === "fulfilled" && modelRes.value) {
+        nextLandmarker = modelRes.value.landmarker;
+        usedCpu = modelRes.value.usedCpu;
+      } else if (nextTracker) {
+        usedCpu = this.trackerUsedCpu;
+      }
+      if (streamRes.status === "fulfilled") stream = streamRes.value;
+      if (modelRes.status === "rejected" || streamRes.status === "rejected") {
+        stream?.getTracks().forEach((t) => t.stop());
         try {
-          nextLandmarker.close();
+          nextLandmarker?.close();
         } catch {
           /* noop */
         }
+        nextTracker?.dispose();
+        throw modelRes.status === "rejected"
+          ? modelRes.reason
+          : (streamRes as PromiseRejectedResult).reason;
+      }
+      // At least one model path (worker or inline) must have succeeded.
+      const modelReady = !!(nextLandmarker || nextTracker);
+      if (!modelReady) {
+        stream?.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      if (!stream) {
+        nextLandmarker?.close();
+        nextTracker?.dispose();
+        return;
+      }
+      this.landmarkerUsedCpu = usedCpu;
+      if (stale() || this.disposed) {
+        stream.getTracks().forEach((t) => t.stop());
+        nextLandmarker?.close();
+        nextTracker?.dispose();
         return;
       }
       // swap: tear down the previous pipeline before going live on the new one
@@ -1326,16 +1684,41 @@ export class HandLabEngine {
       } catch {
         /* noop */
       }
-      this.stream?.getTracks().forEach((t) => t.stop());
+      this.tracker?.dispose();
+      this.tracker = nextTracker;
+      if (this.tracker) {
+        this.tracker.onResult(this.onTrackerResult);
+        this.tracker.onError(this.onTrackerError);
+      }
+      this.bmpInFlight = false;
       this.landmarker = nextLandmarker;
       this.stream = stream;
+      // Retire the previous stream only now that the new one is installed.
+      prevStream?.getTracks().forEach((t) => t.stop());
       const video = this.opts.video;
       video.srcObject = stream;
       await video.play();
-      if (stale() || this.disposed) return;
+      if (stale() || this.disposed) {
+        // Superseded while the video was starting. The swap above already
+        // retired the previous pipeline, so there is nothing to keep: release
+        // this one too and hand input to the mouse (dispose() has already
+        // done so if the engine is gone).
+        if (!this.disposed && req + 1 === this.camRequest) {
+          this.cameraLost();
+          this.toast("model load cancelled");
+        }
+        return;
+      }
       this.camLive = true;
+      stream.getVideoTracks()[0]?.addEventListener("ended", this.onTrackEnded);
       // Background work: the depth model runs on setTimeout, which browsers do
-      // NOT throttle when a tab is hidden, so pause it explicitly.
+      // NOT throttle when a tab is hidden, so pause it explicitly. Drop the
+      // previous listener first: each restart used to add another one and
+      // overwrite the only reference to the last, so dispose() could remove
+      // just that one and leak the rest (and the whole engine with them).
+      if (this.onVisibility) {
+        document.removeEventListener("visibilitychange", this.onVisibility);
+      }
       this.onVisibility = () => {
         this.mono.setPaused(document.hidden);
       };
@@ -1354,37 +1737,28 @@ export class HandLabEngine {
       // Depth AI armed before the camera went live: start it now.
       if (this.depthOn && !this.disposed && req === this.camRequest) {
         this.attachDepthListener();
-        this.depthStatus = "loading depth model…";
-        this.emit();
+        // start() is a no-op for a provider that is already running (a
+        // restart), so only announce a load when nothing is live yet.
+        if (this.mono.status !== "live") {
+          this.depthStatus = "loading depth model…";
+          this.emit();
+        }
         void this.mono.start(video);
       }
     } catch (err) {
       if (stale()) return;
-      this.stream?.getTracks().forEach((t) => t.stop());
-      this.stream = null;
-      try { this.landmarker?.close(); } catch {}
-      this.landmarker = null;
       console.error(err);
       const msg = err instanceof Error ? err.message : String(err);
-      if (!this.camLive) {
-        // first start failed: reset input state, fall back to mouse
-        this.handActive = false;
-        this.pinchState = false;
-        this.pinchHeld = false;
-        this.grabbed = null;
-        this.grabbedHandle = null;
-        this.uiDownEl = null;
-        this.fistSince = 0;
-        this.fistFrames = 0;
-        this.anchor = null;
-        this.smoothZ = 0;
-        this.setText("t-model", "camera unavailable — mouse fallback");
-        this.emitCam("idle");
-        this.toast("camera/model failed: " + msg);
-      } else {
+      if (prevStream && this.stream === prevStream) {
+        // Restart failed before the swap: the previous stream and model were
+        // never touched, so tracking simply continues on them.
         this.toast("webcam restart failed, keeping previous stream: " + msg);
         this.emitCam("live");
+        return;
       }
+      // First start, or the swap already replaced the previous pipeline.
+      this.cameraLost();
+      this.toast("camera/model failed: " + msg);
     } finally {
       if (req === this.camRequest) this.camStarting = false;
     }
@@ -1401,6 +1775,56 @@ export class HandLabEngine {
     } else {
       this.emitCam("live");
     }
+  }
+
+  /** The camera is gone and nothing replaced it — a failed first start, a
+   *  restart that could not finish, or the track ending mid-session. Release
+   *  whatever is installed and hand input back to the mouse. */
+  private cameraLost(): void {
+    try {
+      this.landmarker?.close();
+    } catch {
+      /* noop */
+    }
+    this.landmarker = null;
+    this.tracker?.dispose();
+    this.tracker = null;
+    this.bmpInFlight = false;
+    const stream = this.stream;
+    this.stream = null;
+    stream?.getTracks().forEach((t) => t.stop());
+    if (this.opts.video.srcObject) this.opts.video.srcObject = null;
+    this.camLive = false;
+    this.handLost();
+    this.setText("t-model", "camera unavailable — mouse fallback");
+    this.emitCam("idle");
+  }
+
+  /** A live track ends on its own when the camera is unplugged, its hardware
+   *  privacy switch closes, or another app takes it. Nothing else polls for
+   *  that: without this the engine stays "live" on a frozen frame with the
+   *  last hand state latched — mouse input ignored, grabs never released. */
+  private onTrackEnded = (): void => {
+    if (this.disposed || !this.stream) return;
+    this.cameraLost();
+    this.toast("camera disconnected — click to restart");
+  };
+
+  /** Tracking is gone — the hand left, or the camera was released: drop
+   *  every gesture so nothing sticks, and re-anchor on the next appearance. */
+  private handLost(): void {
+    this.setHandUI(false);
+    this.anchor = null;
+    this.smoothZ = 0;
+    this.filtInit = false;
+    this.fistFrames = 0;
+    // The depth providers keep their own anchors: the palm baseline and
+    // the monocular z-score are measured against the distance the hand had
+    // when it was last seen. Re-acquiring the hand at a different distance
+    // would otherwise report a stale delta and lunge the cursor in Z.
+    // Same reset as recenter().
+    this.palm.reset();
+    this.mono.resetAnchor();
   }
 
   /* ================= internals ================= */
@@ -1587,35 +2011,51 @@ export class HandLabEngine {
       const k = Math.max(m.scale.x, m.scale.y, m.scale.z);
       m.userData.hr = this.hrFor(s) * k;
     }
+    for (const child of this.ghostGroup.children) {
+      const s = child.userData.shape as ShapeName | undefined;
+      if (s && (child as THREE.Mesh).isMesh) {
+        (child as THREE.Mesh).geometry = this.geoFor(s);
+      }
+    }
     this.shadowsDirty = true;
   }
 
   /** Cross-section slicing plane (Studio). Null axis disables it. */
   setClip(axis: ClipAxis, pos: number): void {
+    const wasActive = this.clipAxis !== null;
+    const isActive = axis !== null;
     this.clipAxis = axis;
     this.clipPos = Number.isFinite(pos) ? Math.min(3, Math.max(-3, pos)) : 0;
     const planes = this.clipPlanesList();
-    Object.values(this.matCache).forEach((m) => {
-      m.clippingPlanes = planes;
-      m.needsUpdate = true;
-    });
-    if (this.clipHelper) {
-      this.scene.remove(this.clipHelper);
-      this.clipHelper.geometry.dispose();
-      (this.clipHelper.material as THREE.Material).dispose();
-      this.clipHelper = null;
+    // Only recompile shaders when toggling clipping on/off; moving the plane
+    // mutates the shared THREE.Plane normal/constant uniform in place.
+    if (wasActive !== isActive) {
+      Object.values(this.matCache).forEach((m) => {
+        m.clippingPlanes = planes;
+        m.needsUpdate = true;
+      });
     }
-    if (!axis) return;
-    const helper = new THREE.Mesh(
-      new THREE.PlaneGeometry(9, 9),
-      new THREE.MeshBasicMaterial({
-        color: 0x0ea5e9,
-        transparent: true,
-        opacity: 0.12,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      }),
-    );
+    if (!axis) {
+      if (this.clipHelper) this.clipHelper.visible = false;
+      return;
+    }
+    if (!this.clipHelper) {
+      this.clipHelper = new THREE.Mesh(
+        new THREE.PlaneGeometry(9, 9),
+        new THREE.MeshBasicMaterial({
+          color: 0x0ea5e9,
+          transparent: true,
+          opacity: 0.12,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      this.scene.add(this.clipHelper);
+    }
+    const helper = this.clipHelper;
+    helper.visible = true;
+    helper.position.set(0, 0, 0);
+    helper.rotation.set(0, 0, 0);
     if (axis === "x") {
       helper.rotation.y = Math.PI / 2;
       helper.position.x = this.clipPos;
@@ -1625,8 +2065,6 @@ export class HandLabEngine {
     } else {
       helper.position.z = this.clipPos;
     }
-    this.clipHelper = helper;
-    this.scene.add(helper);
   }
 
   private hrFor(s: ShapeName): number {
@@ -1722,8 +2160,8 @@ export class HandLabEngine {
     const quick =
       performance.now() - this.pinchStartT < 380 && !this.pinchMoved;
     this.pinchHeld = false;
-    (this.core.material as THREE.MeshBasicMaterial).color.setHex(0x016A71);
-    (this.ring.material as THREE.MeshBasicMaterial).color.setHex(0x016A71);
+    (this.core.material as THREE.MeshBasicMaterial).color.setHex(this.cursorRest);
+    (this.ring.material as THREE.MeshBasicMaterial).color.setHex(this.cursorRest);
     if (this.grabbed && !quick) {
       this.grabbed = null;
     }
@@ -1732,7 +2170,12 @@ export class HandLabEngine {
       this.rebuildJunctions();
     } else if (quick) {
       if (!this.pressUIAtCursor(false)) {
-        if (this.grabbedHandle) {
+        // In line mode a tap is always a line tap. The vertex grab above only
+        // decides what a drag moves: letting it swallow the tap made the
+        // documented "tap the first point again to close" unreachable (a tap
+        // moves < the snap radius, so placeLinePoint could never land on a
+        // vertex), and the fallback engine never had that restriction.
+        if (this.grabbedHandle && !this.lineMode) {
           /* tapped a vertex — nothing to place */
         } else if (this.shiftAtDown) {
           // Shift+tap forces shape creation even in line mode.
@@ -1876,6 +2319,64 @@ export class HandLabEngine {
     }
   }
 
+  /* ---------- two-hand pinch ruler ---------- */
+
+  /** Both-pinch measuring: project each hand's pinch midpoint onto the
+   *  camera plane through the live cursor target (mouse-fallback pattern)
+   *  and float the distance label at the midpoint. */
+  private updateRulerLabel(
+    main: NormalizedLandmark[],
+    other: NormalizedLandmark[],
+  ): void {
+    const aNdc = ndcFromLandmark(
+      (main[4].x + main[8].x) / 2,
+      (main[4].y + main[8].y) / 2,
+    );
+    const bNdc = ndcFromLandmark(
+      (other[4].x + other[8].x) / 2,
+      (other[4].y + other[8].y) / 2,
+    );
+    this.ndc.set(aNdc.x, aNdc.y);
+    this.ray.setFromCamera(this.ndc, this.camera);
+    this.camera.getWorldDirection(this._v1);
+    this.camPlane.setFromNormalAndCoplanarPoint(
+      this._v1.negate(),
+      this.target,
+    );
+    if (!this.ray.ray.intersectPlane(this.camPlane, this.rulerA)) {
+      if (this.rulerLabel) this.rulerLabel.visible = false;
+      return;
+    }
+    this.ndc.set(bNdc.x, bNdc.y);
+    this.ray.setFromCamera(this.ndc, this.camera);
+    if (!this.ray.ray.intersectPlane(this.camPlane, this._v2)) {
+      if (this.rulerLabel) this.rulerLabel.visible = false;
+      return;
+    }
+    const aMeters = this.rulerA.distanceTo(this._v2);
+    if (this.rulerCalibrating) {
+      // First both-pinch frame after arming: this spread IS the student's
+      // measured span. Commit whatever cmPerMeterFor returns — its own
+      // 0.02 m floor already rejects degenerate samples.
+      this.rulerSpanMeters = aMeters;
+      this.rulerCmPerMeter = cmPerMeterFor(this.rulerSpanCm, aMeters);
+      this.rulerCalibrating = false;
+    }
+    this.ensureRulerLabel();
+    const label = this.rulerLabel;
+    if (!label) return;
+    label.position.copy(this.rulerA).add(this._v2).multiplyScalar(0.5);
+    label.position.y += 0.05;
+    label.userData.set(rulerText(aMeters, this.rulerCmPerMeter));
+    label.visible = true;
+  }
+
+  private ensureRulerLabel(): void {
+    if (this.rulerLabel) return;
+    this.rulerLabel = makeLabel("#86efac");
+    this.rulerGroup.add(this.rulerLabel);
+  }
+
   /* ---------- fist = right-click/delete ---------- */
 
   private onFistHold(): void {
@@ -1919,9 +2420,11 @@ export class HandLabEngine {
     const el = document.elementFromPoint(x, y);
     const hit = el?.closest?.("button,input") as HTMLElement | null;
     const cursor2d = this.opts.cursor2d;
-    cursor2d.style.display = "block";
-    cursor2d.style.left = x + "px";
-    cursor2d.style.top = y + "px";
+    if (!this.lastCur2dVis) {
+      this.lastCur2dVis = true;
+      cursor2d.style.display = "block";
+    }
+    cursor2d.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -50%)`;
     if (down && hit) {
       this.uiDownEl = hit;
       return true;
@@ -1952,7 +2455,7 @@ export class HandLabEngine {
     if (this.ray.ray.intersectPlane(this.camPlane, this._v2)) {
       this.target.copy(this._v2).clamp(this.LIM_MIN, this.LIM_MAX);
     }
-    if (this.mouseDown && this.grabbed) this.onPinchMove();
+    if (this.mouseDown && (this.grabbed || this.grabbedHandle)) this.onPinchMove();
   };
 
   // Zoom disabled: camera stays fixed — wheel does nothing.
@@ -2034,7 +2537,7 @@ export class HandLabEngine {
       L.handles.push(h);
     });
     for (let i = 1; i < n - 1; i++) {
-      const lab = makeLabel("#7cf7ff");
+      const lab = makeLabel("#fcfcf9");
       L.group.add(lab);
       L.angLabels.push({ sp: lab, i });
       L.labels.push(lab);
@@ -2070,7 +2573,7 @@ export class HandLabEngine {
     const closed = this.isClosed(L);
     const total = polyTotal(L.pts, closed);
     if (!L.sumLabel) {
-      L.sumLabel = makeLabel(closed ? "#8affc1" : "#ffd76a");
+      L.sumLabel = makeLabel(closed ? "#86efac" : "#fde68a");
       L.sumLabel.scale.set(1.9, 0.95, 1);
       L.group.add(L.sumLabel);
     }
@@ -2086,13 +2589,25 @@ export class HandLabEngine {
           ? L.pts.slice(0, -1)
           : L.pts;
       const { area } = newellArea(loop);
-      L.sumLabel.userData.set(
-        `L ${total.toFixed(2)}m · A ${area.toFixed(2)}m²`,
-      );
+      let text = `L ${total.toFixed(2)}m · A ${area.toFixed(2)}m²`;
+      // chip-toggled teaching extension: (n−2)·180° comparison on the
+      // collapsed loop — interiorAnglesDeg covers the wrap-around vertices
+      // that angLabels can't. Allocates only while the chip is ON.
+      if (this.angleSumLabels && loop.length >= 3) {
+        const angles = interiorAnglesDeg(
+          loop.map((p) => [p.x, p.y, p.z] as Pt),
+          true,
+        );
+        text += ` · ${angleSumText(sumDegrees(angles), loop.length)}`;
+      }
+      L.sumLabel.userData.set(text);
     } else {
-      L.sumLabel.userData.set(
-        `L ${total.toFixed(2)}m · ${L.pts.length - 1} seg`,
-      );
+      let text = `L ${total.toFixed(2)}m · ${L.pts.length - 1} seg`;
+      if (this.pythagLabels && L.pts.length === 3) {
+        const triple = pythagorasOf(L.pts.map((p) => [p.x, p.y, p.z] as Pt));
+        if (triple) text += ` · ${pythagText(triple)}`;
+      }
+      L.sumLabel.userData.set(text);
     }
   }
 
@@ -2134,11 +2649,17 @@ export class HandLabEngine {
             ),
           );
       }
+      const pts: [number, number, number][] = L.pts.map(
+        (p) => [p.x, p.y, p.z] as [number, number, number],
+      );
+      // (n−2)·180° comparison basis for closed loops; pure triple data for
+      // open 3-point chains. Both feed the React measure panel via onMath.
+      const angleSum =
+        closed && angles.length > 0 ? angles.reduce((s, a) => s + a, 0) : null;
+      const pythag = !closed ? pythagorasOf(pts) : null;
       return {
         id,
-        pts: L.pts.map(
-          (p) => [p.x, p.y, p.z] as [number, number, number],
-        ),
+        pts,
         segs: Math.max(L.pts.length - 1, 0),
         total,
         closed,
@@ -2149,6 +2670,8 @@ export class HandLabEngine {
         angles,
         minAngle: angles.length ? Math.min(...angles) : null,
         maxAngle: angles.length ? Math.max(...angles) : null,
+        angleSum,
+        pythag,
       };
     });
   }
@@ -2176,7 +2699,7 @@ export class HandLabEngine {
         const deg = THREE.MathUtils.radToDeg(
           Math.acos(THREE.MathUtils.clamp(d1.dot(d2), -1, 1)),
         );
-        const lab = makeLabel("#ff9de2");
+        const lab = makeLabel("#fde68a");
         lab.userData.set(deg.toFixed(0) + "°");
         lab.position.copy(A.p).lerp(B.p, 0.5);
         lab.position.y += 0.44;
@@ -2326,6 +2849,7 @@ export class HandLabEngine {
   /* ---------- keyboard ---------- */
 
   private onKeyDown = (e: KeyboardEvent): void => {
+    if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
     const target = e.target as HTMLElement | null;
     if (
       target &&
@@ -2333,6 +2857,13 @@ export class HandLabEngine {
         target.tagName === "TEXTAREA" ||
         target.isContentEditable)
     ) {
+      return;
+    }
+    if (e.shiftKey && e.code.startsWith("Digit")) {
+      // Shift+1..5 reach the 11th..15th palette shapes, which `1–0` cannot
+      // select. Shift+6..9 fall through the SHAPES.length guard.
+      const i = 9 + +e.code.slice(5);
+      if (i > 9 && i < SHAPES.length) this.setShape(SHAPES[i]);
       return;
     }
     if (
@@ -2396,46 +2927,100 @@ export class HandLabEngine {
     this.frames++;
     if (now - this.fT > 1000) {
       this.setText("t-fps", this.frames + " fps");
+      this.setText(
+        "t-detect",
+        this.detectN
+          ? (this.detectAccum / this.detectN).toFixed(1) + " ms"
+          : "— ms",
+      );
       this.frames = 0;
       this.fT = now;
+      this.detectAccum = 0;
+      this.detectN = 0;
     }
     const video = this.opts.video;
     if (
-      !this.landmarker ||
+      (!this.landmarker && !this.tracker) ||
       video.readyState < 2 ||
       video.currentTime === this.lastVideoT ||
       !shouldDetect(now, this.lastDetectAt)
     )
       return;
+    if (this.tracker) {
+      // Worker path: inference runs off the main thread. Submit the newest
+      // frame as a transferable ImageBitmap; results land in onTrackerResult.
+      // One bitmap in flight = a slow worker skips frames instead of lagging.
+      if (this.bmpInFlight) return;
+      // Stamp the rate limiter only when a frame is really submitted: a frame
+      // skipped because the worker is still busy must not consume the detection
+      // window, or every skipped frame postpones the next detection and the
+      // effective detect rate roughly halves.
+      this.lastVideoT = video.currentTime;
+      this.lastDetectAt = now;
+      this.bmpInFlight = true;
+      let bmp: ImageBitmap | null = null;
+      void createImageBitmap(video)
+        .then((b) => {
+          bmp = b;
+          // The tracker can be disposed/swapped while the bitmap decodes;
+          // submitting to a dead tracker (or leaking the bitmap) would wedge
+          // bmpInFlight forever.
+          if (this.disposed || !this.tracker) {
+            b.close();
+            this.bmpInFlight = false;
+            return;
+          }
+          this.tracker.submit(b, now);
+        })
+        .catch(() => {
+          // submit() itself can throw (e.g. DataCloneError) — the bitmap has
+          // to be released or every failure leaks GPU memory.
+          bmp?.close();
+          this.bmpInFlight = false;
+        });
+      return;
+    }
+    // Inline path: the landmarker runs on this thread, so this frame is
+    // detected right away — stamp the rate limiter here.
     this.lastVideoT = video.currentTime;
     this.lastDetectAt = now;
     let res: {
       landmarks?: NormalizedLandmark[][];
       handednesses?: { categoryName?: string }[][];
     };
+    const inferT0 = performance.now();
     try {
-      res = this.landmarker.detectForVideo(video, now) as unknown as typeof res;
+      res = this.landmarker!.detectForVideo(video, now) as unknown as typeof res;
     } catch {
       return;
     }
-    const hands = res.landmarks ?? [];
+    const inferMs = performance.now() - inferT0;
+    perf.detect.push(inferMs, performance.now());
+    this.detectAccum += inferMs;
+    this.detectN++;
+    this.processHands(res.landmarks ?? [], res.handednesses);
+  };
+
+  /**
+   * Shared tail of both detection paths (inline + worker): skeleton preview,
+   * loss hysteresis, gesture processing. hysteresis counts consecutive
+   * no-hand results, so it behaves identically whichever path feeds it.
+   */
+  private processHands(
+    hands: NormalizedLandmark[][],
+    handednesses?: { categoryName?: string }[][],
+  ): void {
     this.queueSkel(hands);
     if (!hands.length) {
       // hysteresis: tolerate a few dropped frames before declaring loss
-      if (++this.lostFrames >= 4) {
-        this.setHandUI(false);
-        this.anchor = null; // re-anchor on next appearance
-        this.smoothZ = 0;
-        this.filtInit = false;
-        this.fistFrames = 0;
-      }
+      if (++this.lostFrames >= 4) this.handLost();
       return;
     }
     this.lostFrames = 0;
     this.handActive = true;
     this.setHandUI(true, hands.length);
-    this.drive(hands, res.handednesses);
-  };
+    this.drive(hands, handednesses);
+  }
 
   /**
    * Defer the skeleton redraw out of the detection frame.
@@ -2457,25 +3042,27 @@ export class HandLabEngine {
 
   private drawSkel(all: NormalizedLandmark[][] | undefined, pinched = false): void {
     if (!this.sctx) return;
-    // 21 landmarks x N hands. Rounding to ~2px on a 248x140 preview is below
-    // perceptual threshold, so this skips most redraws while the hand is still
-    // or moving slowly.
-    const sig = (all || [])
-      .map((lm) =>
-        lm
-          .map((p) => `${Math.round(p.x * 124)},${Math.round(p.y * 70)}`)
-          .join(";"),
-      )
-      .join("|");
-    if (sig === this.lastSkelSig) return;
-    this.lastSkelSig = sig;
+    // 21 landmarks x N hands. Numeric FNV-1a hash of quantized coordinates
+    // (~2px on a 248x140 preview) skips redraws with zero string allocations.
+    let h = pinched ? 0x811c9dc5 : 0x01000193;
+    if (all) {
+      for (let hi = 0; hi < all.length; hi++) {
+        const lm = all[hi];
+        h = Math.imul(h ^ (hi + 1), 0x01000193);
+        for (let i = 0; i < lm.length; i++) {
+          const p = lm[i];
+          const qx = (p.x * 124 + 0.5) | 0;
+          const qy = (p.y * 70 + 0.5) | 0;
+          h = Math.imul(h ^ ((qx << 10) ^ qy), 0x01000193);
+        }
+      }
+    }
+    if (h === this.lastSkelHash) return;
+    this.lastSkelHash = h;
     const g = this.sctx;
     const canvas = this.opts.skel;
-    // Match the overlay to the displayed video box: the canvas is absolutely
-    // positioned over #cam (inset:0, 100%x100%), so use its CSS size, not the
-    // hardcoded 248x140. Sync the backing store for crisp lines on hidpi.
-    const W = canvas.clientWidth || 248;
-    const H = canvas.clientHeight || 140;
+    const W = this.skelW || 248;
+    const H = this.skelH || 140;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const needW = Math.max(1, Math.round(W * dpr));
     const needH = Math.max(1, Math.round(H * dpr));
@@ -2502,10 +3089,16 @@ export class HandLabEngine {
       vw > 0 && vh > 0 ? W - (nx * vw * s - cropX) : (1 - nx) * W;
     const mapY = (ny: number): number =>
       vw > 0 && vh > 0 ? ny * vh * s - cropY : ny * H;
+    const accentNum = sceneThemeNow().cursor;
+    const ar = (accentNum >> 16) & 255;
+    const ag = (accentNum >> 8) & 255;
+    const ab = accentNum & 255;
+    const accentStroke = `rgba(${ar},${ag},${ab},.92)`;
+    const accentJoint = `rgb(${Math.min(255, ar + 45)},${Math.min(255, ag + 45)},${Math.min(255, ab + 45)})`;
     (all || []).forEach((lm) => {
       g.strokeStyle = pinched
         ? "rgba(61,220,132,.95)"
-        : "rgba(77,163,255,.9)";
+        : accentStroke;
       g.lineWidth = 1.4;
       g.beginPath();
       EDGES.forEach(([a, b]) => {
@@ -2513,7 +3106,7 @@ export class HandLabEngine {
         g.lineTo(mapX(lm[b].x), mapY(lm[b].y));
       });
       g.stroke();
-      g.fillStyle = pinched ? "#3ddc84" : "#9cc6ff";
+      g.fillStyle = pinched ? "#3ddc84" : accentJoint;
       lm.forEach((p, i) => {
         if (i === 0 || i === 4 || i === 8 || i === 12 || i === 16 || i === 20) {
           g.beginPath();
@@ -2525,10 +3118,14 @@ export class HandLabEngine {
   }
 
   private setHandUI(on: boolean, n = 0): void {
-    this.opts.hud["d-hand"].className = "dot " + (on ? "on" : "off");
-    this.opts.hud["t-hand"].textContent = on
-      ? `${n} hand${n > 1 ? "s" : ""}`
-      : "none";
+    if (this.lastHandOn !== on || (on && this.lastHandCount !== n)) {
+      this.lastHandOn = on;
+      this.lastHandCount = n;
+      this.opts.hud["d-hand"].className = "dot " + (on ? "on" : "off");
+      this.opts.hud["t-hand"].textContent = on
+        ? `${n} hand${n > 1 ? "s" : ""}`
+        : "none";
+    }
     if (!on) {
       // tracking lost: release all gesture state so nothing sticks,
       // and report waiting instead of a stale pinch state
@@ -2536,6 +3133,8 @@ export class HandLabEngine {
       this.pinchState = false;
       this.pinchState2 = false;
       this.endTwoHandScale(true);
+      // ruler measurement is lost with the hands — never leave a stuck label
+      if (this.rulerLabel) this.rulerLabel.visible = false;
       this.scaleFactor = 1;
       this.pinchHeld = false;
       this.grabbed = null;
@@ -2547,7 +3146,10 @@ export class HandLabEngine {
       this.fistSince = 0;
       this.fistFrames = 0;
       this.anchor = null;
-      this.opts.cursor2d.style.display = "none";
+      if (this.lastCur2dVis) {
+        this.lastCur2dVis = false;
+        this.opts.cursor2d.style.display = "none";
+      }
       this.setText("t-pinch", "waiting");
     }
   }
@@ -2614,7 +3216,18 @@ export class HandLabEngine {
       if (this.pinchState2 && this.twoHandScaling) this.endTwoHandScale();
       this.pinchState2 = false;
     }
-    const bothHeld = !!(other && this.pinchState && this.pinchState2);
+    // `this.pinchState` still holds the PREVIOUS frame's value here (the
+    // pinch block below updates it), so a two-hand pinch landing on this frame
+    // would still let the second-hand depth slider override the target for one
+    // frame. Derive the main-hand pinch from this frame's ratio so the
+    // two-hand scale gesture wins immediately.
+    const mainPd = dist(main[4], main[8]);
+    const mainRatio = mainPd / size;
+    const mainFarGate = size > 0.035;
+    const mainPinching = this.pinchState
+      ? !(mainRatio > 0.42 || !mainFarGate)
+      : mainFarGate && mainRatio < 0.32;
+    const bothHeld = !!(other && mainPinching && this.pinchState2);
 
     // CAMERA-RELATIVE control: displacement from the anchored hand pose,
     // projected onto the camera's own right / up / view axes.
@@ -2640,9 +3253,13 @@ export class HandLabEngine {
     const palmS = this.palm.sample();
     let dzRaw = palmS ? palmS.dzMeters : 0;
     if (this.depthOn) dzRaw = fuseDepth(dzRaw, this.mono.sample(tipX, tipY));
-    // rate-limit depth so a lurch toward the camera can't teleport the cursor
-    const dzDelta = THREE.MathUtils.clamp(dzRaw - this.smoothZ, -0.6, 0.6);
-    this.smoothZ += dzDelta * 0.35;
+    // Fast responsive depth smoothing while preventing sudden teleports.
+    // The per-frame cap is a fraction of the usable range (1.1 of the old
+    // ±9 clamp), so retuning the gains changes how far the cursor travels,
+    // not how fast it gets there.
+    const dzStep = DEPTH_RANGE * 0.122;
+    const dzDelta = THREE.MathUtils.clamp(dzRaw - this.smoothZ, -dzStep, dzStep);
+    this.smoothZ += dzDelta * 0.52;
     this.target
       .copy(this.anchor.base)
       .addScaledVector(this._camR, dx)
@@ -2657,16 +3274,17 @@ export class HandLabEngine {
         .copy(this.anchor.base)
         .addScaledVector(this._camR, dx)
         .addScaledVector(this._camU, dy)
-        .addScaledVector(this._camF, (0.5 - fOy) * 8);
+        // the hand's height spans the full 0..1 frame -> the full range
+        .addScaledVector(this._camF, (0.5 - fOy) * 2 * DEPTH_RANGE);
       // Zoom disabled: two-hand spread no longer moves the camera.
     }
     this.target.clamp(this.LIM_MIN, this.LIM_MAX);
 
     // pinch: thumb-index distance NORMALIZED by palm size, with hysteresis.
     // Survives near/far hands where absolute thresholds fail.
-    const pd = dist(main[4], main[8]);
-    const ratio = pd / size;
-    const farGate = size > 0.035;
+    // (mainRatio / mainFarGate were computed above for bothHeld.)
+    const ratio = mainRatio;
+    const farGate = mainFarGate;
     if (!this.pinchState && farGate && ratio < 0.32) {
       this.pinchState = true;
       this.shiftAtDown = false; // hand taps never carry the mouse Shift modifier
@@ -2677,22 +3295,31 @@ export class HandLabEngine {
     }
     const bothPinched = !!(other && this.pinchState && this.pinchState2);
     if (bothPinched && other) {
-      this.updateTwoHandScale(main, other);
-      // While scaling, the single-hand drag path stays frozen (see
-      // onPinchMove early-return + tick guard) so spread maps to size only.
-      if (!this.twoHandScaling && this.pinchState) this.onPinchMove();
+      if (this.rulerOn) {
+        // Ruler owns the two-hand gesture while armed — measure, never scale;
+        // the single-hand drag path stays frozen exactly as while scaling.
+        this.updateRulerLabel(main, other);
+        if (this.twoHandScaling) this.endTwoHandScale(true);
+      } else {
+        this.updateTwoHandScale(main, other);
+        // While scaling, the single-hand drag path stays frozen (see
+        // onPinchMove early-return + tick guard) so spread maps to size only.
+        if (!this.twoHandScaling && this.pinchState) this.onPinchMove();
+      }
     } else {
+      // ruler armed but hands not both pinched → hide the label (also no
+      // per-frame work at all while this.rulerOn is false)
+      if (this.rulerOn && this.rulerLabel) this.rulerLabel.visible = false;
       if (this.twoHandScaling) this.endTwoHandScale();
       if (this.pinchState) this.onPinchMove();
     }
 
     // fist: no fingers extended — require 3 stable frames before arming the timer
-    const open = [
-      extended(main, 8, 6),
-      extended(main, 12, 10),
-      extended(main, 16, 14),
-      extended(main, 20, 18),
-    ].filter(Boolean).length;
+    const open =
+      (extended(main, 8, 6) ? 1 : 0) +
+      (extended(main, 12, 10) ? 1 : 0) +
+      (extended(main, 16, 14) ? 1 : 0) +
+      (extended(main, 20, 18) ? 1 : 0);
     const thumbOpen = D(main[4], main[0]) > D(main[3], main[0]) * 1.25;
     const isFist = open === 0 && !thumbOpen;
     this.fistFrames = isFist ? this.fistFrames + 1 : 0;
@@ -2730,34 +3357,64 @@ export class HandLabEngine {
       this.wasHidden = true;
       return;
     }
-    if (this.wasHidden) {
-      // Drain the elapsed time accrued while hidden. Without this the first
-      // visible frame reports a 50ms dt (the clamp ceiling), which poisons the
-      // frame-time EMA and can trigger a spurious pixel-ratio step-down.
+    const nowMs = performance.now();
+    if (this.wasHidden || this.lastFrameMs === 0) {
+      // Drain the elapsed time accrued while hidden (or on first frame).
       this.wasHidden = false;
-      this.clock.getDelta();
+      this.lastFrameMs = nowMs;
       this.emaDt = 16;
     }
-    const dt = Math.min(this.clock.getDelta(), 0.05);
-    const t = this.clock.elapsedTime;
-    this.cursor.position.lerp(
-      this.target,
-      1 - Math.pow(0.0015, dt),
-    ); // smooth follow
+    // Record the raw frame delta before the clamp: the clamp exists to
+    // protect the animation EMA, while perf.render must see real jank.
+    const rawDtMs = Math.max(0, nowMs - this.lastFrameMs);
+    this.lastFrameMs = nowMs;
+    perf.render.push(rawDtMs, nowMs);
+    const dt = Math.min(rawDtMs / 1000, 0.05);
+    this.elapsedSec += dt;
+    const t = this.elapsedSec;
+    if (this.reducedMotion) {
+      // Follow input exactly (no trailing lerp); the decorative ring spin and
+      // z-axis pulse below are skipped instead.
+      this.cursor.position.copy(this.target);
+    } else {
+      this.cursor.position.lerp(
+        this.target,
+        1 - Math.pow(0.0015, dt),
+      ); // smooth follow
+    }
+    // lookAt() rebuilds the quaternion, so the decorative spin must come
+    // after it — otherwise lookAt overwrites the rotation every frame.
     this.ring.lookAt(this.camera.position);
-    this.ring.rotation.z += dt * 1.2;
-    this.zAxis.scale.y = 1 + Math.sin(t * 3) * 0.15;
-    const p = this.dropLine.geometry.attributes.position as THREE.BufferAttribute;
-    p.setXYZ(0, this.cursor.position.x, this.cursor.position.y, this.cursor.position.z);
-    p.setXYZ(1, this.cursor.position.x, -2.6, this.cursor.position.z);
-    p.needsUpdate = true;
-    this.dropLine.computeLineDistances();
+    if (!this.reducedMotion) {
+      this.ring.rotation.z += dt * 1.2;
+      this.zAxis.scale.y = 1 + Math.sin(t * 3) * 0.15;
+    }
+    const cx = this.cursor.position.x;
+    const cy = this.cursor.position.y;
+    const cz = this.cursor.position.z;
+    if (
+      Math.abs(cx - this.lastDropX) > 1e-5 ||
+      Math.abs(cy - this.lastDropY) > 1e-5 ||
+      Math.abs(cz - this.lastDropZ) > 1e-5
+    ) {
+      this.lastDropX = cx;
+      this.lastDropY = cy;
+      this.lastDropZ = cz;
+      const p = this.dropLine.geometry.attributes.position as THREE.BufferAttribute;
+      p.setXYZ(0, cx, cy, cz);
+      p.setXYZ(1, cx, -2.6, cz);
+      p.needsUpdate = true;
+      this.dropLine.computeLineDistances();
+    }
 
     // cursor tint: green = pinching, amber = line mode, themed = normal
     const cc = this.pinchHeld ? this.cursorPinch : this.lineMode ? this.cursorLine : this.cursorRest;
-    (this.core.material as THREE.MeshBasicMaterial).color.setHex(cc);
-    (this.ring.material as THREE.MeshBasicMaterial).color.setHex(cc);
-    this.glow.color.setHex(cc);
+    if (cc !== this.lastCursorHex) {
+      this.lastCursorHex = cc;
+      (this.core.material as THREE.MeshBasicMaterial).color.setHex(cc);
+      (this.ring.material as THREE.MeshBasicMaterial).color.setHex(cc);
+      this.glow.color.setHex(cc);
+    }
 
     // line-mode previews: rubber band + snap ring. The ring shows whenever
     // the cursor is near a snappable point or line — even before the chain
@@ -2819,10 +3476,18 @@ export class HandLabEngine {
     if (this.handActive) {
       const s = this.screenOf(this.cursor.position);
       const c2d = this.opts.cursor2d;
-      c2d.style.display = s.behind ? "none" : "block";
-      c2d.style.left = s.x + "px";
-      c2d.style.top = s.y + "px";
-      const cb = this.pinchState ? "#3ddc84" : "#016A71";
+      const vis = !s.behind;
+      if (vis !== this.lastCur2dVis) {
+        this.lastCur2dVis = vis;
+        c2d.style.display = vis ? "block" : "none";
+      }
+      if (vis) {
+        c2d.style.transform = `translate3d(${s.x.toFixed(1)}px, ${s.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
+      }
+      // Follow the active theme + colour scheme like the 3D ring: themed
+      // rest colour, theme-aware pinch green. No hardcoded hex.
+      const cc2d = this.pinchState ? this.cursorPinch : this.cursorRest;
+      const cb = "#" + cc2d.toString(16).padStart(6, "0");
       if (cb !== this.lastCur2dBorder) {
         this.lastCur2dBorder = cb;
         c2d.style.borderColor = cb;

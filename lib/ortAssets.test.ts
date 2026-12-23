@@ -1,7 +1,9 @@
-import { existsSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { ORT_WASM_PATHS } from "./depth/monocular";
+import { ORT_WASM_GZ_PATHS, ORT_WASM_PATHS } from "./depth/monocular";
 import nextConfig from "../next.config";
 
 const publicDir = join(process.cwd(), "public");
@@ -30,6 +32,38 @@ describe("vendored ONNX Runtime wasm", () => {
       expect(statSync(file).size).toBeGreaterThan(1024);
     });
   }
+
+  it("offers a precompressed runtime that decodes to the same bytes", () => {
+    // The runtime is 25MB raw and ~6MB gzipped. The browser decodes the
+    // gzip transparently (Content-Encoding: gzip on /ort/gz/*), so the
+    // generated sibling must decompress to exactly the vendored binary —
+    // otherwise ORT would silently run different bytes than the pinned one.
+    expect(ORT_WASM_GZ_PATHS.wasm.startsWith("/ort/gz/")).toBe(true);
+    const gzFile = join(publicDir, ORT_WASM_GZ_PATHS.wasm.replace(/^\//, ""));
+    const rawFile = join(publicDir, ORT_WASM_PATHS.wasm.replace(/^\//, ""));
+    if (!existsSync(gzFile)) return; // not generated yet (prebuild not run)
+    const gz = readFileSync(gzFile);
+    const raw = readFileSync(rawFile);
+    expect(gz.byteLength).toBeLessThan(raw.byteLength);
+    // Compare digests, not the buffers themselves: a deep equality check on
+    // 25MB of bytes is far too slow for a unit test.
+    const sha = (buf: Buffer): string =>
+      createHash("sha256").update(buf).digest("hex");
+    expect(sha(gunzipSync(gz))).toBe(sha(raw));
+  });
+
+  it("serves the precompressed runtime with Content-Encoding: gzip", async () => {
+    const rules = (await nextConfig.headers?.()) as {
+      source: string;
+      headers: { key: string; value: string }[];
+    }[];
+    const rule = rules.find((r) => r.source === "/ort/gz/:path*");
+    expect(rule, "missing /ort/gz/:path* rule").toBeDefined();
+    const enc = rule!.headers.find((h) => h.key === "Content-Encoding");
+    expect(enc?.value).toBe("gzip");
+    const cache = rule!.headers.find((h) => h.key === "Cache-Control");
+    expect(cache?.value).toBe("public, max-age=31536000, immutable");
+  });
 
   it("is cached immutably for a year", async () => {
     const rules = (await nextConfig.headers?.()) as {

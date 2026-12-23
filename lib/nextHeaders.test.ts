@@ -26,6 +26,29 @@ describe("static asset cache headers", () => {
     expect(cache?.value).toBe(IMMUTABLE);
   });
 
+  it("serves the precompressed /gz/ payload with Content-Encoding: gzip", async () => {
+    const all = await rules();
+    for (const src of ["/wasm/gz/:path*", "/models/gz/:path*"]) {
+      const rule = all.find((r) => r.source === src);
+      expect(rule, `missing ${src} rule`).toBeDefined();
+      const enc = rule!.headers.find((h) => h.key === "Content-Encoding");
+      expect(enc?.value).toBe("gzip");
+      const cache = rule!.headers.find((h) => h.key === "Cache-Control");
+      expect(cache?.value).toBe(IMMUTABLE);
+    }
+  });
+
+  it("never declares Content-Encoding on the plain vendored assets", async () => {
+    // A Content-Encoding header on un-gzipped bytes makes browsers decode
+    // them into garbage — only the generated /gz/ trees may declare it.
+    const all = await rules();
+    for (const src of ["/wasm/:path*", "/models/:path*", "/ort/:path*"]) {
+      const rule = all.find((r) => r.source === src);
+      expect(rule, `missing ${src} rule`).toBeDefined();
+      expect(rule!.headers.find((h) => h.key === "Content-Encoding")).toBeUndefined();
+    }
+  });
+
   it("keeps the catch-all rule last so it cannot shadow the specific ones", async () => {
     const all = await rules();
     const catchAll = all.findIndex((r) => r.source === "/(.*)");
@@ -88,5 +111,15 @@ describe("static asset cache headers", () => {
     expect(csp).toContain("frame-ancestors 'self'");
     expect(csp).toContain("object-src 'none'");
     expect(csp).toContain("default-src 'self'");
+  });
+
+  it("keeps font-src and style-src free of external Google Fonts hosts for self-hosted fonts", async () => {
+    const all = await rules();
+    const rule = all.find((r) => r.source === "/(.*)");
+    const csp = rule!.headers.find((h) => h.key === "Content-Security-Policy")!
+      .value;
+    expect(csp).toContain("font-src 'self'");
+    expect(csp).not.toContain("fonts.gstatic.com");
+    expect(csp).not.toContain("fonts.googleapis.com");
   });
 });

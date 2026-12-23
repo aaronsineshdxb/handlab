@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Progress } from "./types";
-import { loadProgress, saveStep } from "./store";
+import { clearStep, loadProgress, saveStep } from "./store";
 
 class MemoryStorage implements Storage {
   failGet = false;
@@ -132,5 +132,19 @@ describe("lesson progress storage", () => {
     storage.failSet = true;
 
     expect(() => saveStep(progress("shapes-101", 1))).not.toThrow();
+  });
+
+  it("clears one lesson's progress and leaves the others", () => {
+    storage.setItem(
+      storageKey,
+      JSON.stringify({
+        "shapes-101": progress("shapes-101", 2),
+        "measure-lines": progress("measure-lines", 0),
+      }),
+    );
+
+    clearStep("shapes-101");
+
+    expect(loadProgress()).toEqual({ "measure-lines": progress("measure-lines", 0) });
   });
 });

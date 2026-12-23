@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 import { PR_FLOOR, PR_MAX_CAP, PR_STEP, nextPixelRatio } from "./adaptivePr";
 
 describe("adaptivePr constants", () => {
-  it("uses 0.25 steps, a 0.75 floor and a 2x cap", () => {
+  it("uses 0.25 steps, a 0.75 floor and a 1.5x cap", () => {
     expect(PR_STEP).toBe(0.25);
     expect(PR_FLOOR).toBe(0.75);
-    expect(PR_MAX_CAP).toBe(2);
+    expect(PR_MAX_CAP).toBe(1.5);
   });
 });
 
@@ -26,11 +26,13 @@ describe("nextPixelRatio", () => {
   });
 
   it("holds steady inside the target band", () => {
+    expect(nextPixelRatio(1, 21)).toBe(1);
     expect(nextPixelRatio(1, 18)).toBe(1);
-    expect(nextPixelRatio(1.5, 13)).toBe(1.5);
+    expect(nextPixelRatio(1.5, 18)).toBe(1.5);
   });
 
-  it("steps up when there is clear headroom", () => {
+  it("steps up when running smoothly at 60Hz or faster", () => {
+    expect(nextPixelRatio(1, 16.67)).toBe(1.25);
     expect(nextPixelRatio(1, 10)).toBe(1.25);
   });
 

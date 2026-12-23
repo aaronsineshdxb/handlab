@@ -34,10 +34,10 @@ describe("resolveScheme", () => {
     expect(resolveScheme("custom")).toBe("custom");
   });
 
-  it("falls back to teal on garbage", () => {
-    expect(resolveScheme(null)).toBe("teal");
-    expect(resolveScheme("midnight")).toBe("teal");
-    expect(resolveScheme("")).toBe("teal");
+  it("falls back to blue on garbage", () => {
+    expect(resolveScheme(null)).toBe("blue");
+    expect(resolveScheme("midnight")).toBe("blue");
+    expect(resolveScheme("")).toBe("blue");
   });
 });
 
@@ -90,5 +90,12 @@ describe("scene accents", () => {
     expect(violet.gridMain).toBe(teal.gridMain);
     expect(violet.cursor).toBe(ACCENTS.violet.light.scene);
     expect(violet.rim).toBe(ACCENTS.violet.light.scene);
+  });
+
+  it("uses warm cream/stone palette for light scene chrome", () => {
+    const light = sceneThemeFor("light", "teal", null);
+    expect(light.bg).toBe(0xfcfcf9);
+    expect(light.gridCenter).toBe(0xd6d3cb);
+    expect(light.gridMain).toBe(0xe8e5de);
   });
 });

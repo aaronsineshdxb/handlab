@@ -1,7 +1,7 @@
 /* Shared light/dark + accent-scheme contract. `data-theme` (light/dark)
  * and `data-accent` (colour scheme) on <html> are the single source of
  * truth; CSS tokens key off them and the 3D engines subscribe to them.
- * Stored choices win, else the OS preference / teal default. */
+ * Stored choices win, else the OS preference / standard-blue default. */
 
 export type ThemeName = "light" | "dark";
 
@@ -109,24 +109,32 @@ export const ACCENTS: Record<Exclude<AccentName, "custom">, AccentPreset> = {
   blue: {
     id: "blue",
     label: "blue",
-    swatch: "#2B5FCE",
+    swatch: "#2563eb",
     light: {
-      accent: "oklch(48% 0.13 260)",
-      accent2: "oklch(62% 0.14 260)",
-      scene: 0x2b5fce,
+      accent: "oklch(54.6% 0.215 263)",
+      accent2: "oklch(62% 0.2 258)",
+      scene: 0x2563eb,
     },
     dark: {
-      accent: "oklch(74% 0.11 260)",
-      accent2: "oklch(78% 0.1 260)",
-      scene: 0x6ea8fe,
+      accent: "oklch(70.9% 0.165 254.6)",
+      accent2: "oklch(78.9% 0.14 255)",
+      scene: 0x60a5fa,
     },
   },
 };
 
 export const ACCENT_IDS = Object.keys(ACCENTS) as (keyof typeof ACCENTS)[];
 
-export const DEFAULT_SCHEME: AccentName = "teal";
-export const DEFAULT_CUSTOM_HEX = "#016A71";
+/** Returns the active theme's swatch hex for an accent preset so dots match the UI accent. */
+export function accentSwatchFor(
+  id: Exclude<AccentName, "custom">,
+  theme: ThemeName,
+): string {
+  return `#${ACCENTS[id][theme].scene.toString(16).padStart(6, "0")}`;
+}
+
+export const DEFAULT_SCHEME: AccentName = "blue";
+export const DEFAULT_CUSTOM_HEX = "#2563eb";
 
 export function resolveTheme(
   stored: string | null,
@@ -205,9 +213,9 @@ export function sceneAccentFor(
   customHex: string | null,
 ): number {
   if (scheme === "custom" && isValidCustomHex(customHex)) {
-    return hexToNumber(customHex) ?? ACCENTS.teal[theme].scene;
+    return hexToNumber(customHex) ?? ACCENTS.blue[theme].scene;
   }
-  if (scheme === "custom") return ACCENTS.teal[theme].scene;
+  if (scheme === "custom") return ACCENTS.blue[theme].scene;
   return ACCENTS[scheme][theme].scene;
 }
 
@@ -252,11 +260,19 @@ export function applyAccent(scheme: AccentName, customHex?: string): void {
       "--color-accent-2",
       `color-mix(in oklch, ${custom} 72%, white)`,
     );
+    const n = hexToNumber(custom);
+    if (n != null) {
+      const r = (n >> 16) & 255;
+      const g = (n >> 8) & 255;
+      const b = n & 255;
+      el.style.setProperty("--color-accent-subtle", `rgba(${r}, ${g}, ${b}, 0.14)`);
+    }
     el.style.setProperty("--color-accent-ink", accentInkFor(custom));
   } else {
     el.style.removeProperty("--color-accent");
     el.style.removeProperty("--color-focus");
     el.style.removeProperty("--color-accent-2");
+    el.style.removeProperty("--color-accent-subtle");
     el.style.removeProperty("--color-accent-ink");
   }
   try {
@@ -343,25 +359,25 @@ export function sceneThemeNow(): SceneTheme {
  *  touched here — only background, grid, lights, and the cursor. */
 export const SCENE_THEMES: Record<ThemeName, SceneTheme> = {
   light: {
-    bg: 0xF8FAFC,
-    gridCenter: 0xCBD5E1,
-    gridMain: 0xE2E8F0,
-    bounds: 0xE2E8F0,
+    bg: 0xFCFCF9,
+    gridCenter: 0xD6D3CB,
+    gridMain: 0xE8E5DE,
+    bounds: 0xE2DFD7,
     cursor: 0x016A71,
     hemiSky: 0xffffff,
-    hemiGround: 0xe2e8f0,
+    hemiGround: 0xECE9E1,
     rim: 0x016A71,
     rimIntensity: 0.7,
     floorOpacity: 0.18,
   },
   dark: {
-    bg: 0x100E12,
+    bg: 0x11100e,
     gridCenter: 0x4A4438,
     gridMain: 0x2A2721,
     bounds: 0x3A352B,
     cursor: 0x34B4C4,
     hemiSky: 0x9a9384,
-    hemiGround: 0x100e12,
+    hemiGround: 0x1b1a17,
     rim: 0x34B4C4,
     rimIntensity: 0.5,
     floorOpacity: 0.6,

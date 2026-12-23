@@ -11,10 +11,10 @@
  */
 export const PR_STEP = 0.25;
 export const PR_FLOOR = 0.75;
-export const PR_MAX_CAP = 2;
+export const PR_MAX_CAP = 1.5;
 
 const SLOW_MS = 26; // ~38fps — start shedding pixels
-const FAST_MS = 13; // ~77fps — start adding them back
+const FAST_MS = 18; // ~55fps — above 60Hz vsync floor (16.67ms) so 60Hz displays can recover
 
 /**
  * @param maxCap Ceiling for this device, normally Math.min(devicePixelRatio, 2).

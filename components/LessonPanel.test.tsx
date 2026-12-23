@@ -1,7 +1,10 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { Lesson, Progress } from "../lib/lessons/types";
+import type { SceneSnap } from "../lib/lessons/checks";
 import LessonPanel, { getVisibleStepIndexes } from "./LessonPanel";
+
+const emptySnap: SceneSnap = { objects: [], chains: [], quizAnswers: {} };
 
 const lesson: Lesson = {
   id: "lesson-1",
@@ -38,11 +41,48 @@ const noStepsLesson: Lesson = {
   steps: [],
 };
 
+const numericLesson: Lesson = {
+  id: "numeric-lesson",
+  title: "Numeric Lesson",
+  level: "intro",
+  objectives: ["Type the value"],
+  steps: [
+    {
+      id: "type-1",
+      title: "Type the volume",
+      prompt: "Type the prism's volume.",
+      level: "intro",
+      checks: [{ kind: "numeric", question: "Volume in m³?", answer: 12, tolerance: 0.5 }],
+    },
+    {
+      id: "type-2",
+      title: "Second step",
+      prompt: "Complete the second step.",
+      level: "intro",
+      checks: [],
+    },
+  ],
+};
+
 function renderPanel(progress?: Progress): string {
   return renderToStaticMarkup(
     <LessonPanel
       lessons={[lesson]}
       active={lesson.id}
+      stepIdx={0}
+      progress={progress}
+      onSelect={() => {}}
+      onNext={() => {}}
+      onBack={() => {}}
+    />,
+  );
+}
+
+function renderNumericPanel(progress?: Progress): string {
+  return renderToStaticMarkup(
+    <LessonPanel
+      lessons={[numericLesson]}
+      active={numericLesson.id}
       stepIdx={0}
       progress={progress}
       onSelect={() => {}}
@@ -65,9 +105,9 @@ describe("LessonPanel rendering", () => {
       />,
     );
 
-    expect(markup).toContain("OBJECTIVES");
+    expect(markup).toContain("Objectives");
     expect(markup).toContain("No steps are available for this lesson at the selected level.");
-    expect(markup).not.toContain("STEP ");
+    expect(markup).not.toContain("Step 1");
     expect(markup.match(/<button[^>]*disabled=""/g)).toHaveLength(2);
   });
 });
@@ -125,5 +165,99 @@ describe("LessonPanel progress", () => {
     expect(markup).toContain('role="progressbar"');
     expect(markup).toContain('aria-valuenow="75"');
     expect(markup).toContain("75%");
+  });
+});
+
+describe("LessonPanel numeric steps", () => {
+  it("blocks Next until the numeric answer is correct", () => {
+    const markup = renderNumericPanel();
+
+    expect(markup).toContain('aria-label="Numeric challenge"');
+    expect(markup).toContain("Volume in m³?");
+    expect(markup).toContain('id="next-blocked"');
+    expect(markup).toContain("Answer the question correctly to continue.");
+    const nextButton = markup.match(/<button[^>]*>Next<\/button>/)?.[0];
+    expect(nextButton).toContain('disabled=""');
+  });
+
+  it("unblocks Next once progress marks the numeric step done", () => {
+    const markup = renderNumericPanel({
+      lessonId: numericLesson.id,
+      stepIdx: 0,
+      done: true,
+      score: 1,
+      updatedAt: 1,
+    });
+
+    expect(markup).not.toContain('id="next-blocked"');
+    const nextButton = markup.match(/<button[^>]*>Next<\/button>/)?.[0];
+    expect(nextButton).toBeDefined();
+    expect(nextButton?.match(/disabled/g)).toBeNull();
+  });
+});
+
+describe("LessonPanel hint ladder", () => {
+  const hintedLesson: Lesson = {
+    id: "hinted-lesson",
+    title: "Hinted Lesson",
+    level: "intro",
+    objectives: [],
+    steps: [
+      {
+        id: "h1",
+        title: "Close a triangle",
+        prompt: "Close a loop.",
+        level: "intro",
+        hint: "Endpoints snap when close.",
+        checks: [{ kind: "chain-closed", minPoints: 3 }],
+      },
+    ],
+  };
+
+  it("hides the hint text behind a Show hint button before any failure", () => {
+    const markup = renderToStaticMarkup(
+      <LessonPanel
+        lessons={[hintedLesson]}
+        active={hintedLesson.id}
+        stepIdx={0}
+        onSelect={() => {}}
+        onNext={() => {}}
+        onBack={() => {}}
+        snap={emptySnap}
+      />,
+    );
+
+    expect(markup).toContain("Show hint");
+    expect(markup).not.toContain("Hint: Endpoints snap when close.");
+  });
+
+  it("keeps the solution ghost gated until an attempt fails", () => {
+    const ghostLesson: Lesson = {
+      ...hintedLesson,
+      steps: [
+        {
+          ...hintedLesson.steps[0]!,
+          solution: {
+            version: 1,
+            objects: [],
+            chains: [[[0, 0, 0], [1, 0, 0], [1, 1, 0]]],
+          },
+        },
+      ],
+    };
+    const markup = renderToStaticMarkup(
+      <LessonPanel
+        lessons={[ghostLesson]}
+        active={ghostLesson.id}
+        stepIdx={0}
+        onSelect={() => {}}
+        onNext={() => {}}
+        onBack={() => {}}
+        snap={emptySnap}
+      />,
+    );
+
+    expect(markup).toContain("Show hint");
+    expect(markup).not.toContain("Show me");
   });
 });
