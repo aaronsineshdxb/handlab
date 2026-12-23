@@ -8,6 +8,7 @@ import {
   type VrUiState,
 } from "../lib/vr-engine";
 import { isVRSupported, supportHint, xrApiPresent } from "../lib/xr/session";
+import { clearToast, showToast as showToastEl } from "../lib/toast";
 import Magnet from "./bits/Magnet";
 import ColorWell from "./bits/ColorWell";
 import ThemeToggle from "./bits/ThemeToggle";
@@ -42,27 +43,20 @@ export default function HandLabVR() {
   const engineRef = useRef<VRHandLabEngine | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const toastRef = useRef<HTMLDivElement>(null);
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const showToast = (msg: string) => {
-    const el = toastRef.current;
-    if (!el) return;
-    el.textContent = msg;
-    el.style.opacity = "1";
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => {
-      el.style.opacity = "0";
-    }, 2600);
+    showToastEl(toastRef.current, msg, 2600);
   };
 
   useEffect(() => {
     if (!canvasRef.current || !toastRef.current) return;
+    const toastEl = toastRef.current;
     let engine: VRHandLabEngine | null = null;
     try {
       engine = new VRHandLabEngine({
         canvas: canvasRef.current,
-        toast: toastRef.current,
+        toast: toastEl,
         emit: setUi,
         // A fatal engine (lost WebGL context) is replaced by the fatal view:
         // stop its loop and listeners now rather than at unmount.
@@ -88,7 +82,7 @@ export default function HandLabVR() {
     }
     return () => {
       dead = true;
-      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      clearToast(toastEl);
       engine?.dispose();
       engineRef.current = null;
     };

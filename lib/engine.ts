@@ -34,6 +34,7 @@ import {
   type Pt,
 } from "./geometry/chainMath";
 import { onReducedMotionChange, prefersReducedMotion } from "./motion";
+import { clearToast, showToast } from "./toast";
 import {
   SCALE_MAX,
   SCALE_MIN,
@@ -675,7 +676,6 @@ export class HandLabEngine {
   private emaDt = 16;
   private prTick = 0;
   private isIPad = false;
-  private toastT: ReturnType<typeof setTimeout> | undefined;
   private frames = 0;
   private fT = 0;
   // 1s-window detect-cost accumulator for the HUD (perf.detect keeps the
@@ -1077,7 +1077,7 @@ export class HandLabEngine {
     window.visualViewport?.removeEventListener("resize", this.onResize);
     window.removeEventListener("orientationchange", this.onResize);
     this.opts.canvas.removeEventListener("webglcontextlost", this.onCtxLost);
-    if (this.toastT) clearTimeout(this.toastT);
+    clearToast(this.opts.toast);
     this.landmarker?.close();
     this.landmarker = null;
     this.tracker?.dispose();
@@ -1853,13 +1853,7 @@ export class HandLabEngine {
   }
 
   private toast(s: string): void {
-    const t = this.opts.toast;
-    t.textContent = s;
-    t.style.opacity = "1";
-    if (this.toastT) clearTimeout(this.toastT);
-    this.toastT = setTimeout(() => {
-      t.style.opacity = "0";
-    }, 1400);
+    showToast(this.opts.toast, s, 1400);
   }
 
   private setText(id: keyof HudNodes, txt: string): void {

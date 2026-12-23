@@ -1,4 +1,5 @@
 import { onReducedMotionChange, prefersReducedMotion } from "./motion";
+import { clearToast, showToast } from "./toast";
 /**
  * Standalone VR engine for the isolated `/vr` page.
  * No MediaPipe, no Depth Anything, no 2D fallback — WebXR only.
@@ -209,7 +210,6 @@ export class VRHandLabEngine {
   });
 
   private disposed = false;
-  private toastT: ReturnType<typeof setTimeout> | undefined;
   private _v1 = new THREE.Vector3();
   private _v2 = new THREE.Vector3();
   private _v3 = new THREE.Vector3();
@@ -1106,13 +1106,7 @@ export class VRHandLabEngine {
   }
 
   private toast(s: string): void {
-    const t = this.opts.toast;
-    t.textContent = s;
-    t.style.opacity = "1";
-    if (this.toastT) clearTimeout(this.toastT);
-    this.toastT = setTimeout(() => {
-      t.style.opacity = "0";
-    }, 1400);
+    showToast(this.opts.toast, s, 1400);
   }
 
   private emit(hint?: string): void {
@@ -1177,7 +1171,7 @@ export class VRHandLabEngine {
     this.opts.canvas.removeEventListener("webglcontextlost", this.onCtxLost);
     this.renderer.xr.removeEventListener("sessionstart", this.onSessionStart);
     this.renderer.xr.removeEventListener("sessionend", this.onSessionEnd);
-    if (this.toastT) clearTimeout(this.toastT);
+    clearToast(this.opts.toast);
     // Spawnables share geoCache/matCache — remove from scene, then dispose caches.
     for (const m of this.spawnables) this.scene.remove(m);
     this.spawnables.length = 0;

@@ -1,4 +1,5 @@
 import { onReducedMotionChange, prefersReducedMotion } from "./motion";
+import { clearToast, showToast } from "./toast";
 /* HANDLAB 2D fallback engine — used when WebGL context creation fails.
  * Same public API surface as HandLabEngine (lib/engine.ts) so
  * components/HandLab.tsx can drive either one through a union type.
@@ -198,7 +199,6 @@ export class HandLabFallbackEngine {
 
   // Zoom disabled: view scale stays fixed at 1.
   private zoom = 1;
-  private toastT: ReturnType<typeof setTimeout> | undefined;
   private hudCache = {} as Record<keyof HudNodes, string>;
   // Perf: canvas is position:fixed inset:0 with style w/h synced to the
   // viewport in onResize, so getBoundingClientRect() is stable between
@@ -367,7 +367,7 @@ export class HandLabFallbackEngine {
     // The pointer handlers style <body> (pointer/grab); without this the
     // cursor leaks onto every page the in-app <Link>s navigate to.
     document.body.style.cursor = "";
-    if (this.toastT) clearTimeout(this.toastT);
+    clearToast(this.opts.toast);
     try {
       this.landmarker?.close();
     } catch {
@@ -866,13 +866,7 @@ export class HandLabFallbackEngine {
   }
 
   private toast(s: string): void {
-    const t = this.opts.toast;
-    t.textContent = s;
-    t.style.opacity = "1";
-    if (this.toastT) clearTimeout(this.toastT);
-    this.toastT = setTimeout(() => {
-      t.style.opacity = "0";
-    }, 1400);
+    showToast(this.opts.toast, s, 1400);
   }
 
   private setText(id: keyof HudNodes, txt: string): void {
