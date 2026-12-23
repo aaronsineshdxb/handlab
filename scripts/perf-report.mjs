@@ -4,7 +4,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { join, relative } from "node:path";
 import { gzipSync } from "node:zlib";
 
-const root = new URL("..", import.meta.url).pathname;
+const root = join(import.meta.dirname, "..");
 const nextDir = join(root, ".next");
 const manifestPath = join(nextDir, "app-build-manifest.json");
 
