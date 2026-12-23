@@ -145,12 +145,13 @@
 .sc-rail {
   position: absolute;
   left: 50%;
-  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(10px + env(safe-area-inset-bottom, 0px));
   transform: translateX(-50%);
   display: flex;
   flex-direction: row;
   align-items: center;
   gap: 6px;
+  padding: 6px;
   z-index: var(--z-sticky);
   scrollbar-width: none;
   max-width: calc(100vw - 32px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
@@ -183,9 +184,9 @@
   background: var(--color-accent-subtle);
   background: color-mix(in oklch, var(--color-accent) 16%, var(--surface-hud));
   border-color: var(--color-accent);
-  color: var(--color-accent);
+  color: var(--color-ink);
 }
-.sc-fab.active i { color: var(--color-accent); }
+.sc-fab.active i { color: var(--color-ink); }
 .sc-fab span {
   display: grid;
   place-items: center;
@@ -368,7 +369,9 @@
   margin: 0;
 }
 .sc-slider input[type="range"]:focus-visible {
-  outline: none;
+  outline: 2px solid var(--color-focus);
+  outline-offset: 4px;
+  border-radius: var(--radius-pill);
 }
 .sc-slider input[type="range"]::-webkit-slider-runnable-track {
   height: 4px;
@@ -433,6 +436,28 @@
 }
 .sc-slider input[type="range"]:focus-visible::-moz-range-thumb {
   box-shadow: 0 0 0 3px var(--color-paper-2), 0 0 0 5px var(--color-focus);
+}
+@media (forced-colors: active) {
+  .sc-slider input[type="range"]:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 4px;
+  }
+  .sc-slider input[type="range"]::-webkit-slider-runnable-track {
+    background: Canvas;
+    border: 1px solid CanvasText;
+  }
+  .sc-slider input[type="range"]::-webkit-slider-thumb {
+    background: Highlight;
+    border: 2px solid CanvasText;
+  }
+  .sc-slider input[type="range"]::-moz-range-track {
+    background: Canvas;
+    border: 1px solid CanvasText;
+  }
+  .sc-slider input[type="range"]::-moz-range-thumb {
+    background: Highlight;
+    border: 2px solid CanvasText;
+  }
 }
 
 .sc-chip {
@@ -757,6 +782,7 @@
 .sc-drawer__head button:focus-visible {
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--color-paper-2);
 }
 .sc-mode button:disabled,
 .sc-btn:disabled,
@@ -795,11 +821,11 @@
     border-color: var(--color-ink-2);
     color: var(--color-paper);
   }
-.sc-fab.active:hover {
+  .sc-fab.active:hover {
     background: var(--color-accent-subtle);
     background: color-mix(in oklch, var(--color-accent) 20%, var(--surface-hud));
     border-color: var(--color-accent);
-    color: var(--color-accent);
+    color: var(--color-ink);
   }
   .sc-mode.seg .seg__btn[aria-pressed="false"]:hover {
     color: var(--color-ink);
@@ -833,7 +859,7 @@
 
 @media (max-width: 900px) {
   .sc-rail {
-    bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(2px + env(safe-area-inset-bottom, 0px));
     max-width: calc(100vw - 16px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
   }
   .sc-params {
@@ -1006,7 +1032,8 @@
 }
 .class-card__input:focus-visible {
   outline: 2px solid var(--color-focus);
-  outline-offset: 1px;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--color-paper-2);
 }
 .class-card__error {
   margin: 0;

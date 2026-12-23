@@ -35,7 +35,7 @@
   transition: color var(--dur-micro) var(--ease-out);
 }
 .seg__btn[aria-pressed="true"] { color: var(--color-ink); }
-.seg__btn:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.seg__btn:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; box-shadow: 0 0 0 2px var(--color-paper-2); }
 .seg__thumb {
   position: absolute;
   top: 2px;
@@ -113,7 +113,7 @@
   .theme-toggle:hover { border-color: var(--color-ink); }
 }
 .theme-toggle:active { transform: scale(0.98); }
-.theme-toggle:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.theme-toggle:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; box-shadow: 0 0 0 2px var(--color-paper-2); }
 
 .alist {
   list-style: none;
@@ -156,6 +156,7 @@
 .accent-swatch--custom:has(:focus-visible) {
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--color-paper-2);
 }
 .accent-swatch--custom {
   display: inline-grid;

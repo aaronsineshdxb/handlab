@@ -87,7 +87,7 @@ h1, h2, h3, .brand h1, .nf-code {
 @media (hover: hover) and (pointer: fine) {
   .vr-back-link:hover { border-color: var(--color-ink); }
 }
-.vr-back-link:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.vr-back-link:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; box-shadow: 0 0 0 2px var(--color-paper-2); }
 
 .status-cards {
   display: flex;
@@ -241,7 +241,7 @@ h1, h2, h3, .brand h1, .nf-code {
 .color-well__input::-webkit-color-swatch-wrapper { padding: 0; }
 .color-well__input::-webkit-color-swatch { border: none; border-radius: 50%; }
 .color-well__input::-moz-color-swatch { border: none; border-radius: 50%; }
-.color-well__input:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.color-well__input:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; box-shadow: 0 0 0 2px var(--color-paper-2); }
 .color-well__value { font-variant-numeric: tabular-nums; text-transform: uppercase; }
 
 .tool-row {
@@ -452,6 +452,7 @@ h1, h2, h3, .brand h1, .nf-code {
 .numeric-card__input:focus-visible {
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--color-paper-2);
 }
 :focus-visible { outline-offset: 2px; }
 .btn:disabled,
