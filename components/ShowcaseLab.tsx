@@ -74,6 +74,7 @@ import {
 } from "../lib/classroom/client";
 import ClassCard from "./ClassCard";
 import { createSceneSync } from "../lib/sceneSync";
+import { loadShortcutsEnabled, saveShortcutsEnabled } from "../lib/shortcuts";
 
 const FOUNDATIONS: ShapeName[] = ["cube", "prism", "sphere", "cylinder", "cone", "pyramid"];
 
@@ -115,6 +116,7 @@ function UnifiedLab() {
   const [dims, setDims] = useState<ShapeDims>({ ...SHAPE_DEFS.cylinder.defaults });
   const [studio, setStudio] = useState(false);
   const [studioState, setStudioState] = useState<StudioState>(DEFAULT_STUDIO);
+  const [shortcutsOn, setShortcutsOn] = useState(() => loadShortcutsEnabled());
   const [drawer, setDrawer] = useState<DrawerId | null>(null);
   // line-drawer chip states for the chain math label variants
   const [angleSumChip, setAngleSumChip] = useState(false);
@@ -242,6 +244,7 @@ function UnifiedLab() {
       // Worker-backed MediaPipe: inference off the main thread. The engines
       // fall back to inline detection when the worker path is unavailable.
       trackerFactory: () => createWorkerTracker(),
+      shortcutsEnabled: loadShortcutsEnabled(),
     };
     void (async () => {
       try {
@@ -297,6 +300,24 @@ function UnifiedLab() {
     eng.setDetail?.(studioState.detail);
     eng.setClip?.(studioState.clipAxis, studioState.clipPos);
   }, [studioState, engineRev]);
+
+  // Sync single-key shortcut preference with persisted storage and active engine.
+  useEffect(() => {
+    setShortcutsOn(loadShortcutsEnabled());
+  }, []);
+
+  useEffect(() => {
+    engineRef.current?.setShortcutsEnabled(shortcutsOn);
+  }, [shortcutsOn, engineRev]);
+
+  const toggleShortcuts = useCallback(() => {
+    setShortcutsOn((prev) => {
+      const next = !prev;
+      saveShortcutsEnabled(next);
+      engineRef.current?.setShortcutsEnabled(next);
+      return next;
+    });
+  }, []);
 
   // Lessons progress (handlab.progress.v1) — persisted in this browser only.
   useEffect(() => setProgressMap(loadProgress()), []);
@@ -747,6 +768,7 @@ function UnifiedLab() {
           aria-roledescription="3D workspace"
           aria-label="Interactive 3D hand-lab workspace"
           aria-describedby="scene-description"
+          onPointerDown={(e) => e.currentTarget.focus({ preventScroll: true })}
         />
         <p id="scene-description" className="sr-only">
           Interactive 3D geometry workspace. Focus this canvas to place shapes or drop line points
@@ -914,6 +936,22 @@ function UnifiedLab() {
               <h3 className="solid-math__h">Display</h3>
               <ThemeToggle />
               <AccentSection headingLevel={3} />
+              <h3 className="solid-math__h">Keyboard</h3>
+              <div className="sc-chips">
+                <button
+                  type="button"
+                  className={"sc-chip" + (shortcutsOn ? " on" : "")}
+                  aria-pressed={shortcutsOn}
+                  onClick={toggleShortcuts}
+                >
+                  Single-key shortcuts: {shortcutsOn ? "On" : "Off"}
+                </button>
+              </div>
+              <p className="sc-note">
+                {shortcutsOn
+                  ? "Single-key shortcuts (1–9, Shift+1–5, L, P, R) work when the canvas has focus."
+                  : "Single-key shortcuts are off. Use the toolbar and drawers instead."}
+              </p>
               <h3 className="solid-math__h">Scene</h3>
               <div className="sc-chips">
                 <button type="button" className="sc-chip" onClick={() => engineRef.current?.saveToStorage()}>
@@ -954,7 +992,7 @@ function UnifiedLab() {
               id="sc-drawer-line"
               className={drawerClass}
               ariaLabel="Lines and measure tools"
-              title={<>Measure · lines <kbd>L</kbd></>}
+              title={<>Measure · lines {shortcutsOn && <kbd>L</kbd>}</>}
               onClose={() => closeDrawer(true)}
               motionProps={drawerMotion}
             >
@@ -1017,11 +1055,15 @@ function UnifiedLab() {
                 <button
                   type="button"
                   className="sc-chip"
-                  title="Place the current shape without leaving line mode (P / Shift+click)"
+                  title={
+                    shortcutsOn
+                      ? "Place the current shape without leaving line mode (P when canvas is focused / Shift+click)"
+                      : "Place the current shape without leaving line mode (Shift+click)"
+                  }
                   onClick={() => engineRef.current?.placeCurrentShape()}
                 >
                   <span>Place {shapeLabel}</span>
-                  <kbd>P</kbd>
+                  {shortcutsOn && <kbd>P</kbd>}
                 </button>
                 {ui.lineMode && (
                   <>
@@ -1044,7 +1086,16 @@ function UnifiedLab() {
                   </>
                 )}
               </div>
-              <p className="sc-note">Tap points, press <kbd>Space</kbd> on the canvas, or click Drop line point to measure — lengths, angles, and area update live. Finish with <kbd>Enter</kbd>. Solids stay creatable in line mode via Place / <kbd>P</kbd>.</p>
+              <p className="sc-note">
+                Tap points, press <kbd>Space</kbd> on the canvas, or click Drop line point to measure — lengths, angles, and area update live. Finish with <kbd>Enter</kbd>. Solids stay creatable in line mode via Place
+                {shortcutsOn ? (
+                  <> / <kbd>P</kbd> (with canvas focus)</>
+                ) : null}
+                {" / Shift+click. "}
+                {shortcutsOn
+                  ? "Single-key shortcuts require canvas focus and can be turned off in Settings."
+                  : "Single-key shortcuts are off in Settings."}
+              </p>
             </DrawerPanel>
           )}
 
@@ -1061,7 +1112,18 @@ function UnifiedLab() {
               <p className="sc-note"><kbd>Tab</kbd> focus canvas · <kbd>Space</kbd> place solid / drop line point</p>
               <p className="sc-note"><kbd>[</kbd> <kbd>]</kbd> select solid · <kbd>Arrows</kbd> / <kbd>PgUp</kbd> <kbd>PgDn</kbd> move X/Y/Z (<kbd>Shift</kbd> fine)</p>
               <p className="sc-note"><kbd>Del</kbd> delete selected · <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> orbit · <kbd>+</kbd> <kbd>-</kbd> zoom · <kbd>0</kbd> reset view</p>
-              <p className="sc-note"><kbd>L</kbd> line mode · <kbd>Enter</kbd> finish line · <kbd>P</kbd> place shape · <kbd>R</kbd> recenter</p>
+              <p className="sc-note">
+                {shortcutsOn ? (
+                  <><kbd>L</kbd> line mode · <kbd>Enter</kbd> finish line · <kbd>P</kbd> place shape · <kbd>R</kbd> recenter</>
+                ) : (
+                  <><kbd>Enter</kbd> finish line</>
+                )}
+              </p>
+              <p className="sc-note">
+                {shortcutsOn
+                  ? "Single-key shortcuts (1–9, Shift+1–5, L, P, R) work when the canvas has focus and can be turned off in Settings."
+                  : "Single-key shortcuts are turned off in Settings."}
+              </p>
               <p className="sc-note">No dragging? Open the <b>Control</b> drawer for single-pointer object, nudge, line, and camera buttons.</p>
               <p className="sc-note">Webcam: <kbd>pinch tap</kbd> place / select · <kbd>hold</kbd> grab + drag · <kbd>fist 0.6s</kbd> delete hovered.</p>
             </DrawerPanel>
