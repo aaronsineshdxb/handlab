@@ -171,14 +171,6 @@ function saveSession(session: ClassSession): boolean {
   }
 }
 
-export function deleteSession(code: string): void {
-  try {
-    unlinkSync(sessionPath(code));
-  } catch {
-    /* already gone */
-  }
-}
-
 /**
  * Opportunistic TTL sweep; called before hosting a new class.
  *

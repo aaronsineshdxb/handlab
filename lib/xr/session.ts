@@ -3,8 +3,6 @@
  * Desktop `/` lab is untouched — this module never imports MediaPipe.
  */
 
-export type XRSupportState = "unknown" | "ready" | "unsupported";
-
 /** HTTPS (or localhost) is required for immersive-vr. */
 export function needsHTTPS(): boolean {
   if (typeof window === "undefined") return false;
