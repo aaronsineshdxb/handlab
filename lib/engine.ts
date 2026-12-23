@@ -25,6 +25,7 @@ import {
 } from "./geometry/chainMath";
 import { onReducedMotionChange, prefersReducedMotion } from "./motion";
 import { canFireSingleKeyShortcut } from "./shortcuts";
+import { clearToast, showToast } from "./toast";
 import {
   SCALE_MAX,
   SCALE_MIN,
@@ -630,7 +631,6 @@ export class HandLabEngine {
   private emaDt = 16;
   private prTick = 0;
   private isIPad = false;
-  private toastT: ReturnType<typeof setTimeout> | undefined;
 
   private tickRaf = 0;
   private disposed = false;
@@ -943,7 +943,7 @@ export class HandLabEngine {
     window.visualViewport?.removeEventListener("resize", this.onResize);
     window.removeEventListener("orientationchange", this.onResize);
     this.opts.canvas.removeEventListener("webglcontextlost", this.onCtxLost);
-    if (this.toastT) clearTimeout(this.toastT);
+    clearToast(this.opts.toast);
     this.mono.stop();
     this.pipeline.dispose();
     delete (window as unknown as Record<string, unknown>).__lab;
@@ -1520,13 +1520,7 @@ export class HandLabEngine {
   }
 
   private toast(s: string): void {
-    const t = this.opts.toast;
-    t.textContent = s;
-    t.style.opacity = "1";
-    if (this.toastT) clearTimeout(this.toastT);
-    this.toastT = setTimeout(() => {
-      t.style.opacity = "0";
-    }, 1400);
+    showToast(this.opts.toast, s, 1400);
   }
 
   private setText(id: keyof HudNodes, txt: string): void {

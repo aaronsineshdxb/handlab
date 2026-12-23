@@ -18,6 +18,7 @@ import SceneController from "./SceneController";
 import SolidMath, { mathIdFor, type StudioState } from "./SolidMath";
 import { prefetchHandAssets } from "../lib/handAssets";
 import { createWorkerTracker } from "../lib/handTracker";
+import { clearToast, showToast as showToastEl } from "../lib/toast";
 import {
   SHAPE_DEFS,
   spawnScaleFor,
@@ -161,7 +162,6 @@ function UnifiedLab() {
   const skelRef = useRef<HTMLCanvasElement>(null);
   const cursor2dRef = useRef<HTMLDivElement>(null);
   const toastRef = useRef<HTMLDivElement>(null);
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const drawerTriggerRefs = useRef<Record<DrawerId, HTMLButtonElement | null>>({
     shapes: null,
     line: null,
@@ -193,14 +193,7 @@ function UnifiedLab() {
   }, []);
 
   const showToast = useCallback((msg: string) => {
-    const el = toastRef.current;
-    if (!el) return;
-    el.textContent = msg;
-    el.style.opacity = "1";
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => {
-      el.style.opacity = "0";
-    }, 2600);
+    showToastEl(toastRef.current, msg, 2600);
   }, []);
 
   // ---- engine lifecycle (sandbox scene, hand tracking, lines, depth) ----
@@ -214,6 +207,7 @@ function UnifiedLab() {
       !tPrRef.current || !tZRef.current || !depthiRef.current
     )
       return;
+    const toastEl = toastRef.current;
     const hud: HudNodes = {
       "d-hand": dHandRef.current, "t-hand": tHandRef.current,
       "t-pinch": tPinchRef.current, "t-xyz": tXyzRef.current,
@@ -227,7 +221,7 @@ function UnifiedLab() {
     const sceneSync = createSceneSync(() => setSceneTick((t) => t + 1));
     const opts = {
       canvas: canvasRef.current, video: videoRef.current, skel: skelRef.current,
-      cursor2d: cursor2dRef.current, toast: toastRef.current, hud,
+      cursor2d: cursor2dRef.current, toast: toastEl, hud,
       emit: setUi,
       onCamLive: () => {
         if (isNarrowViewport()) { setDrawer(null); setMathOpen(false); } setPreviewOpen(true);
@@ -284,7 +278,7 @@ function UnifiedLab() {
     })();
     return () => {
       disposed = true;
-      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      clearToast(toastEl);
       sceneSync.dispose();
       engine?.dispose();
       engineRef.current = null;
