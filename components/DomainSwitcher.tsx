@@ -38,13 +38,13 @@ function DomainSwitcher({
             aria-current={current ? "page" : undefined}
           >
             <span>
-              <span aria-hidden="true">{code}</span> {label}
+              <span>{code}</span> {label}
             </span>
           </Link>
         );
       })}
       <Link href="/vr" className="domain-btn ghost">
-        <span aria-hidden="true">VR</span> Immersive
+        <span>VR</span> Immersive
       </Link>
     </nav>
   );

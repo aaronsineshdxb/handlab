@@ -815,7 +815,7 @@ function UnifiedLab() {
           className={"sc-fab" + (drawer === "line" ? " active" : "")}
           aria-expanded={drawer === "line"}
           aria-controls="sc-drawer-line"
-          aria-label="Line tools"
+          aria-label="Lines and measure tools"
           title="Line + measure tools"
           onClick={() => toggleDrawer("line")}
         >
@@ -848,7 +848,7 @@ function UnifiedLab() {
           className={"sc-fab" + (drawer === "lessons" ? " active" : "")}
           aria-expanded={drawer === "lessons"}
           aria-controls="sc-drawer-lessons"
-          aria-label="Lessons"
+          aria-label="Learn lessons"
           title="Guided lessons"
           onClick={() => toggleDrawer("lessons")}
         >
@@ -872,7 +872,7 @@ function UnifiedLab() {
           className={"sc-fab" + (drawer === "help" ? " active" : "")}
           aria-expanded={drawer === "help"}
           aria-controls="sc-drawer-help"
-          aria-label="Gestures"
+          aria-label="Help and gesture map"
           title="Gesture map"
           onClick={() => toggleDrawer("help")}
         >
