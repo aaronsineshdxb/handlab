@@ -84,7 +84,11 @@ function AccentPicker() {
           <input
             type="color"
             className="accent-swatch__input"
-            aria-label="Custom color scheme"
+            aria-label={
+              scheme === "custom"
+                ? `Custom color scheme, selected, ${custom}`
+                : "Custom color scheme"
+            }
             value={custom}
             onChange={(e) => pick("custom", e.target.value)}
           />

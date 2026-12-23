@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { CheckIcon } from "./icons";
 import FormField from "./bits/FormField";
+import { useStatusAnnouncer } from "./LiveAnnouncer";
 
 export interface NumericCardProps {
   question: string;
@@ -22,6 +23,7 @@ export default function NumericCard({
 }: NumericCardProps) {
   const [value, setValue] = useState("");
   const [state, setState] = useState<"idle" | "correct" | "wrong">("idle");
+  const { announce } = useStatusAnnouncer();
 
   useEffect(() => {
     setValue("");
@@ -35,11 +37,16 @@ export default function NumericCard({
     const parsed = value.trim() === "" ? Number.NaN : Number(value);
     if (!Number.isFinite(parsed)) {
       setState("wrong");
+      announce("Not quite — try again.", "assertive");
       onAnswer(Number.NaN);
       return;
     }
     const correct = Math.abs(parsed - answer) <= tolerance;
     setState(correct ? "correct" : "wrong");
+    announce(
+      correct ? "Inside tolerance." : "Not quite — try again.",
+      correct ? "polite" : "assertive",
+    );
     onAnswer(parsed);
   };
 

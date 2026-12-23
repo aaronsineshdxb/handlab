@@ -6,6 +6,7 @@ import QuizCard from "./QuizCard";
 import SegmentedControl from "./bits/SegmentedControl";
 import AnimatedList from "./bits/AnimatedList";
 import { CheckIcon } from "./icons";
+import { useStatusAnnouncer } from "./LiveAnnouncer";
 import type {
   CheckKind,
   Lesson,
@@ -123,7 +124,6 @@ function LessonPanel({
   const setView = onViewChange ?? setOwnView;
   const [completedQuizKey, setCompletedQuizKey] = useState<string | null>(null);
   const [completedNumericKey, setCompletedNumericKey] = useState<string | null>(null);
-  const [quizIncorrect, setQuizIncorrect] = useState(false);
   const [quizRun, setQuizRun] = useState(0);
   // ---- hint ladder (#9): fails → hint → solution ghost ----
   const [fails, setFails] = useState(0);
@@ -133,6 +133,7 @@ function LessonPanel({
   const hintTextRef = useRef<HTMLParagraphElement>(null);
   const ghostStatusRef = useRef<HTMLParagraphElement>(null);
   const requestFocus = useFocusTransition();
+  const { announce } = useStatusAnnouncer();
   const visibleStepIndexes = lesson ? getVisibleStepIndexes(lesson, levelMode) : [];
   const activeStepPosition = visibleStepIndexes.indexOf(stepIdx);
   const step = activeStepPosition >= 0 ? lesson?.steps[stepIdx] : undefined;
@@ -175,7 +176,6 @@ function LessonPanel({
   useEffect(() => {
     setCompletedQuizKey(null);
     setCompletedNumericKey(null);
-    setQuizIncorrect(false);
     setFails(0);
     setHintRevealed(false);
     setGhostOn(false);
@@ -203,10 +203,10 @@ function LessonPanel({
     if (quizCheck?.kind !== "quiz") return;
     const correct = answerIndex === quizCheck.answer;
     setCompletedQuizKey(correct ? quizKey : null);
-    setQuizIncorrect(!correct);
     if (!correct) {
       setFails((f) => f + 1);
       countRevealedHint();
+      if (step?.hint) announce(`Hint: ${step.hint}`, "assertive");
     }
     onQuizAnswer?.(quizCheck, answerIndex);
   };
@@ -218,10 +218,10 @@ function LessonPanel({
     const correct =
       Math.abs(value - Number(numericCheck.answer)) <= Number(numericCheck.tolerance);
     setCompletedNumericKey(correct ? numericKey : null);
-    setQuizIncorrect(!correct);
     if (!correct) {
       setFails((f) => f + 1);
       countRevealedHint();
+      if (step?.hint) announce(`Hint: ${step.hint}`, "assertive");
     }
     onNumericAnswer?.(numericCheck, value);
   };
@@ -258,7 +258,6 @@ function LessonPanel({
   const resetQuiz = () => {
     setCompletedQuizKey(null);
     setCompletedNumericKey(null);
-    setQuizIncorrect(false);
     setQuizRun((run) => run + 1);
   };
 
@@ -364,8 +363,9 @@ function LessonPanel({
                 <h3 className="solid-math__h lesson-playlist__title">
                   {playlist.title}
                   {complete && (
-                    <span className="lesson-playlist__badge" aria-label="Course complete">
-                      <CheckIcon size={13} />
+                    <span className="lesson-playlist__badge">
+                      <CheckIcon size={13} aria-hidden="true" />
+                      <span className="sr-only">Course complete</span>
                     </span>
                   )}
                 </h3>
@@ -401,9 +401,6 @@ function LessonPanel({
       {/* Persistent live region mounted before text updates */}
       <div aria-live="polite" aria-atomic="true" className="sr-only">
         {step ? `Step ${activeStepPosition + 1}: ${step.title}` : ""}
-      </div>
-      <div aria-live="assertive" aria-atomic="true" className="sr-only">
-        {quizIncorrect && step?.hint ? `Hint: ${step.hint}` : ""}
       </div>
 
       {!lesson && (
@@ -444,6 +441,7 @@ function LessonPanel({
                     requestFocus(hintTextRef);
                     setHintRevealed(true);
                     onHintUsed?.();
+                    if (step.hint) announce(`Hint: ${step.hint}`, "polite");
                   }}
                 >
                   Show hint

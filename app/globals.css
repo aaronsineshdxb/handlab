@@ -695,6 +695,10 @@ h1, h2, h3, .brand h1, .nf-code {
 .quiz-card__options { display: grid; gap: 6px; }
 .quiz-card__option {
   width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   text-align: left;
   white-space: normal;
   line-height: 1.4;
@@ -702,6 +706,14 @@ h1, h2, h3, .brand h1, .nf-code {
   padding: 10px 14px;
   height: auto;
   min-height: 40px;
+}
+.quiz-card__option-text {
+  flex: 1;
+}
+.quiz-card__option-icon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
 }
 .quiz-card__option.is-correct,
 .quiz-card__option.is-correct:disabled,
@@ -712,7 +724,17 @@ h1, h2, h3, .brand h1, .nf-code {
   background: color-mix(in oklch, var(--color-good) 14%, var(--color-paper-2));
   color: var(--color-ink);
 }
-.quiz-card__option.is-wrong { border-color: var(--color-bad); }
+.quiz-card__option.is-correct .quiz-card__option-icon {
+  color: var(--color-good);
+}
+.quiz-card__option.is-wrong {
+  border-color: var(--color-bad);
+  background: rgba(185, 28, 28, 0.08);
+  background: color-mix(in oklch, var(--color-bad) 10%, var(--color-paper-2));
+}
+.quiz-card__option.is-wrong .quiz-card__option-icon {
+  color: var(--color-bad);
+}
 .quiz-card__feedback--good {
   margin-top: 10px;
   padding: 7px 9px;

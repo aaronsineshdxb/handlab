@@ -13,6 +13,7 @@ import {
 } from "../../lib/classroom/client";
 import { rosterCsv } from "../../lib/classroom/csv";
 import type { ClassState } from "../../lib/classroom/types";
+import { useStatusAnnouncer } from "../../components/LiveAnnouncer";
 
 /**
  * Teacher desk: host a class (picking the lesson students receive on join),
@@ -41,6 +42,9 @@ export default function TeacherPage() {
   const fileRef = useRef<HTMLInputElement>(null);
   const [copied, setCopied] = useState(false);
   const [ended, setEnded] = useState(false);
+  const { announce } = useStatusAnnouncer();
+  const prevAssignedRef = useRef<string | null>(null);
+  const prevEndedRef = useRef(false);
 
   const code = hosting?.code ?? "";
   // "localhost" resolves to each student's own device: a teacher who opened
@@ -134,6 +138,7 @@ export default function TeacherPage() {
     try {
       await navigator.clipboard.writeText(joinUrl);
       setCopied(true);
+      announce("Join link copied to clipboard.", "polite");
       setTimeout(() => setCopied(false), 1500);
     } catch {
       /* clipboard unavailable — the URL is on screen anyway */
@@ -157,6 +162,26 @@ export default function TeacherPage() {
     importedLesson?.title ??
     LESSONS.find(({ id }) => id === lessonChoice)?.title ??
     "—";
+
+  const assignedLabel = `${assignedTitle}${importedLesson ? " (imported)" : ""}`;
+
+  useEffect(() => {
+    if (prevAssignedRef.current === null) {
+      prevAssignedRef.current = assignedLabel;
+      return;
+    }
+    if (prevAssignedRef.current !== assignedLabel) {
+      prevAssignedRef.current = assignedLabel;
+      announce(`Assigned lesson: ${assignedLabel}`, "polite");
+    }
+  }, [announce, assignedLabel]);
+
+  useEffect(() => {
+    if (ended && !prevEndedRef.current) {
+      announce("Class ended — students can no longer join.", "polite");
+    }
+    prevEndedRef.current = ended;
+  }, [announce, ended]);
 
   return (
     <main id="main-content" tabIndex={-1} className="teacher-root">

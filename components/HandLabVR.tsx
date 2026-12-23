@@ -13,6 +13,7 @@ import ColorWell from "./bits/ColorWell";
 import ThemeToggle from "./bits/ThemeToggle";
 import { AccentSection } from "./bits/AccentPicker";
 import SceneController from "./SceneController";
+import { useStatusAnnouncer } from "./LiveAnnouncer";
 import {
   ArrowLeftIcon,
   DownloadIcon,
@@ -47,6 +48,11 @@ export default function HandLabVR() {
   const toastRef = useRef<HTMLDivElement>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const { announce } = useStatusAnnouncer();
+  const prevXrRef = useRef<string | null>(null);
+  const prevModeRef = useRef<string | null>(null);
+  const prevCountRef = useRef<number | null>(null);
+  const prevHintRef = useRef<string>("");
 
   const showToast = (msg: string) => {
     const el = toastRef.current;
@@ -141,10 +147,61 @@ export default function HandLabVR() {
     setTimeout(() => URL.revokeObjectURL(url), 5000);
   };
 
+  const shapeLabel = SHAPE_LABELS[ui.shape];
+  const xrStatus =
+    ui.xr === "presenting"
+      ? "Presenting"
+      : supported === false
+        ? "Unsupported"
+        : supported
+          ? "Ready"
+          : "Checking…";
+  const modeLabel = ui.lineMode ? "Line" : shapeLabel;
+
+  useEffect(() => {
+    if (prevXrRef.current === null) {
+      prevXrRef.current = xrStatus;
+      return;
+    }
+    if (prevXrRef.current !== xrStatus) {
+      prevXrRef.current = xrStatus;
+      announce(`XR status: ${xrStatus}`, "polite");
+    }
+  }, [announce, xrStatus]);
+
+  useEffect(() => {
+    if (prevCountRef.current === null) {
+      prevCountRef.current = ui.count;
+      return;
+    }
+    if (prevCountRef.current !== ui.count) {
+      prevCountRef.current = ui.count;
+      announce(`${ui.count} ${ui.count === 1 ? "object" : "objects"}`, "polite");
+    }
+  }, [announce, ui.count]);
+
+  useEffect(() => {
+    if (prevModeRef.current === null) {
+      prevModeRef.current = modeLabel;
+      return;
+    }
+    if (prevModeRef.current !== modeLabel) {
+      prevModeRef.current = modeLabel;
+      announce(`Mode: ${modeLabel}`, "polite");
+    }
+  }, [announce, modeLabel]);
+
+  useEffect(() => {
+    if (ui.hint && ui.hint !== prevHintRef.current) {
+      announce(ui.hint, "polite");
+    }
+    prevHintRef.current = ui.hint;
+  }, [announce, ui.hint]);
+
   if (fatal)
     return (
       <main id="main-content" tabIndex={-1} className="vr-fatal">
-        <div>
+        <div role="alert">
           <h1>
             hand<span>lab</span> vr
           </h1>
@@ -157,8 +214,6 @@ export default function HandLabVR() {
         </div>
       </main>
     );
-
-  const shapeLabel = SHAPE_LABELS[ui.shape];
 
   return (
     <div className="vr-root">
@@ -202,17 +257,15 @@ export default function HandLabVR() {
         <div className="status-cards">
           <div className="stat">
             <span className="stat__label">XR</span>
-            <b>{ui.xr === "presenting" ? "Presenting" : supported === false ? "Unsupported" : supported ? "Ready" : "Checking…"}</b>
+            <b>{xrStatus}</b>
           </div>
           <div className="stat">
             <span className="stat__label">Objects</span>
-            <b aria-live="polite" aria-atomic="true">
-              {ui.count}
-            </b>
+            <b>{ui.count}</b>
           </div>
           <div className="stat">
             <span className="stat__label">Mode</span>
-            <b>{ui.lineMode ? "Line" : shapeLabel}</b>
+            <b>{modeLabel}</b>
           </div>
         </div>
       </header>

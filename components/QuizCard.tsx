@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { CheckIcon, CloseXIcon } from "./icons";
+import { useStatusAnnouncer } from "./LiveAnnouncer";
 
 export interface QuizCardProps {
   question: string;
@@ -12,7 +14,7 @@ export interface QuizCardProps {
 
 export function QuizSuccessToast() {
   return (
-    <div className="quiz-success-toast" aria-label="Quiz success toast">
+    <div className="quiz-success-toast" aria-hidden="true">
       {Array.from({ length: 6 }, (_, index) => (
         <span
           key={index}
@@ -34,6 +36,7 @@ export default function QuizCard({
 }: QuizCardProps) {
   const [selected, setSelected] = useState<number | null>(null);
   const [correct, setCorrect] = useState(false);
+  const { announce } = useStatusAnnouncer();
 
   useEffect(() => {
     setSelected(null);
@@ -45,6 +48,14 @@ export default function QuizCard({
     setSelected(index);
     const isCorrect = index === answerIndex;
     setCorrect(isCorrect);
+    if (isCorrect) {
+      announce("Correct! Great job.", "polite");
+    } else {
+      announce(
+        hint ? `Not quite. Try again. Hint: ${hint}` : "Not quite. Try again.",
+        "assertive",
+      );
+    }
     onAnswer(index);
   };
 
@@ -62,12 +73,13 @@ export default function QuizCard({
         {options.map((option, index) => {
           const isSelected = selected === index;
           const isAnswer = index === answerIndex;
-          const stateClass =
-            correct && isAnswer
-              ? " is-correct"
-              : isSelected
-                ? " is-wrong"
-                : "";
+          const isCorrectOption = correct && isAnswer;
+          const isWrongOption = !correct && isSelected;
+          const stateClass = isCorrectOption
+            ? " is-correct"
+            : isWrongOption
+              ? " is-wrong"
+              : "";
           return (
             <button
               key={`${option}-${index}`}
@@ -77,20 +89,31 @@ export default function QuizCard({
               aria-pressed={isSelected}
               onClick={() => chooseAnswer(index)}
             >
-              {option}
+              <span className="quiz-card__option-text">
+                {isWrongOption && <span className="sr-only">Incorrect: </span>}
+                {option}
+              </span>
+              {isWrongOption && (
+                <span className="quiz-card__option-icon" aria-hidden="true">
+                  <CloseXIcon size={14} aria-hidden="true" />
+                </span>
+              )}
+              {isCorrectOption && (
+                <span className="quiz-card__option-icon" aria-hidden="true">
+                  <CheckIcon size={14} aria-hidden="true" />
+                </span>
+              )}
             </button>
           );
         })}
       </div>
-      <div role="status" aria-live="polite" aria-atomic="true">
-        {correct && (
-          <div className="quiz-card__feedback--good">
-            Correct! Great job.
-          </div>
-        )}
-      </div>
+      {correct && (
+        <div className="quiz-card__feedback--good">
+          Correct! Great job.
+        </div>
+      )}
       {!correct && selected !== null && (
-        <div role="alert" className="quiz-card__feedback--bad">
+        <div className="quiz-card__feedback--bad">
           Not quite. Try again.
           {hint && <div className="quiz-card__hint">Hint: {hint}</div>}
         </div>

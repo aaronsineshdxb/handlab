@@ -1,5 +1,6 @@
 "use client";
 
+import { useId } from "react";
 import { SHAPE_DEFS, type ShowcaseShapeId } from "../lib/geometry/math";
 
 const UNFOLDABLE_NETS = new Set<ShowcaseShapeId>([
@@ -32,6 +33,8 @@ function hexPoints(cx: number, cy: number, r: number): string {
 
 /** 2D net previews (SVG, unfold = gap scale). Shared by showcase + hand view. */
 export default function NetSvg({ shape, unfold }: { shape: ShowcaseShapeId; unfold: number }) {
+  const titleId = useId();
+  const descId = useId();
   const g = Math.max(0.15, unfold);
   const ink = "var(--color-ink)";
   const muted = "var(--color-muted)";
@@ -57,7 +60,9 @@ export default function NetSvg({ shape, unfold }: { shape: ShowcaseShapeId; unfo
     const ox = (240 - totalW) / 2;
     const oy = (264 - totalH) / 2;
     return (
-      <svg viewBox="0 0 240 264" className="net-svg" role="img" aria-label="Cube net">
+      <svg viewBox="0 0 240 264" className="net-svg" role="img" aria-labelledby={titleId} aria-describedby={descId}>
+        <title id={titleId}>Cube net</title>
+        <desc id={descId}>Unfolded cube net showing 6 square faces connected along dashed fold lines.</desc>
         {/* dashed hinge guides along central spine */}
         <line x1={ox + s + gap + 6} y1={oy + s + gap / 2} x2={ox + 2 * s + gap - 6} y2={oy + s + gap / 2} {...foldStyle} />
         <line x1={ox + s + gap + 6} y1={oy + 2 * s + 1.5 * gap} x2={ox + 2 * s + gap - 6} y2={oy + 2 * s + 1.5 * gap} {...foldStyle} />
@@ -88,13 +93,15 @@ export default function NetSvg({ shape, unfold }: { shape: ShowcaseShapeId; unfo
     const topCy = by - gap - r;
     const botCy = by + bh + gap + r;
     return (
-      <svg viewBox="0 0 260 200" className="net-svg" role="img" aria-label="Cylinder net">
+      <svg viewBox="0 0 260 200" className="net-svg" role="img" aria-labelledby={titleId} aria-describedby={descId}>
+        <title id={titleId}>Cylinder net</title>
+        <desc id={descId}>Unfolded cylinder net showing two circular bases and a rectangular lateral surface labeled lateral 2πrh.</desc>
         <line x1={130 - r * 0.7} y1={by - gap / 2} x2={130 + r * 0.7} y2={by - gap / 2} {...foldStyle} />
         <line x1={130 - r * 0.7} y1={by + bh + gap / 2} x2={130 + r * 0.7} y2={by + bh + gap / 2} {...foldStyle} />
         <rect x={bx} y={by} width={bw} height={bh} {...style} rx={5} />
         <circle cx={130} cy={topCy} r={r} {...accStyle} />
         <circle cx={130} cy={botCy} r={r} {...accStyle} />
-        <text x={130} y={by + bh / 2 + 4} textAnchor="middle" fontSize={11} fill={ink}>
+        <text x={130} y={by + bh / 2 + 4} textAnchor="middle" fontSize={11} fill={ink} aria-hidden="true">
           lateral 2πrh
         </text>
       </svg>
@@ -114,14 +121,16 @@ export default function NetSvg({ shape, unfold }: { shape: ShowcaseShapeId; unfo
     const baseR = 24;
     const baseCy = ay + R + gap + baseR;
     return (
-      <svg viewBox="0 0 260 206" className="net-svg" role="img" aria-label="Cone net">
+      <svg viewBox="0 0 260 206" className="net-svg" role="img" aria-labelledby={titleId} aria-describedby={descId}>
+        <title id={titleId}>Cone net</title>
+        <desc id={descId}>Unfolded cone net showing a circular sector and circular base labeled sector + base.</desc>
         <path
           d={`M ${lx.toFixed(1)} ${ly.toFixed(1)} L ${ax} ${ay} L ${rx.toFixed(1)} ${ry.toFixed(1)} A ${R} ${R} 0 0 1 ${lx.toFixed(1)} ${ly.toFixed(1)} Z`}
           {...style}
         />
         <line x1={ax - 14} y1={ay + R + gap / 2} x2={ax + 14} y2={ay + R + gap / 2} {...foldStyle} />
         <circle cx={ax} cy={baseCy} r={baseR} {...accStyle} />
-        <text x={ax} y={ay + R * 0.62} textAnchor="middle" fontSize={11} fill={ink}>
+        <text x={ax} y={ay + R * 0.62} textAnchor="middle" fontSize={11} fill={ink} aria-hidden="true">
           sector + base
         </text>
       </svg>
@@ -136,7 +145,9 @@ export default function NetSvg({ shape, unfold }: { shape: ShowcaseShapeId; unfo
     const alt = 42;
     const half = s / 2;
     return (
-      <svg viewBox="0 0 260 210" className="net-svg" role="img" aria-label="Pyramid net">
+      <svg viewBox="0 0 260 210" className="net-svg" role="img" aria-labelledby={titleId} aria-describedby={descId}>
+        <title id={titleId}>Pyramid net</title>
+        <desc id={descId}>Unfolded square pyramid net showing 1 square base and 4 triangular lateral faces.</desc>
         <line x1={cx - half + 6} y1={cy - half - gap / 2} x2={cx + half - 6} y2={cy - half - gap / 2} {...foldStyle} />
         <line x1={cx - half + 6} y1={cy + half + gap / 2} x2={cx + half - 6} y2={cy + half + gap / 2} {...foldStyle} />
         <line x1={cx - half - gap / 2} y1={cy - half + 6} x2={cx - half - gap / 2} y2={cy + half - 6} {...foldStyle} />
@@ -177,7 +188,9 @@ export default function NetSvg({ shape, unfold }: { shape: ShowcaseShapeId; unfo
       curX += w + gap;
     }
     return (
-      <svg viewBox="0 0 280 200" className="net-svg" role="img" aria-label="Rectangular prism net">
+      <svg viewBox="0 0 280 200" className="net-svg" role="img" aria-labelledby={titleId} aria-describedby={descId}>
+        <title id={titleId}>Rectangular prism net</title>
+        <desc id={descId}>Unfolded rectangular prism net showing 4 rectangular lateral faces and 2 rectangular caps.</desc>
         {[0, 1, 2].map((i) => (
           <line
             key={`f-${i}`}
@@ -203,7 +216,9 @@ export default function NetSvg({ shape, unfold }: { shape: ShowcaseShapeId; unfo
     const step = 54 + gap * 1.6;
     const startX = 130 - step;
     return (
-      <svg viewBox="0 0 260 184" className="net-svg" role="img" aria-label="Sphere gore net">
+      <svg viewBox="0 0 260 184" className="net-svg" role="img" aria-labelledby={titleId} aria-describedby={descId}>
+        <title id={titleId}>Sphere gore net</title>
+        <desc id={descId}>Unfolded sphere net using 3 elliptical panels labeled gore approximation.</desc>
         {[0, 1, 2].map((i) => (
           <ellipse
             key={i}
@@ -214,7 +229,7 @@ export default function NetSvg({ shape, unfold }: { shape: ShowcaseShapeId; unfo
             {...(i === 1 ? accStyle : style)}
           />
         ))}
-        <text x={130} y={170} textAnchor="middle" fontSize={11} fill={ink}>
+        <text x={130} y={170} textAnchor="middle" fontSize={11} fill={ink} aria-hidden="true">
           gore approximation
         </text>
       </svg>
@@ -241,7 +256,9 @@ export default function NetSvg({ shape, unfold }: { shape: ShowcaseShapeId; unfo
     const shift = (x: number, y: number, n: { x: number; y: number }) =>
       `${(x + n.x * gap).toFixed(1)},${(y + n.y * gap).toFixed(1)}`;
     return (
-      <svg viewBox="0 0 260 210" className="net-svg" role="img" aria-label="Tetrahedron net">
+      <svg viewBox="0 0 260 210" className="net-svg" role="img" aria-labelledby={titleId} aria-describedby={descId}>
+        <title id={titleId}>Tetrahedron net</title>
+        <desc id={descId}>Unfolded tetrahedron net showing 4 equilateral triangular faces.</desc>
         <polygon points={`${ax.toFixed(1)},${ay.toFixed(1)} ${bx.toFixed(1)},${by.toFixed(1)} ${vx.toFixed(1)},${vy.toFixed(1)}`} {...style} />
         {/* Top face */}
         <polygon
@@ -322,7 +339,9 @@ export default function NetSvg({ shape, unfold }: { shape: ShowcaseShapeId; unfo
       accent: true,
     });
     return (
-      <svg viewBox="0 0 260 180" className="net-svg" role="img" aria-label="Octahedron net">
+      <svg viewBox="0 0 260 180" className="net-svg" role="img" aria-labelledby={titleId} aria-describedby={descId}>
+        <title id={titleId}>Octahedron net</title>
+        <desc id={descId}>Unfolded octahedron net showing 8 equilateral triangular faces along dashed fold guides.</desc>
         {folds.map((f, i) => (
           <line
             key={`of-${i}`}
@@ -350,7 +369,9 @@ export default function NetSvg({ shape, unfold }: { shape: ShowcaseShapeId; unfo
     const by = 68;
     const midX = ox + fw + gap;
     return (
-      <svg viewBox="0 0 260 200" className="net-svg" role="img" aria-label="Triangular prism net">
+      <svg viewBox="0 0 260 200" className="net-svg" role="img" aria-labelledby={titleId} aria-describedby={descId}>
+        <title id={titleId}>Triangular prism net</title>
+        <desc id={descId}>Unfolded triangular prism net showing 3 rectangular lateral faces and 2 equilateral triangular caps.</desc>
         <line x1={ox + fw + gap / 2} y1={by + 6} x2={ox + fw + gap / 2} y2={by + fh - 6} {...foldStyle} />
         <line x1={midX + fw + gap / 2} y1={by + 6} x2={midX + fw + gap / 2} y2={by + fh - 6} {...foldStyle} />
         <line x1={midX + 6} y1={by - gap / 2} x2={midX + fw - 6} y2={by - gap / 2} {...foldStyle} />
@@ -383,7 +404,9 @@ export default function NetSvg({ shape, unfold }: { shape: ShowcaseShapeId; unfo
     const capX = ox + 2 * step;
     const capCx = capX + fw / 2;
     return (
-      <svg viewBox="0 0 280 200" className="net-svg" role="img" aria-label="Hexagonal prism net">
+      <svg viewBox="0 0 280 200" className="net-svg" role="img" aria-labelledby={titleId} aria-describedby={descId}>
+        <title id={titleId}>Hexagonal prism net</title>
+        <desc id={descId}>Unfolded hexagonal prism net showing 6 rectangular lateral faces and 2 regular hexagonal caps.</desc>
         {[0, 1, 2, 3, 4].map((i) => (
           <line
             key={`hf-${i}`}
