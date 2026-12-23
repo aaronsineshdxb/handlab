@@ -1,0 +1,183 @@
+// @vitest-environment jsdom
+import { act, useState } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import ClassCard from "./ClassCard";
+import type { JoinState } from "../lib/classroom/client";
+
+const clientMocks = vi.hoisted(() => ({
+  clearJoinState: vi.fn(),
+  getStudentId: vi.fn(() => "stu-1"),
+  joinClass: vi.fn(),
+  loadJoinState: vi.fn<() => JoinState | null>(() => null),
+  saveJoinState: vi.fn(),
+}));
+
+vi.mock("../lib/classroom/client", () => clientMocks);
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let root: Root | null = null;
+let container: HTMLElement | null = null;
+
+beforeEach(() => {
+  clientMocks.clearJoinState.mockReset();
+  clientMocks.getStudentId.mockClear();
+  clientMocks.joinClass.mockReset();
+  clientMocks.loadJoinState.mockReset();
+  clientMocks.loadJoinState.mockReturnValue(null);
+  clientMocks.saveJoinState.mockReset();
+});
+
+afterEach(() => {
+  act(() => {
+    root?.unmount();
+  });
+  container?.remove();
+  root = null;
+  container = null;
+});
+
+function setNativeValue(input: HTMLInputElement, value: string): void {
+  const setter = Object.getOwnPropertyDescriptor(
+    window.HTMLInputElement.prototype,
+    "value",
+  )!.set!;
+  const tracker = (
+    input as unknown as { _valueTracker?: { setValue(v: string): void } }
+  )._valueTracker;
+  act(() => {
+    setter.call(input, value);
+    tracker?.setValue("");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+function mountHarness(initialState: JoinState | null) {
+  function Harness() {
+    const [state, setState] = useState<JoinState | null>(initialState);
+    return (
+      <>
+        <button id="outside-btn" type="button">
+          Outside control
+        </button>
+        <ClassCard
+          classState={state}
+          onJoined={(next) => setState(next)}
+          onLeft={() => setState(null)}
+        />
+      </>
+    );
+  }
+
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  act(() => {
+    root!.render(<Harness />);
+  });
+  return container;
+}
+
+describe("ClassCard focus transitions", () => {
+  it("moves focus to the Leave button after user-initiated Join and back to Class code after Leave", async () => {
+    clientMocks.joinClass.mockResolvedValue({
+      studentId: "stu-1",
+      name: "Ada",
+      lesson: null,
+    });
+
+    const dom = mountHarness(null);
+    const codeInput = dom.querySelector('input[aria-label="Class code"]') as HTMLInputElement;
+    const nameInput = dom.querySelector('input[aria-label="Your name"]') as HTMLInputElement;
+    const joinBtn = [...dom.querySelectorAll("button")].find(
+      (b) => b.textContent === "Join",
+    ) as HTMLButtonElement;
+
+    setNativeValue(codeInput, "ABCDE");
+    setNativeValue(nameInput, "Ada");
+    joinBtn.focus();
+
+    await act(async () => {
+      joinBtn.click();
+      await Promise.resolve();
+    });
+
+    const leaveBtn = [...dom.querySelectorAll("button")].find(
+      (b) => b.textContent === "Leave",
+    ) as HTMLButtonElement;
+    expect(leaveBtn).toBeDefined();
+    expect(document.activeElement).toBe(leaveBtn);
+
+    act(() => {
+      leaveBtn.click();
+    });
+
+    const restoredCodeInput = dom.querySelector(
+      'input[aria-label="Class code"]',
+    ) as HTMLInputElement;
+    expect(restoredCodeInput).not.toBeNull();
+    expect(document.activeElement).toBe(restoredCodeInput);
+  });
+
+  it("skips focus move on background 404 disconnect when focus is outside ClassCard", async () => {
+    const saved: JoinState = {
+      code: "ABCD",
+      studentId: "stu-1",
+      name: "Ada",
+      lessonId: "",
+    };
+    let rejectJoin!: (err: unknown) => void;
+    clientMocks.loadJoinState.mockReturnValue(saved);
+    clientMocks.joinClass.mockReturnValue(
+      new Promise((_resolve, reject) => {
+        rejectJoin = reject;
+      }),
+    );
+
+    const dom = mountHarness(saved);
+    const outsideBtn = dom.querySelector("#outside-btn") as HTMLButtonElement;
+    outsideBtn.focus();
+    expect(document.activeElement).toBe(outsideBtn);
+
+    await act(async () => {
+      rejectJoin({ status: 404 });
+      await Promise.resolve();
+    });
+
+    expect(dom.querySelector('input[aria-label="Class code"]')).not.toBeNull();
+    expect(document.activeElement).toBe(outsideBtn);
+  });
+
+  it("moves focus to Class code on background 410 disconnect when focus is inside ClassCard", async () => {
+    const saved: JoinState = {
+      code: "ABCD",
+      studentId: "stu-1",
+      name: "Ada",
+      lessonId: "",
+    };
+    let rejectJoin!: (err: unknown) => void;
+    clientMocks.loadJoinState.mockReturnValue(saved);
+    clientMocks.joinClass.mockReturnValue(
+      new Promise((_resolve, reject) => {
+        rejectJoin = reject;
+      }),
+    );
+
+    const dom = mountHarness(saved);
+    const leaveBtn = [...dom.querySelectorAll("button")].find(
+      (b) => b.textContent === "Leave",
+    ) as HTMLButtonElement;
+    leaveBtn.focus();
+    expect(document.activeElement).toBe(leaveBtn);
+
+    await act(async () => {
+      rejectJoin({ status: 410 });
+      await Promise.resolve();
+    });
+
+    const codeInput = dom.querySelector('input[aria-label="Class code"]') as HTMLInputElement;
+    expect(codeInput).not.toBeNull();
+    expect(document.activeElement).toBe(codeInput);
+  });
+});

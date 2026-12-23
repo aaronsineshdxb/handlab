@@ -19,6 +19,7 @@ import {
   isPlaylistComplete,
   type Playlist,
 } from "../lib/lessons/playlists";
+import { useFocusTransition } from "../lib/useFocusTransition";
 
 export type LessonLevelMode = "intro" | "advanced" | "both";
 
@@ -129,6 +130,9 @@ function LessonPanel({
   const [hintRevealed, setHintRevealed] = useState(false);
   const [ghostOn, setGhostOn] = useState(false);
   const ghostRef = useRef(false);
+  const hintTextRef = useRef<HTMLParagraphElement>(null);
+  const ghostStatusRef = useRef<HTMLParagraphElement>(null);
+  const requestFocus = useFocusTransition();
   const visibleStepIndexes = lesson ? getVisibleStepIndexes(lesson, levelMode) : [];
   const activeStepPosition = visibleStepIndexes.indexOf(stepIdx);
   const step = activeStepPosition >= 0 ? lesson?.steps[stepIdx] : undefined;
@@ -437,6 +441,7 @@ function LessonPanel({
                   type="button"
                   className="btn ghost lesson-panel__ladder-btn"
                   onClick={() => {
+                    requestFocus(hintTextRef);
                     setHintRevealed(true);
                     onHintUsed?.();
                   }}
@@ -445,7 +450,7 @@ function LessonPanel({
                 </button>
               )}
               {step.hint && hintShown && (
-                <p className="m-sub lesson-panel__text">
+                <p ref={hintTextRef} tabIndex={-1} className="m-sub lesson-panel__text">
                   Hint: {step.hint}
                 </p>
               )}
@@ -456,6 +461,7 @@ function LessonPanel({
                   onClick={() => {
                     const accepted = onShowSolution?.(JSON.stringify(step.solution));
                     if (accepted === false) return;
+                    requestFocus(ghostStatusRef);
                     setGhostOn(true);
                     onHintUsed?.();
                   }}
@@ -464,7 +470,12 @@ function LessonPanel({
                 </button>
               )}
               {ghostOn && (
-                <p className="m-sub lesson-panel__text" role="status">
+                <p
+                  ref={ghostStatusRef}
+                  tabIndex={-1}
+                  className="m-sub lesson-panel__text"
+                  role="status"
+                >
                   Solution ghost showing — match it, then hide it by going back
                   or forward.
                 </p>

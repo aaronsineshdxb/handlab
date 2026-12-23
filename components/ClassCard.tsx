@@ -16,6 +16,7 @@ import {
   type JoinState,
 } from "../lib/classroom/client";
 import { CODE_LENGTH } from "../lib/classroom/constants";
+import { useFocusTransition } from "../lib/useFocusTransition";
 
 export interface ClassCardProps {
   /** Currently persisted join state (null when not in a class). */
@@ -38,6 +39,10 @@ export default function ClassCard({ classState, onJoined, onLeft }: ClassCardPro
   const [error, setError] = useState<string | null>(null);
   // Set by Leave: a re-join that is still in flight must not undo it.
   const leftRef = useRef(false);
+  const cardRef = useRef<HTMLElement>(null);
+  const leaveBtnRef = useRef<HTMLButtonElement>(null);
+  const codeInputRef = useRef<HTMLInputElement>(null);
+  const requestFocus = useFocusTransition();
 
   const doJoin = async (joinCode: string, joinName: string): Promise<Lesson | null> => {
     const res = await joinClass(joinCode, joinName);
@@ -48,6 +53,7 @@ export default function ClassCard({ classState, onJoined, onLeft }: ClassCardPro
       lessonId: res.lesson?.id ?? "",
     };
     saveJoinState(state);
+    requestFocus(leaveBtnRef);
     onJoined(state, res.lesson);
     return res.lesson;
   };
@@ -79,6 +85,9 @@ export default function ClassCard({ classState, onJoined, onLeft }: ClassCardPro
         // ended class used to leave a dead "class" card and no explanation.
         const status = (err as { status?: unknown } | null)?.status;
         if (status === 404 || status === 410) {
+          if (cardRef.current?.contains(document.activeElement)) {
+            requestFocus(codeInputRef);
+          }
           clearJoinState();
           onLeft();
           setError("class ended — ask your teacher for a new code");
@@ -116,17 +125,18 @@ export default function ClassCard({ classState, onJoined, onLeft }: ClassCardPro
 
   const leave = (): void => {
     leftRef.current = true;
+    requestFocus(codeInputRef);
     clearJoinState();
     onLeft();
   };
 
   if (classState) {
     return (
-      <section className="class-card class-card--joined" aria-label="Class">
+      <section ref={cardRef} className="class-card class-card--joined" aria-label="Class">
         <span className="class-card__label">class</span>
         <b className="class-card__code">{classState.code}</b>
         <span className="class-card__name">{classState.name}</span>
-        <button type="button" className="btn ghost" onClick={leave}>
+        <button ref={leaveBtnRef} type="button" className="btn ghost" onClick={leave}>
           Leave
         </button>
         {error && (
@@ -139,10 +149,11 @@ export default function ClassCard({ classState, onJoined, onLeft }: ClassCardPro
   }
 
   return (
-    <section className="class-card" aria-label="Join a class">
+    <section ref={cardRef} className="class-card" aria-label="Join a class">
       <span className="class-card__label">Join your teacher&apos;s class</span>
       <div className="class-card__row">
         <input
+          ref={codeInputRef}
           className="class-card__input"
           value={code}
           onChange={(e) => setCode(e.target.value.toUpperCase().slice(0, CODE_LENGTH))}
