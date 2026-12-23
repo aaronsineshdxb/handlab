@@ -193,11 +193,8 @@ export class HandLabFallbackEngine {
   private selected: Obj2D | null = null;
   private dragging: Obj2D | null = null;
   private downPos = { x: 0, y: 0 };
-  private pinchDownAt = 0;
   private pinchHeld = false;
 
-  // Zoom disabled: view scale stays fixed at 1.
-  private zoom = 1;
   private toastT: ReturnType<typeof setTimeout> | undefined;
   private hudCache = {} as Record<keyof HudNodes, string>;
   // Perf: canvas is position:fixed inset:0 with style w/h synced to the
@@ -304,7 +301,6 @@ export class HandLabFallbackEngine {
     });
     window.addEventListener("pointermove", this.onPointerMove);
     window.addEventListener("pointerup", this.onPointerUp);
-    // Zoom disabled: no wheel listener.
     window.addEventListener("keydown", this.onKeyDown);
     window.addEventListener("resize", this.onResize);
     window.visualViewport?.addEventListener("resize", this.onResize);
@@ -352,7 +348,6 @@ export class HandLabFallbackEngine {
     this.motionOff = null;
     window.removeEventListener("pointermove", this.onPointerMove);
     window.removeEventListener("pointerup", this.onPointerUp);
-    // No wheel listener (zoom disabled) — nothing to remove.
     window.removeEventListener("keydown", this.onKeyDown);
     window.removeEventListener("resize", this.onResize);
     window.visualViewport?.removeEventListener("resize", this.onResize);
@@ -978,20 +973,12 @@ export class HandLabFallbackEngine {
     };
   }
 
-  private view(): { s: number; ox: number; oy: number } {
-    const cv = this.opts.canvas;
-    const w = cv.clientWidth || window.innerWidth;
-    const h = cv.clientHeight || window.innerHeight;
-    const s = Math.min(w / WORLD_W, h / WORLD_H) * this.zoom;
-    return { s: s * 60, ox: w / 2, oy: h / 2 };
-  }
-
   private updateViewCache(): void {
     const w = window.innerWidth || 1;
     const h = window.innerHeight || 1;
     this.viewW = w;
     this.viewH = h;
-    this.viewBase = Math.min(w / WORLD_W, h / WORLD_H) * this.zoom;
+    this.viewBase = Math.min(w / WORLD_W, h / WORLD_H);
   }
 
   /** Wireframe overlay for placed solids (Rust/WASM 3D Studio). */
@@ -1254,7 +1241,6 @@ export class HandLabFallbackEngine {
     this.cursor.y = p.y;
     this.cursor.z = 0;
     this.downPos = { ...p };
-    this.pinchDownAt = performance.now();
     this.pinchHeld = true;
     if (this.lineMode && !e.shiftKey) {
       const hit = this.nearestObj(p.x, p.y, 0.5);
@@ -1791,7 +1777,7 @@ export class HandLabFallbackEngine {
     g.fillRect(0, 0, w, h);
 
     if (this.grid) {
-      const step = 40 * this.zoom;
+      const step = 40;
       g.strokeStyle = C.gridFaint;
       g.lineWidth = 1;
       g.beginPath();

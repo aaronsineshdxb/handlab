@@ -534,7 +534,6 @@ export class HandLabEngine {
   private rulerCalibrating = false;
   private rulerSpanCm = 0;
   private rulerCmPerMeter: number | null = null;
-  private rulerSpanMeters = 0;
 
   // chain label variants (line-drawer chips): Σ-angle-sum on closed loops /
   // a²+b²−c² residual on open 3-point chains. OFF = existing text unchanged.
@@ -2312,7 +2311,6 @@ export class HandLabEngine {
       // First both-pinch frame after arming: this spread IS the student's
       // measured span. Commit whatever cmPerMeterFor returns — its own
       // 0.02 m floor already rejects degenerate samples.
-      this.rulerSpanMeters = aMeters;
       this.rulerCmPerMeter = cmPerMeterFor(this.rulerSpanCm, aMeters);
       this.rulerCalibrating = false;
     }
@@ -2411,9 +2409,6 @@ export class HandLabEngine {
     }
     if (this.mouseDown && (this.grabbed || this.grabbedHandle)) this.onPinchMove();
   };
-
-  // Zoom disabled: camera stays fixed — wheel does nothing.
-  private onWheel = (_e: WheelEvent): void => {};
 
   private onCanvasPointerDown = (e: PointerEvent): void => {
     if (this.handActive) return;
