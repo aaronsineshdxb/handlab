@@ -1,5 +1,6 @@
 import type { CheckKind, Lesson, NumVal, VarSpec } from "./types";
 import { isTemplateRef, templateName, usedVarNames } from "./vars";
+import { isValidSceneData } from "../sceneStorage";
 
 export const MAX_ID_LENGTH = 100;
 export const MAX_TITLE_LENGTH = 200;
@@ -39,43 +40,12 @@ const isNumField =
 /** A lesson step's optional solution ghost: the same SceneData JSON the
  *  scene export writes. Shape names are only structurally checked here;
  *  the engine rejects unknown shapes when the ghost actually renders. */
-const SCENE_COORD_LIMIT = 100;
-
-const isNum3 = (a: unknown): a is [number, number, number] =>
-  Array.isArray(a) &&
-  a.length === 3 &&
-  a.every(
-    (v) =>
-      typeof v === "number" &&
-      Number.isFinite(v) &&
-      Math.abs(v) <= SCENE_COORD_LIMIT,
-  );
-
-export const isSceneData = (value: unknown): boolean => {
-  if (!isRecord(value) || value.version !== 1) return false;
-  if (
-    !Array.isArray(value.objects) ||
-    !Array.isArray(value.chains) ||
-    value.objects.length > 500 ||
-    value.chains.length > 100
-  )
-    return false;
-  for (const o of value.objects) {
-    if (
-      !isRecord(o) ||
-      !isText(o.s, MAX_ID_LENGTH) ||
-      !isText(o.c, 7) ||
-      !/^#[0-9a-fA-F]{6}$/.test(o.c) ||
-      !isNum3(o.p) ||
-      !isNum3(o.r)
-    )
-      return false;
-  }
-  for (const ch of value.chains) {
-    if (!Array.isArray(ch) || ch.length > 200 || !ch.every(isNum3)) return false;
-  }
-  return true;
-};
+export const isSceneData = (value: unknown): boolean =>
+  isValidSceneData(value, {
+    isValidShape: (s) => isText(s, MAX_ID_LENGTH),
+    requireHexColor: true,
+    validateScale: false,
+  });
 
 const isVarSpec = (value: unknown): value is VarSpec =>
   isRecord(value) &&

@@ -27,6 +27,12 @@ import {
   type Vec3,
 } from "./xr/input";
 import { isIPadOS } from "./caps";
+import {
+  importSceneJsonText,
+  isValidSceneData,
+  loadSceneFromStorage,
+  saveSceneToStorage,
+} from "./sceneStorage";
 
 export type VrShapeName =
   | "cube"
@@ -110,25 +116,8 @@ export interface VrEngineOpts {
   onFatal?: (msg: string) => void;
 }
 
-// Audit §3.1: see lib/engine.ts — same bound for the VR scene importer.
-const SCENE_COORD_LIMIT = 100;
-
-function isNum3(a: unknown): a is [number, number, number] {
-  return (
-    Array.isArray(a) &&
-    a.length === 3 &&
-    a.every(
-      (v) =>
-        typeof v === "number" &&
-        Number.isFinite(v) &&
-        Math.abs(v) <= SCENE_COORD_LIMIT,
-    )
-  );
-}
-
 const PLACE_MIN: Vec3 = [-4, -2.5, -3.9];
 const PLACE_MAX: Vec3 = [4, 2.5, 3.9];
-const STORE_KEY = "handlab.scene.v1"; // shared with desktop lab
 
 export class VRHandLabEngine {
   private opts: VrEngineOpts;
@@ -793,27 +782,15 @@ export class VRHandLabEngine {
   }
 
   importScene(data: VrSceneData): boolean {
-    const bad = (): boolean => {
+    if (
+      !isValidSceneData(data, {
+        isValidShape: (s) => Boolean(vrShapeFor(s)),
+        requireHexColor: true,
+        validateScale: false,
+      })
+    ) {
       this.toast("scene data invalid — nothing loaded");
       return false;
-    };
-    if (!data || data.version !== 1) return bad();
-    if (
-      !Array.isArray(data.objects) ||
-      !Array.isArray(data.chains) ||
-      data.objects.length > 500 ||
-      data.chains.length > 100
-    )
-      return bad();
-    for (const o of data.objects) {
-      if (
-        !o || !vrShapeFor(o.s) || typeof o.c !== "string" ||
-        !/^#[0-9a-fA-F]{6}$/.test(o.c) || !isNum3(o.p) || !isNum3(o.r)
-      )
-        return bad();
-    }
-    for (const ch of data.chains) {
-      if (!Array.isArray(ch) || ch.length > 200 || !ch.every(isNum3)) return bad();
     }
     this.clearAll();
     this.clearLines();
@@ -845,36 +822,24 @@ export class VRHandLabEngine {
   }
 
   importSceneJson(text: string): boolean {
-    try {
-      return this.importScene(JSON.parse(text) as VrSceneData);
-    } catch {
-      this.toast("scene file is not valid JSON");
-      return false;
-    }
+    return importSceneJsonText<VrSceneData>(
+      text,
+      (data) => this.importScene(data),
+      (msg) => this.toast(msg),
+    );
   }
 
   saveToStorage(): void {
-    try {
-      localStorage.setItem(STORE_KEY, JSON.stringify(this.exportScene()));
-      this.toast("scene saved — shared with desktop lab");
-    } catch {
-      this.toast("scene save failed (storage full?)");
-    }
+    saveSceneToStorage(this.exportScene(), (msg) => this.toast(msg), {
+      savedToast: "scene saved — shared with desktop lab",
+    });
   }
 
   loadFromStorage(): void {
-    let raw: string | null = null;
-    try {
-      raw = localStorage.getItem(STORE_KEY);
-    } catch {
-      this.toast("saved scene unreadable");
-      return;
-    }
-    if (!raw) {
-      this.toast("no saved scene yet");
-      return;
-    }
-    this.importSceneJson(raw);
+    loadSceneFromStorage(
+      (raw) => this.importSceneJson(raw),
+      (msg) => this.toast(msg),
+    );
   }
 
   /* ---------------- per-frame ---------------- */
