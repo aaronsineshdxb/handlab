@@ -816,494 +816,498 @@ function UnifiedLab() {
         </div>
       </div>
 
-      <nav className="sc-rail" aria-label="Showcase controls">
-        <button
-          ref={(el) => { drawerTriggerRefs.current.shapes = el; }}
-          type="button"
-          className={"sc-fab" + (drawer === "shapes" ? " active" : "")}
-          aria-expanded={drawer === "shapes"}
-          aria-controls="sc-drawer-shapes"
-          aria-label="Shapes"
-          title="Shape library"
-          onClick={() => toggleDrawer("shapes")}
-        >
-          <span><ShapesIcon size={18} /></span><i>shapes</i>
-        </button>
-        <button
-          ref={(el) => { drawerTriggerRefs.current.line = el; }}
-          type="button"
-          className={"sc-fab" + (drawer === "line" ? " active" : "")}
-          aria-expanded={drawer === "line"}
-          aria-controls="sc-drawer-line"
-          aria-label="Lines and measure tools"
-          title="Line + measure tools"
-          onClick={() => toggleDrawer("line")}
-        >
-          <span><LineToolIcon size={18} /></span><i>lines</i>
-        </button>
-        <button
-          ref={(el) => { drawerTriggerRefs.current.controls = el; }}
-          type="button"
-          className={"sc-fab" + (drawer === "controls" ? " active" : "")}
-          aria-expanded={drawer === "controls"}
-          aria-controls="sc-drawer-controls"
-          aria-label="Scene controller"
-          title="Keyboard & single-pointer scene controller"
-          onClick={() => toggleDrawer("controls")}
-        >
-          <span><SceneControlIcon size={18} /></span><i>control</i>
-        </button>
-        <button
-          type="button"
-          className={"sc-fab" + (previewOpen ? " active" : "")}
-          aria-pressed={previewOpen}
-          aria-label="Camera preview"
-          title="Webcam preview"
-          onClick={togglePreview}
-        >
-          <span><CameraIcon size={18} /></span><i>camera</i>
-        </button>
-        <button
-          type="button"
-          className={"sc-fab" + (mathOpen ? " active" : "")}
-          aria-expanded={mathOpen}
-          aria-controls="solid-math-panel"
-          aria-label="Math panel"
-          title="Live mathematics"
-          onClick={toggleMath}
-        >
-          <span><MathSigmaIcon size={18} /></span><i>math</i>
-        </button>
-        <button
-          ref={(el) => { drawerTriggerRefs.current.lessons = el; }}
-          type="button"
-          className={"sc-fab" + (drawer === "lessons" ? " active" : "")}
-          aria-expanded={drawer === "lessons"}
-          aria-controls="sc-drawer-lessons"
-          aria-label="Learn lessons"
-          title="Guided lessons"
-          onClick={() => toggleDrawer("lessons")}
-        >
-          <span><LessonsIcon size={18} /></span><i>learn</i>
-        </button>
-        <button
-          ref={(el) => { drawerTriggerRefs.current.settings = el; }}
-          type="button"
-          className={"sc-fab" + (drawer === "settings" ? " active" : "")}
-          aria-expanded={drawer === "settings"}
-          aria-controls="sc-drawer-settings"
-          aria-label="Settings and scene"
-          title="Settings & scene"
-          onClick={() => toggleDrawer("settings")}
-        >
-          <span><SettingsIcon size={18} /></span><i>scene</i>
-        </button>
-        <button
-          ref={(el) => { drawerTriggerRefs.current.help = el; }}
-          type="button"
-          className={"sc-fab" + (drawer === "help" ? " active" : "")}
-          aria-expanded={drawer === "help"}
-          aria-controls="sc-drawer-help"
-          aria-label="Help and gesture map"
-          title="Gesture map"
-          onClick={() => toggleDrawer("help")}
-        >
-          <span><HelpIcon size={18} /></span><i>help</i>
-        </button>
-      </nav>
-
-      <AnimatePresence mode="wait">
-        {drawer === "shapes" && (
-          <motion.aside
-            key="drawer-shapes"
-            id="sc-drawer-shapes"
-            className={drawerClass}
-            aria-label="Shape library"
-            {...drawerMotion}
-          >
-            <div className="sc-drawer__head">
-              <h2>{studio ? "Full library" : "Foundations"}</h2>
-              <button type="button" aria-label="Close" onClick={() => closeDrawer(true)}>
-                <CloseXIcon size={14} />
-              </button>
-            </div>
-            <div className="sc-shape-grid">
-              {shapes.map((id) => (
-                <button
-                  key={id}
-                  type="button"
-                  className={"sc-shape" + (ui.shape === id ? " on" : "")}
-                  aria-pressed={ui.shape === id}
-                  onClick={() => selectShape(id)}
-                >
-                  <b className="sc-shape__title">
-                    <ShapeGlyph shape={id} size={16} />
-                    <span>{SHAPE_LABELS[id]}</span>
-                  </b>
+      <div className="sc-hud-body">
+        <AnimatePresence mode="wait">
+          {drawer === "shapes" && (
+            <motion.aside
+              key="drawer-shapes"
+              id="sc-drawer-shapes"
+              className={drawerClass}
+              aria-label="Shape library"
+              {...drawerMotion}
+            >
+              <div className="sc-drawer__head">
+                <h2>{studio ? "Full library" : "Foundations"}</h2>
+                <button type="button" aria-label="Close" onClick={() => closeDrawer(true)}>
+                  <CloseXIcon size={14} />
                 </button>
-              ))}
-            </div>
-            <h3 className="solid-math__h">Color</h3>
-            <ColorWell color={ui.color} onChange={(c) => engineRef.current?.setColor(c)} />
-            <h3 className="solid-math__h">View</h3>
-            <div className="sc-chips">
-              <button type="button" className={"sc-chip" + (ui.spin ? " on" : "")} aria-pressed={ui.spin} onClick={() => engineRef.current?.toggleSpin()}>
-                <RotateCwIcon size={13} />
-                <span>Spin</span>
-              </button>
-              <button type="button" className={"sc-chip" + (ui.grid ? " on" : "")} aria-pressed={ui.grid} onClick={() => engineRef.current?.toggleGrid()}>
-                <GridIcon size={13} />
-                <span>Grid</span>
-              </button>
-              <button type="button" className="sc-chip" onClick={() => engineRef.current?.recenter()}>
-                <CrosshairIcon size={13} />
-                <span>Recenter</span>
-              </button>
-            </div>
-          </motion.aside>
-        )}
+              </div>
+              <div className="sc-shape-grid">
+                {shapes.map((id) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className={"sc-shape" + (ui.shape === id ? " on" : "")}
+                    aria-pressed={ui.shape === id}
+                    onClick={() => selectShape(id)}
+                  >
+                    <b className="sc-shape__title">
+                      <ShapeGlyph shape={id} size={16} />
+                      <span>{SHAPE_LABELS[id]}</span>
+                    </b>
+                  </button>
+                ))}
+              </div>
+              <h3 className="solid-math__h">Color</h3>
+              <ColorWell color={ui.color} onChange={(c) => engineRef.current?.setColor(c)} />
+              <h3 className="solid-math__h">View</h3>
+              <div className="sc-chips">
+                <button type="button" className={"sc-chip" + (ui.spin ? " on" : "")} aria-pressed={ui.spin} onClick={() => engineRef.current?.toggleSpin()}>
+                  <RotateCwIcon size={13} />
+                  <span>Spin</span>
+                </button>
+                <button type="button" className={"sc-chip" + (ui.grid ? " on" : "")} aria-pressed={ui.grid} onClick={() => engineRef.current?.toggleGrid()}>
+                  <GridIcon size={13} />
+                  <span>Grid</span>
+                </button>
+                <button type="button" className="sc-chip" onClick={() => engineRef.current?.recenter()}>
+                  <CrosshairIcon size={13} />
+                  <span>Recenter</span>
+                </button>
+              </div>
+            </motion.aside>
+          )}
 
-        {drawer === "controls" && (
-          <motion.aside
-            key="drawer-controls"
-            id="sc-drawer-controls"
-            className={drawerClass}
-            aria-label="Scene controller"
-            {...drawerMotion}
-          >
-            <div className="sc-drawer__head">
-              <h2>Scene controller</h2>
-              <button type="button" aria-label="Close" onClick={() => closeDrawer(true)}>
-                <CloseXIcon size={14} />
-              </button>
-            </div>
-            <SceneController
-              variant="showcase"
-              objects={sceneObjects}
-              lineMode={ui.lineMode}
-              shapeLabel={shapeLabel}
-              onSelectObject={(idx) => engineRef.current?.selectObjectByIndex(idx)}
-              onCycleSelection={(d) => engineRef.current?.cycleSelection(d)}
-              onNudge={(dx, dy, dz) => engineRef.current?.nudgeSelectedOrCursor(dx, dy, dz)}
-              onDeleteSelected={() => { engineRef.current?.deleteSelected(); }}
-              onPlaceShape={() => engineRef.current?.placeCurrentShape()}
-              onDropLinePoint={() => engineRef.current?.dropLinePointAtCursor()}
-              onFinishLine={() => engineRef.current?.finishLine()}
-              onOrbit={(da, dp) => engineRef.current?.orbitCameraBy(da, dp)}
-              onZoom={(d) => engineRef.current?.zoomCameraBy(d)}
-              onResetView={() => engineRef.current?.resetCameraView()}
-            />
-          </motion.aside>
-        )}
-
-        {drawer === "settings" && (
-          <motion.aside
-            key="drawer-settings"
-            id="sc-drawer-settings"
-            className={drawerClass}
-            aria-label="Settings and scene"
-            {...drawerMotion}
-          >
-            <div className="sc-drawer__head">
-              <h2>Settings &amp; scene</h2>
-              <button type="button" aria-label="Close" onClick={() => closeDrawer(true)}>
-                <CloseXIcon size={14} />
-              </button>
-            </div>
-            <h3 className="solid-math__h">Display</h3>
-            <ThemeToggle />
-            <AccentSection headingLevel={3} />
-            <h3 className="solid-math__h">Scene</h3>
-            <div className="sc-chips">
-              <button type="button" className="sc-chip" onClick={() => engineRef.current?.saveToStorage()}>
-                <SaveIcon size={13} />
-                <span>Save</span>
-              </button>
-              <button type="button" className="sc-chip" onClick={() => engineRef.current?.loadFromStorage()}>
-                <FolderOpenIcon size={13} />
-                <span>Load</span>
-              </button>
-              <button type="button" className="sc-chip" onClick={onExportFile}>
-                <DownloadIcon size={13} />
-                <span>Export JSON</span>
-              </button>
-              <button type="button" className="sc-chip" onClick={() => fileRef.current?.click()}>
-                <UploadIcon size={13} />
-                <span>Import JSON</span>
-              </button>
-            </div>
-            <input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void onImportFile(f); e.target.value = ""; }} />
-            <h3 className="solid-math__h">Ghost overlay</h3>
-            <div className="sc-chips">
-              <button type="button" className="sc-chip" onClick={() => ghostFileRef.current?.click()}>
-                Import ghost
-              </button>
-              <button type="button" className="sc-chip" onClick={onGhostClear}>
-                Clear ghost
-              </button>
-            </div>
-            <p className="sc-note">Load a target scene as a translucent ghost to match — ghosts ignore checks, picking, and exports.</p>
-            <input ref={ghostFileRef} type="file" accept="application/json,.json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void onGhostImport(f); e.target.value = ""; }} />
-          </motion.aside>
-        )}
-
-        {drawer === "line" && (
-          <motion.aside
-            key="drawer-line"
-            id="sc-drawer-line"
-            className={drawerClass}
-            aria-label="Line tools"
-            {...drawerMotion}
-          >
-            <div className="sc-drawer__head">
-              <h2>Measure · lines <kbd>L</kbd></h2>
-              <button type="button" aria-label="Close" onClick={() => closeDrawer(true)}>
-                <CloseXIcon size={14} />
-              </button>
-            </div>
-            <div className="sc-chips">
-              <button type="button" className={"sc-chip" + (ui.lineMode ? " on" : "")} aria-pressed={ui.lineMode} onClick={() => engineRef.current?.setLineMode(!ui.lineMode)}>
-                Line: {ui.lineMode ? "On" : "Off"}
-              </button>
-              <button type="button" className={"sc-chip" + (ui.snapOn ? " on" : "")} aria-pressed={ui.snapOn} onClick={() => engineRef.current?.toggleSnap()}>Snap</button>
-            </div>
-            <div className="sc-chips">
-              <button type="button" className="sc-chip" onClick={() => engineRef.current?.undo()}>Undo</button>
-              <button type="button" className="sc-chip" onClick={() => engineRef.current?.clearLines()}>Clear lines</button>
-              <button type="button" className="sc-chip" onClick={() => engineRef.current?.clearAll()}>Clear solids</button>
-            </div>
-            <div className="sc-chips">
-              <button
-                type="button"
-                className={"sc-chip" + (angleSumChip ? " on" : "")}
-                aria-pressed={angleSumChip}
-                onClick={() => { const on = !angleSumChip; setAngleSumChip(on); engineRef.current?.setChainMathMode?.("angleSum", on); }}
-              >Σ angles</button>
-              <button
-                type="button"
-                className={"sc-chip" + (pythagChip ? " on" : "")}
-                aria-pressed={pythagChip}
-                onClick={() => { const on = !pythagChip; setPythagChip(on); engineRef.current?.setChainMathMode?.("pythag", on); }}
-              >a²+b²=c²</button>
-            </div>
-            <div className="sc-chips">
-              <button
-                type="button"
-                className={"sc-chip" + (rulerChip ? " on" : "")}
-                aria-pressed={rulerChip}
-                onClick={() => {
-                  const on = !!engineRef.current?.toggleRuler();
-                  setRulerChip(on);
-                  if (on) engineRef.current?.setRulerSpanCm(spanCm);
-                }}
-              >Ruler</button>
-            </div>
-            <label className="sc-slider">
-              <span className="sc-slider__head"><span>Hand span</span><b>{spanCm.toFixed(0)} cm</b></span>
-              <input
-                type="range"
-                min={10}
-                max={30}
-                step={1}
-                value={spanCm}
-                style={sliderTrackStyle(spanCm, 10, 30)}
-                onChange={(e) => {
-                  const cm = Number(e.target.value);
-                  setSpanCm(cm);
-                  if (rulerChip) engineRef.current?.setRulerSpanCm(cm);
-                }}
-                aria-label="My hand span in centimeters"
+          {drawer === "controls" && (
+            <motion.aside
+              key="drawer-controls"
+              id="sc-drawer-controls"
+              className={drawerClass}
+              aria-label="Scene controller"
+              {...drawerMotion}
+            >
+              <div className="sc-drawer__head">
+                <h2>Scene controller</h2>
+                <button type="button" aria-label="Close" onClick={() => closeDrawer(true)}>
+                  <CloseXIcon size={14} />
+                </button>
+              </div>
+              <SceneController
+                variant="showcase"
+                objects={sceneObjects}
+                lineMode={ui.lineMode}
+                shapeLabel={shapeLabel}
+                onSelectObject={(idx) => engineRef.current?.selectObjectByIndex(idx)}
+                onCycleSelection={(d) => engineRef.current?.cycleSelection(d)}
+                onNudge={(dx, dy, dz) => engineRef.current?.nudgeSelectedOrCursor(dx, dy, dz)}
+                onDeleteSelected={() => { engineRef.current?.deleteSelected(); }}
+                onPlaceShape={() => engineRef.current?.placeCurrentShape()}
+                onDropLinePoint={() => engineRef.current?.dropLinePointAtCursor()}
+                onFinishLine={() => engineRef.current?.finishLine()}
+                onOrbit={(da, dp) => engineRef.current?.orbitCameraBy(da, dp)}
+                onZoom={(d) => engineRef.current?.zoomCameraBy(d)}
+                onResetView={() => engineRef.current?.resetCameraView()}
               />
-            </label>
-            <p className="sc-note">Ruler: pinch both hands to measure the distance between pinch points. Set your real span above, then pinch that span to calibrate readouts in ≈ cm.</p>
-            <div className="sc-chips">
-              <button
-                type="button"
-                className="sc-chip"
-                title="Place the current shape without leaving line mode (P / Shift+click)"
-                onClick={() => engineRef.current?.placeCurrentShape()}
-              >
-                <span>Place {shapeLabel}</span>
-                <kbd>P</kbd>
-              </button>
-              {ui.lineMode && (
-                <>
-                  <button
-                    type="button"
-                    className="sc-chip on"
-                    onClick={() => engineRef.current?.dropLinePointAtCursor()}
-                  >
-                    <span>Drop line point</span>
-                    <kbd>Space</kbd>
-                  </button>
-                  <button
-                    type="button"
-                    className="sc-chip"
-                    onClick={() => engineRef.current?.finishLine()}
-                  >
-                    <span>Finish</span>
-                    <kbd>Enter</kbd>
-                  </button>
-                </>
-              )}
-            </div>
-            <p className="sc-note">Tap points, press <kbd>Space</kbd> on the canvas, or click Drop line point to measure — lengths, angles, and area update live. Finish with <kbd>Enter</kbd>. Solids stay creatable in line mode via Place / <kbd>P</kbd>.</p>
-          </motion.aside>
-        )}
+            </motion.aside>
+          )}
 
-        {drawer === "help" && (
-          <motion.aside
-            key="drawer-help"
-            id="sc-drawer-help"
-            className={drawerClass}
-            aria-label="Gesture and keyboard map"
-            {...drawerMotion}
-          >
-            <div className="sc-drawer__head">
-              <h2>Controls &amp; shortcuts</h2>
-              <button type="button" aria-label="Close" onClick={() => closeDrawer(true)}>
-                <CloseXIcon size={14} />
-              </button>
-            </div>
-            <p className="sc-note"><kbd>Tab</kbd> focus canvas · <kbd>Space</kbd> place solid / drop line point</p>
-            <p className="sc-note"><kbd>[</kbd> <kbd>]</kbd> select solid · <kbd>Arrows</kbd> / <kbd>PgUp</kbd> <kbd>PgDn</kbd> move X/Y/Z (<kbd>Shift</kbd> fine)</p>
-            <p className="sc-note"><kbd>Del</kbd> delete selected · <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> orbit · <kbd>+</kbd> <kbd>-</kbd> zoom · <kbd>0</kbd> reset view</p>
-            <p className="sc-note"><kbd>L</kbd> line mode · <kbd>Enter</kbd> finish line · <kbd>P</kbd> place shape · <kbd>R</kbd> recenter</p>
-            <p className="sc-note">No dragging? Open the <b>Control</b> drawer for single-pointer object, nudge, line, and camera buttons.</p>
-            <p className="sc-note">Webcam: <kbd>pinch tap</kbd> place / select · <kbd>hold</kbd> grab + drag · <kbd>fist 0.6s</kbd> delete hovered.</p>
-          </motion.aside>
-        )}
+          {drawer === "settings" && (
+            <motion.aside
+              key="drawer-settings"
+              id="sc-drawer-settings"
+              className={drawerClass}
+              aria-label="Settings and scene"
+              {...drawerMotion}
+            >
+              <div className="sc-drawer__head">
+                <h2>Settings &amp; scene</h2>
+                <button type="button" aria-label="Close" onClick={() => closeDrawer(true)}>
+                  <CloseXIcon size={14} />
+                </button>
+              </div>
+              <h3 className="solid-math__h">Display</h3>
+              <ThemeToggle />
+              <AccentSection headingLevel={3} />
+              <h3 className="solid-math__h">Scene</h3>
+              <div className="sc-chips">
+                <button type="button" className="sc-chip" onClick={() => engineRef.current?.saveToStorage()}>
+                  <SaveIcon size={13} />
+                  <span>Save</span>
+                </button>
+                <button type="button" className="sc-chip" onClick={() => engineRef.current?.loadFromStorage()}>
+                  <FolderOpenIcon size={13} />
+                  <span>Load</span>
+                </button>
+                <button type="button" className="sc-chip" onClick={onExportFile}>
+                  <DownloadIcon size={13} />
+                  <span>Export JSON</span>
+                </button>
+                <button type="button" className="sc-chip" onClick={() => fileRef.current?.click()}>
+                  <UploadIcon size={13} />
+                  <span>Import JSON</span>
+                </button>
+              </div>
+              <input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void onImportFile(f); e.target.value = ""; }} />
+              <h3 className="solid-math__h">Ghost overlay</h3>
+              <div className="sc-chips">
+                <button type="button" className="sc-chip" onClick={() => ghostFileRef.current?.click()}>
+                  Import ghost
+                </button>
+                <button type="button" className="sc-chip" onClick={onGhostClear}>
+                  Clear ghost
+                </button>
+              </div>
+              <p className="sc-note">Load a target scene as a translucent ghost to match — ghosts ignore checks, picking, and exports.</p>
+              <input ref={ghostFileRef} type="file" accept="application/json,.json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void onGhostImport(f); e.target.value = ""; }} />
+            </motion.aside>
+          )}
 
-        {drawer === "lessons" && (
-          <motion.aside
-            key="drawer-lessons"
-            id="sc-drawer-lessons"
-            className={`${drawerClass} sc-lessons`}
-            aria-label="Guided lessons"
-            {...drawerMotion}
-          >
-            <div className="sc-drawer__head">
-              <h2>Lessons</h2>
-              <button type="button" aria-label="Close" onClick={() => closeDrawer(true)}>
-                <CloseXIcon size={14} />
-              </button>
-            </div>
-            <LessonPanel
-              embedded
-              lessons={rolledLessons}
-              active={lessonId}
-              stepIdx={lessonStep}
-              onSelect={selectLesson}
-              onNext={(n) => setLessonStep(n)}
-              onBack={(n) => setLessonStep(n)}
-              progress={lessonId ? progressMap[lessonId] : undefined}
-              onQuizAnswer={handleQuizAnswer}
-              onNumericAnswer={handleNumericAnswer}
-              snap={engineSnap}
-              playlists={PLAYLISTS}
-              progressAll={progressMap}
-              showReroll={!!lessonId}
-              onReroll={handleReroll}
-              onShowSolution={handleShowSolution}
-              onHintUsed={handleHintUsed}
-              view={lessonView}
-              onViewChange={setLessonView}
-            />
-            <ClassCard
-              classState={classState}
-              onJoined={handleClassJoined}
-              onLeft={handleClassLeft}
-            />
-            <div className="sc-chips sc-chips--lessons">
-              <button type="button" className="sc-chip" disabled={!lessonId} onClick={onLessonExport}>
-                <DownloadIcon size={13} />
-                <span>Export lesson</span>
-              </button>
-              <button type="button" className="sc-chip" onClick={() => lessonFileRef.current?.click()}>
-                <UploadIcon size={13} />
-                <span>Import lesson</span>
-              </button>
-              <a className="sc-chip" href="/teacher">
-                Teacher desk
-              </a>
-            </div>
-            <input ref={lessonFileRef} type="file" accept="application/json,.json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void onLessonImport(f); e.target.value = ""; }} />
-          </motion.aside>
-        )}
-      </AnimatePresence>
-
-      <div className="sc-params" aria-label="Dimensions">
-        <b className="sc-params__shape">{shapeLabel}</b>
-        {mid === "knot" ? (
-          <label className="sc-slider">
-            <span className="sc-slider__head"><span>Size</span><b>{(dims.a ?? 1).toFixed(2)}×</b></span>
-            <input
-              type="range"
-              min={0.4}
-              max={2.5}
-              step={0.05}
-              value={dims.a ?? 1}
-              style={sliderTrackStyle(dims.a ?? 1, 0.4, 2.5)}
-              onChange={(e) => setDim("a", Number(e.target.value))}
-              aria-label="knot size"
-            />
-          </label>
-        ) : (
-          params.map((p) => {
-            const v = Number(dims[p.key] ?? paramDefault(p.key));
-            return (
-              <label className="sc-slider" key={p.key}>
-                <span className="sc-slider__head"><span>{p.label}</span><b>{v.toFixed(2)}&nbsp;cm</b></span>
+          {drawer === "line" && (
+            <motion.aside
+              key="drawer-line"
+              id="sc-drawer-line"
+              className={drawerClass}
+              aria-label="Lines and measure tools"
+              {...drawerMotion}
+            >
+              <div className="sc-drawer__head">
+                <h2>Measure · lines <kbd>L</kbd></h2>
+                <button type="button" aria-label="Close" onClick={() => closeDrawer(true)}>
+                  <CloseXIcon size={14} />
+                </button>
+              </div>
+              <div className="sc-chips">
+                <button type="button" className={"sc-chip" + (ui.lineMode ? " on" : "")} aria-pressed={ui.lineMode} onClick={() => engineRef.current?.setLineMode(!ui.lineMode)}>
+                  Line: {ui.lineMode ? "On" : "Off"}
+                </button>
+                <button type="button" className={"sc-chip" + (ui.snapOn ? " on" : "")} aria-pressed={ui.snapOn} onClick={() => engineRef.current?.toggleSnap()}>Snap</button>
+              </div>
+              <div className="sc-chips">
+                <button type="button" className="sc-chip" onClick={() => engineRef.current?.undo()}>Undo</button>
+                <button type="button" className="sc-chip" onClick={() => engineRef.current?.clearLines()}>Clear lines</button>
+                <button type="button" className="sc-chip" onClick={() => engineRef.current?.clearAll()}>Clear solids</button>
+              </div>
+              <div className="sc-chips">
+                <button
+                  type="button"
+                  className={"sc-chip" + (angleSumChip ? " on" : "")}
+                  aria-pressed={angleSumChip}
+                  onClick={() => { const on = !angleSumChip; setAngleSumChip(on); engineRef.current?.setChainMathMode?.("angleSum", on); }}
+                >Σ angles</button>
+                <button
+                  type="button"
+                  className={"sc-chip" + (pythagChip ? " on" : "")}
+                  aria-pressed={pythagChip}
+                  onClick={() => { const on = !pythagChip; setPythagChip(on); engineRef.current?.setChainMathMode?.("pythag", on); }}
+                >a²+b²=c²</button>
+              </div>
+              <div className="sc-chips">
+                <button
+                  type="button"
+                  className={"sc-chip" + (rulerChip ? " on" : "")}
+                  aria-pressed={rulerChip}
+                  onClick={() => {
+                    const on = !!engineRef.current?.toggleRuler();
+                    setRulerChip(on);
+                    if (on) engineRef.current?.setRulerSpanCm(spanCm);
+                  }}
+                >Ruler</button>
+              </div>
+              <label className="sc-slider">
+                <span className="sc-slider__head"><span>Hand span</span><b>{spanCm.toFixed(0)} cm</b></span>
                 <input
                   type="range"
-                  min={p.min}
-                  max={p.max}
-                  step={p.step}
-                  value={v}
-                  style={sliderTrackStyle(v, p.min, p.max)}
-                  onChange={(e) => setDim(p.key, Number(e.target.value))}
-                  aria-label={p.label}
+                  min={10}
+                  max={30}
+                  step={1}
+                  value={spanCm}
+                  style={sliderTrackStyle(spanCm, 10, 30)}
+                  onChange={(e) => {
+                    const cm = Number(e.target.value);
+                    setSpanCm(cm);
+                    if (rulerChip) engineRef.current?.setRulerSpanCm(cm);
+                  }}
+                  aria-label="My hand span in centimeters"
                 />
               </label>
-            );
-          })
-        )}
-        <div className="sc-params__depth" aria-label="Hand depth">
-          <span className="sc-slider__head"><span>depth&nbsp;(z)</span><b id="t-z" ref={tZRef}>0.0</b></span>
-          <div id="depthfill"><i id="depthi" ref={depthiRef}></i></div>
+              <p className="sc-note">Ruler: pinch both hands to measure the distance between pinch points. Set your real span above, then pinch that span to calibrate readouts in ≈ cm.</p>
+              <div className="sc-chips">
+                <button
+                  type="button"
+                  className="sc-chip"
+                  title="Place the current shape without leaving line mode (P / Shift+click)"
+                  onClick={() => engineRef.current?.placeCurrentShape()}
+                >
+                  <span>Place {shapeLabel}</span>
+                  <kbd>P</kbd>
+                </button>
+                {ui.lineMode && (
+                  <>
+                    <button
+                      type="button"
+                      className="sc-chip on"
+                      onClick={() => engineRef.current?.dropLinePointAtCursor()}
+                    >
+                      <span>Drop line point</span>
+                      <kbd>Space</kbd>
+                    </button>
+                    <button
+                      type="button"
+                      className="sc-chip"
+                      onClick={() => engineRef.current?.finishLine()}
+                    >
+                      <span>Finish</span>
+                      <kbd>Enter</kbd>
+                    </button>
+                  </>
+                )}
+              </div>
+              <p className="sc-note">Tap points, press <kbd>Space</kbd> on the canvas, or click Drop line point to measure — lengths, angles, and area update live. Finish with <kbd>Enter</kbd>. Solids stay creatable in line mode via Place / <kbd>P</kbd>.</p>
+            </motion.aside>
+          )}
+
+          {drawer === "help" && (
+            <motion.aside
+              key="drawer-help"
+              id="sc-drawer-help"
+              className={drawerClass}
+              aria-label="Gesture and keyboard map"
+              {...drawerMotion}
+            >
+              <div className="sc-drawer__head">
+                <h2>Controls &amp; shortcuts</h2>
+                <button type="button" aria-label="Close" onClick={() => closeDrawer(true)}>
+                  <CloseXIcon size={14} />
+                </button>
+              </div>
+              <p className="sc-note"><kbd>Tab</kbd> focus canvas · <kbd>Space</kbd> place solid / drop line point</p>
+              <p className="sc-note"><kbd>[</kbd> <kbd>]</kbd> select solid · <kbd>Arrows</kbd> / <kbd>PgUp</kbd> <kbd>PgDn</kbd> move X/Y/Z (<kbd>Shift</kbd> fine)</p>
+              <p className="sc-note"><kbd>Del</kbd> delete selected · <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> orbit · <kbd>+</kbd> <kbd>-</kbd> zoom · <kbd>0</kbd> reset view</p>
+              <p className="sc-note"><kbd>L</kbd> line mode · <kbd>Enter</kbd> finish line · <kbd>P</kbd> place shape · <kbd>R</kbd> recenter</p>
+              <p className="sc-note">No dragging? Open the <b>Control</b> drawer for single-pointer object, nudge, line, and camera buttons.</p>
+              <p className="sc-note">Webcam: <kbd>pinch tap</kbd> place / select · <kbd>hold</kbd> grab + drag · <kbd>fist 0.6s</kbd> delete hovered.</p>
+            </motion.aside>
+          )}
+
+          {drawer === "lessons" && (
+            <motion.aside
+              key="drawer-lessons"
+              id="sc-drawer-lessons"
+              className={`${drawerClass} sc-lessons`}
+              aria-label="Guided lessons"
+              {...drawerMotion}
+            >
+              <div className="sc-drawer__head">
+                <h2>Lessons</h2>
+                <button type="button" aria-label="Close" onClick={() => closeDrawer(true)}>
+                  <CloseXIcon size={14} />
+                </button>
+              </div>
+              <LessonPanel
+                embedded
+                lessons={rolledLessons}
+                active={lessonId}
+                stepIdx={lessonStep}
+                onSelect={selectLesson}
+                onNext={(n) => setLessonStep(n)}
+                onBack={(n) => setLessonStep(n)}
+                progress={lessonId ? progressMap[lessonId] : undefined}
+                onQuizAnswer={handleQuizAnswer}
+                onNumericAnswer={handleNumericAnswer}
+                snap={engineSnap}
+                playlists={PLAYLISTS}
+                progressAll={progressMap}
+                showReroll={!!lessonId}
+                onReroll={handleReroll}
+                onShowSolution={handleShowSolution}
+                onHintUsed={handleHintUsed}
+                view={lessonView}
+                onViewChange={setLessonView}
+              />
+              <ClassCard
+                classState={classState}
+                onJoined={handleClassJoined}
+                onLeft={handleClassLeft}
+              />
+              <div className="sc-chips sc-chips--lessons">
+                <button type="button" className="sc-chip" disabled={!lessonId} onClick={onLessonExport}>
+                  <DownloadIcon size={13} />
+                  <span>Export lesson</span>
+                </button>
+                <button type="button" className="sc-chip" onClick={() => lessonFileRef.current?.click()}>
+                  <UploadIcon size={13} />
+                  <span>Import lesson</span>
+                </button>
+                <a className="sc-chip" href="/teacher">
+                  Teacher desk
+                </a>
+              </div>
+              <input ref={lessonFileRef} type="file" accept="application/json,.json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void onLessonImport(f); e.target.value = ""; }} />
+            </motion.aside>
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {mathOpen && (
+            <SolidMath
+              key="solid-math-panel"
+              shape={ui.shape}
+              dims={dims}
+              onReset={resetDims}
+              studio={studio}
+              is2D={is2D}
+              studioState={studioState}
+              onWireframe={setWireframe}
+              onMatMode={setMatMode}
+              onDetail={setDetail}
+              onClipAxis={setClipAxis}
+              onClipPos={setClipPos}
+            />
+          )}
+        </AnimatePresence>
+
+        <div id="video-dock" className={"video-dock sc-viddock" + (previewOpen ? "" : " is-collapsed")} aria-hidden={!previewOpen}>
+          <div className="bar">
+            <span id="t-model" ref={tModelRef}>hand model: loading…</span>
+            <span id="t-fps" ref={tFpsRef}>— fps</span>
+            <span id="t-detect" ref={tDetectRef}>— ms</span>
+            <span id="t-pr" ref={tPrRef}>render —</span>
+          </div>
+          <div className="video-dock__media">
+            <video id="cam" ref={videoRef} playsInline muted autoPlay disablePictureInPicture aria-label="Webcam preview"></video>
+            <canvas id="skel" ref={skelRef} width={248} height={140} aria-hidden="true"></canvas>
+          </div>
         </div>
       </div>
 
-      <AnimatePresence>
-        {mathOpen && (
-          <SolidMath
-            key="solid-math-panel"
-            shape={ui.shape}
-            dims={dims}
-            onReset={resetDims}
-            studio={studio}
-            is2D={is2D}
-            studioState={studioState}
-            onWireframe={setWireframe}
-            onMatMode={setMatMode}
-            onDetail={setDetail}
-            onClipAxis={setClipAxis}
-            onClipPos={setClipPos}
-          />
-        )}
-      </AnimatePresence>
+      <div className="sc-bottom-stack">
+        <div className="sc-params" aria-label="Dimensions">
+          <b className="sc-params__shape">{shapeLabel}</b>
+          {mid === "knot" ? (
+            <label className="sc-slider">
+              <span className="sc-slider__head"><span>Size</span><b>{(dims.a ?? 1).toFixed(2)}×</b></span>
+              <input
+                type="range"
+                min={0.4}
+                max={2.5}
+                step={0.05}
+                value={dims.a ?? 1}
+                style={sliderTrackStyle(dims.a ?? 1, 0.4, 2.5)}
+                onChange={(e) => setDim("a", Number(e.target.value))}
+                aria-label="knot size"
+              />
+            </label>
+          ) : (
+            params.map((p) => {
+              const v = Number(dims[p.key] ?? paramDefault(p.key));
+              return (
+                <label className="sc-slider" key={p.key}>
+                  <span className="sc-slider__head"><span>{p.label}</span><b>{v.toFixed(2)}&nbsp;cm</b></span>
+                  <input
+                    type="range"
+                    min={p.min}
+                    max={p.max}
+                    step={p.step}
+                    value={v}
+                    style={sliderTrackStyle(v, p.min, p.max)}
+                    onChange={(e) => setDim(p.key, Number(e.target.value))}
+                    aria-label={p.label}
+                  />
+                </label>
+              );
+            })
+          )}
+          <div className="sc-params__depth" aria-label="Hand depth">
+            <span className="sc-slider__head"><span>depth&nbsp;(z)</span><b id="t-z" ref={tZRef}>0.0</b></span>
+            <div id="depthfill"><i id="depthi" ref={depthiRef}></i></div>
+          </div>
+        </div>
 
-      <div id="video-dock" className={"video-dock sc-viddock" + (previewOpen ? "" : " is-collapsed")} aria-hidden={!previewOpen}>
-        <div className="bar">
-          <span id="t-model" ref={tModelRef}>hand model: loading…</span>
-          <span id="t-fps" ref={tFpsRef}>— fps</span>
-          <span id="t-detect" ref={tDetectRef}>— ms</span>
-          <span id="t-pr" ref={tPrRef}>render —</span>
-        </div>
-        <div className="video-dock__media">
-          <video id="cam" ref={videoRef} playsInline muted autoPlay disablePictureInPicture aria-label="Webcam preview"></video>
-          <canvas id="skel" ref={skelRef} width={248} height={140} aria-hidden="true"></canvas>
-        </div>
+        <nav className="sc-rail" aria-label="Showcase controls">
+          <button
+            ref={(el) => { drawerTriggerRefs.current.shapes = el; }}
+            type="button"
+            className={"sc-fab" + (drawer === "shapes" ? " active" : "")}
+            aria-expanded={drawer === "shapes"}
+            aria-controls="sc-drawer-shapes"
+            aria-label="Shapes"
+            title="Shape library"
+            onClick={() => toggleDrawer("shapes")}
+          >
+            <span><ShapesIcon size={18} /></span><i>shapes</i>
+          </button>
+          <button
+            ref={(el) => { drawerTriggerRefs.current.line = el; }}
+            type="button"
+            className={"sc-fab" + (drawer === "line" ? " active" : "")}
+            aria-expanded={drawer === "line"}
+            aria-controls="sc-drawer-line"
+            aria-label="Line tools"
+            title="Line + measure tools"
+            onClick={() => toggleDrawer("line")}
+          >
+            <span><LineToolIcon size={18} /></span><i>lines</i>
+          </button>
+          <button
+            ref={(el) => { drawerTriggerRefs.current.controls = el; }}
+            type="button"
+            className={"sc-fab" + (drawer === "controls" ? " active" : "")}
+            aria-expanded={drawer === "controls"}
+            aria-controls="sc-drawer-controls"
+            aria-label="Scene controller"
+            title="Keyboard & single-pointer scene controller"
+            onClick={() => toggleDrawer("controls")}
+          >
+            <span><SceneControlIcon size={18} /></span><i>control</i>
+          </button>
+          <button
+            type="button"
+            className={"sc-fab" + (previewOpen ? " active" : "")}
+            aria-pressed={previewOpen}
+            aria-label="Camera preview"
+            title="Webcam preview"
+            onClick={togglePreview}
+          >
+            <span><CameraIcon size={18} /></span><i>camera</i>
+          </button>
+          <button
+            type="button"
+            className={"sc-fab" + (mathOpen ? " active" : "")}
+            aria-expanded={mathOpen}
+            aria-controls="solid-math-panel"
+            aria-label="Math panel"
+            title="Live mathematics"
+            onClick={toggleMath}
+          >
+            <span><MathSigmaIcon size={18} /></span><i>math</i>
+          </button>
+          <button
+            ref={(el) => { drawerTriggerRefs.current.lessons = el; }}
+            type="button"
+            className={"sc-fab" + (drawer === "lessons" ? " active" : "")}
+            aria-expanded={drawer === "lessons"}
+            aria-controls="sc-drawer-lessons"
+            aria-label="Learn lessons"
+            title="Guided lessons"
+            onClick={() => toggleDrawer("lessons")}
+          >
+            <span><LessonsIcon size={18} /></span><i>learn</i>
+          </button>
+          <button
+            ref={(el) => { drawerTriggerRefs.current.settings = el; }}
+            type="button"
+            className={"sc-fab" + (drawer === "settings" ? " active" : "")}
+            aria-expanded={drawer === "settings"}
+            aria-controls="sc-drawer-settings"
+            aria-label="Settings and scene"
+            title="Settings & scene"
+            onClick={() => toggleDrawer("settings")}
+          >
+            <span><SettingsIcon size={18} /></span><i>scene</i>
+          </button>
+          <button
+            ref={(el) => { drawerTriggerRefs.current.help = el; }}
+            type="button"
+            className={"sc-fab" + (drawer === "help" ? " active" : "")}
+            aria-expanded={drawer === "help"}
+            aria-controls="sc-drawer-help"
+            aria-label="Help and gesture map"
+            title="Gesture map"
+            onClick={() => toggleDrawer("help")}
+          >
+            <span><HelpIcon size={18} /></span><i>help</i>
+          </button>
+        </nav>
       </div>
 
       <span id="t-xyz" ref={tXyzRef} className="sr-only">0, 0, 0</span>
