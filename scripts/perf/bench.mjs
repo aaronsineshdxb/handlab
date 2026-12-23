@@ -23,10 +23,9 @@
 import { chromium } from "playwright";
 import { mkdirSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { makeY4m } from "./gen-fixture.mjs";
 
-const HERE = dirname(fileURLToPath(import.meta.url));
+const HERE = import.meta.dirname;
 
 function arg(name, fallback) {
   const i = process.argv.indexOf(`--${name}`);
