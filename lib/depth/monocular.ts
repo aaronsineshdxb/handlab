@@ -15,12 +15,17 @@ import {
   supportsWasmSimd,
 } from "./config";
 import { packDepth, type DepthEstimator } from "./inferFrame";
+import {
+  DEPTH_UNSUPPORTED_ERROR,
+  hasWebGPU,
+  loadDepthEstimator,
+  type DepthWorkerOutMsg,
+} from "./runtime";
 import type { DepthProvider, DepthSample } from "./types";
 import {
   isConstrainedDevice,
   pickDepthDtype,
   readDeviceSignals,
-  type DepthDtype,
 } from "../caps";
 
 export {
@@ -54,34 +59,7 @@ const IDLE_RETRY_MS = 120; // retry cadence while paused or waiting for video fr
 // status, so a worker whose every inference threw looked healthy.
 const MAX_INFER_ERRORS = 3;
 
-async function hasWebGPU(): Promise<boolean> {
-  const gpu = (
-    navigator as Navigator & { gpu?: { requestAdapter(): Promise<unknown> } }
-  ).gpu;
-  if (!gpu) return false;
-  try {
-    return (await gpu.requestAdapter()) !== null;
-  } catch {
-    return false;
-  }
-}
-
 export type DepthStatus = "off" | "loading" | "live" | "error";
-
-/** Messages posted back from workers/depth.worker.ts. */
-type WorkerOutMsg =
-  | { type: "ready"; device: "webgpu" | "wasm"; dtype: DepthDtype }
-  | { type: "error"; msg: string }
-  | { type: "inferError"; msg: string }
-  | {
-      type: "map";
-      data: Float32Array;
-      w: number;
-      h: number;
-      median: number;
-      std: number;
-      ms: number;
-    };
 
 interface DepthMap {
   data: Float32Array;
@@ -167,7 +145,7 @@ export class DepthAnythingV2Provider implements DepthProvider {
         120000,
       );
       w.onmessage = (e: MessageEvent) => {
-        const m = e.data as WorkerOutMsg;
+        const m = e.data as DepthWorkerOutMsg;
         if (m.type === "ready") {
           clearTimeout(timeout);
           if (!this.running) {
@@ -222,7 +200,7 @@ export class DepthAnythingV2Provider implements DepthProvider {
   }
 
   private onWorkerMsg(e: MessageEvent): void {
-    const m = e.data as WorkerOutMsg;
+    const m = e.data as DepthWorkerOutMsg;
     if (m.type === "inferError") {
       this.inFlight = false;
       if (this.onInferFailed(new Error(m.msg))) this.scheduleNext(IDLE_RETRY_MS);
@@ -256,10 +234,7 @@ export class DepthAnythingV2Provider implements DepthProvider {
     if (!this.running) return;
     if (!webgpu && !supportsWasmSimd()) {
       this.running = false;
-      this.setStatus(
-        "error",
-        "Depth AI requires WebGPU or WebAssembly SIMD (unsupported in this browser)",
-      );
+      this.setStatus("error", DEPTH_UNSUPPORTED_ERROR);
       return;
     }
     const dtype = pickDepthDtype({
@@ -279,25 +254,19 @@ export class DepthAnythingV2Provider implements DepthProvider {
     }
     if (!this.running) return;
     try {
-      const { pipeline, env } = await import("@huggingface/transformers");
-      if (env.backends?.onnx?.wasm) {
-        env.backends.onnx.wasm.wasmPaths = ORT_WASM_PATHS;
-        env.backends.onnx.wasm.numThreads = 1;
-      }
-      Object.assign(env, DEPTH_ENV_OVERRIDES);
-      const load = (device: "webgpu" | "wasm", d: DepthDtype) =>
-        pipeline("depth-estimation", DA_V2_MODEL_ID, {
-          device,
-          dtype: d,
-        }) as Promise<DepthEstimator>;
-      let est: DepthEstimator;
-      try {
-        est = await load(webgpu ? "webgpu" : "wasm", dtype);
-      } catch (err) {
-        if (!webgpu || !supportsWasmSimd()) throw err;
-        this.setStatus("loading", `loading depth model (${DEPTH_BYTES.q8})…`);
-        est = await load("wasm", "q8");
-      }
+      const { estimator: est } = await loadDepthEstimator({
+        webgpu,
+        dtype,
+        wasmPaths: ORT_WASM_PATHS,
+        onFallbackToWasm: () => {
+          if (this.running) {
+            this.setStatus(
+              "loading",
+              `loading depth model (${DEPTH_BYTES.q8})…`,
+            );
+          }
+        },
+      });
       if (!this.running) return;
       this.estimator = est;
       this.setStatus("live", "depth v2 live");
