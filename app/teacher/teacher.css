@@ -2,6 +2,7 @@
    pills; canvas-first, no enrichment (design.md: content/function only). */
 
 .teacher-root {
+  min-height: 100vh;
   min-height: 100dvh;
   max-width: 720px;
   margin: 0 auto;
@@ -69,6 +70,8 @@
 
 .teacher-select {
   flex: 1 1 240px;
+  min-width: 0;
+  max-width: 100%;
   padding: 0.55rem 0.8rem;
   border-radius: 999px;
   border: 1px solid var(--color-rule);

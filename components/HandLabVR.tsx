@@ -158,8 +158,8 @@ export default function HandLabVR() {
   const shapeLabel = SHAPE_LABELS[ui.shape];
 
   return (
-    <>
-      <main>
+    <div className="vr-root">
+      <main className="vr-stage">
         <canvas
           id="scene"
           ref={canvasRef}
@@ -206,27 +206,12 @@ export default function HandLabVR() {
         </div>
       </header>
 
-      <button
-        type="button"
-        className="btn ghost vr-tools-toggle"
-        aria-expanded={mobileToolsOpen}
-        aria-controls="vr-toolbar"
-        onClick={() => {
-          setMobileToolsOpen((v) => {
-            const next = !v;
-            if (next) setMobileHintOpen(false);
-            return next;
-          });
-        }}
-      >
-        {mobileToolsOpen ? "Hide tools" : "Tools"}
-      </button>
-
-      <nav
-        id="vr-toolbar"
-        className={"toolbar" + (mobileToolsOpen ? "" : " is-mobile-hidden")}
-        aria-label="VR palette"
-      >
+      <div className="vr-hud-body">
+        <nav
+          id="vr-toolbar"
+          className={"toolbar" + (mobileToolsOpen ? "" : " is-mobile-hidden")}
+          aria-label="VR palette"
+        >
         <h2>ENTER VR</h2>
         <button
           type="button"
@@ -365,37 +350,56 @@ export default function HandLabVR() {
         <AccentSection />
       </nav>
 
-      <button
-        type="button"
-        className="btn ghost vr-hint-toggle"
-        aria-expanded={mobileHintOpen}
-        aria-controls="vr-controls-hint"
-        onClick={() => {
-          setMobileHintOpen((v) => {
-            const next = !v;
-            if (next) setMobileToolsOpen(false);
-            return next;
-          });
-        }}
-      >
-        {mobileHintOpen ? "Hide controls" : "VR controls"}
-      </button>
+        <aside
+          id="vr-controls-hint"
+          className={"hint vr-hint" + (mobileHintOpen ? "" : " is-mobile-hidden")}
+          aria-label="VR gesture map"
+        >
+          <h2>VR CONTROLS</h2>
+          <div><kbd>trigger</kbd> tap = place / line point</div>
+          <div><kbd>grip</kbd> hold = grab + drag</div>
+          <div><kbd>right stick ↕</kbd> ray depth</div>
+          <div><kbd>left stick ↕</kbd> rig height</div>
+          <div><kbd>pinch</kbd> (hands) = same as trigger</div>
+          <div><kbd>click</kbd> desktop preview = place</div>
+          <div><kbd>Del</kbd> delete hovered (preview)</div>
+          {ui.hint && <div className="m-sub lesson-panel__text">{ui.hint}</div>}
+        </aside>
+      </div>
 
-      <aside
-        id="vr-controls-hint"
-        className={"hint vr-hint" + (mobileHintOpen ? "" : " is-mobile-hidden")}
-        aria-label="VR gesture map"
-      >
-        <h2>VR CONTROLS</h2>
-        <div><kbd>trigger</kbd> tap = place / line point</div>
-        <div><kbd>grip</kbd> hold = grab + drag</div>
-        <div><kbd>right stick ↕</kbd> ray depth</div>
-        <div><kbd>left stick ↕</kbd> rig height</div>
-        <div><kbd>pinch</kbd> (hands) = same as trigger</div>
-        <div><kbd>click</kbd> desktop preview = place</div>
-        <div><kbd>Del</kbd> delete hovered (preview)</div>
-        {ui.hint && <div className="m-sub lesson-panel__text">{ui.hint}</div>}
-      </aside>
+      <div className="vr-bottom-bar">
+        <button
+          type="button"
+          className="btn ghost vr-tools-toggle"
+          aria-expanded={mobileToolsOpen}
+          aria-controls="vr-toolbar"
+          onClick={() => {
+            setMobileToolsOpen((v) => {
+              const next = !v;
+              if (next) setMobileHintOpen(false);
+              return next;
+            });
+          }}
+        >
+          {mobileToolsOpen ? "Hide tools" : "Tools"}
+        </button>
+
+        <button
+          type="button"
+          className="btn ghost vr-hint-toggle"
+          aria-expanded={mobileHintOpen}
+          aria-controls="vr-controls-hint"
+          onClick={() => {
+            setMobileHintOpen((v) => {
+              const next = !v;
+              if (next) setMobileToolsOpen(false);
+              return next;
+            });
+          }}
+        >
+          {mobileHintOpen ? "Hide controls" : "VR controls"}
+        </button>
+      </div>
 
       <div
         id="toast"
@@ -404,6 +408,6 @@ export default function HandLabVR() {
         aria-live="polite"
         aria-atomic="true"
       ></div>
-    </>
+    </div>
   );
 }
