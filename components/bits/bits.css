@@ -13,7 +13,7 @@
   display: flex;
   gap: 2px;
   background: var(--color-paper-3);
-  border: 1px solid var(--color-rule);
+  border: 1px solid var(--color-control-border);
   border-radius: var(--radius-pill);
   padding: 2px;
 }
@@ -42,7 +42,7 @@
   bottom: 2px;
   border-radius: var(--radius-pill);
   background: var(--color-paper-2);
-  border: 1px solid var(--color-rule);
+  border: 1px solid var(--color-control-active);
   box-shadow: var(--shadow-sm);
 }
 
@@ -54,7 +54,7 @@
   gap: 8px;
   padding: 7px 10px 7px 12px;
   border-radius: var(--radius-pill);
-  border: 1px solid var(--color-rule);
+  border: 1px solid var(--color-control-border);
   background: var(--color-paper-2);
   color: var(--color-ink);
   font-family: var(--font-body);
@@ -84,15 +84,15 @@
   width: 32px;
   height: 18px;
   border-radius: 999px;
-  background: var(--color-paper-3);
-  border: 1px solid var(--color-rule-2);
+  background: var(--color-control-track);
+  border: 1px solid var(--color-control-border);
   flex-shrink: 0;
   transition: background-color var(--dur-short) var(--ease-out),
     border-color var(--dur-short) var(--ease-out);
 }
 .theme-toggle__track.is-dark {
   background: var(--color-accent);
-  border-color: var(--color-accent);
+  border-color: var(--color-control-active);
 }
 .theme-toggle__thumb {
   position: absolute;
@@ -141,7 +141,7 @@
   height: 28px;
   min-width: 28px;
   border-radius: 50%;
-  border: 1px solid var(--color-rule);
+  border: 1px solid var(--color-control-border);
   cursor: pointer;
   padding: 0;
   transition: border-color var(--dur-short) var(--ease-out), transform 100ms var(--ease-out);
@@ -196,5 +196,45 @@
     width: 44px;
     height: 44px;
     min-width: 44px;
+  }
+}
+
+@media (forced-colors: active) {
+  .seg {
+    border-color: ButtonBorder;
+  }
+  .seg__thumb {
+    background: Canvas;
+    border: 2px solid Highlight;
+  }
+  .seg__btn[aria-pressed="true"] {
+    color: ButtonText;
+  }
+  .theme-toggle {
+    border-color: ButtonBorder;
+  }
+  .theme-toggle__track {
+    background: Canvas;
+    border-color: ButtonBorder;
+  }
+  .theme-toggle__track.is-dark {
+    background: Highlight;
+    border-color: Highlight;
+  }
+  .theme-toggle__thumb {
+    background: ButtonText;
+    border: 1px solid ButtonText;
+  }
+  .theme-toggle__track.is-dark .theme-toggle__thumb {
+    background: Canvas;
+    border-color: Canvas;
+  }
+  .accent-swatch {
+    border: 2px solid ButtonBorder;
+  }
+  .accent-swatch.active {
+    border-color: Highlight;
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
   }
 }
