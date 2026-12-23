@@ -220,22 +220,62 @@ export function sceneAccentFor(
 }
 
 /** Luminance threshold for picking readable text on an accent fill.
+ *  Equal-contrast crossover between #000000 and #FFFFFF (≥4.58:1 for all sRGB).
  *  Keep in sync with the duplicated inline logic in THEME_INIT
  *  (app/layout.tsx) — the blocking script cannot import this module. */
-export const ACCENT_INK_THRESHOLD = 0.35;
+export const ACCENT_INK_THRESHOLD = 0.1791;
 
-/** Readable text on top of an accent fill. Picks cream vs warm-black by
- *  relative luminance of the accent hex. */
-export function accentInkFor(hex: string): string {
+/** Minimum contrast ratio for non-text focus indicators (WCAG 2.2 SC 1.4.11). */
+export const FOCUS_MIN_CONTRAST = 3;
+
+const THEME_SURFACE_HEX: Record<ThemeName, string> = {
+  light: "#FEFEFD",
+  dark: "#1B1A17",
+};
+
+const THEME_INK_HEX: Record<ThemeName, string> = {
+  light: "#27251E",
+  dark: "#ECEBE6",
+};
+
+/** WCAG 2.2 relative luminance for a #rrggbb hex color, or null if invalid. */
+export function relativeLuminance(hex: string): number | null {
   const n = hexToNumber(hex);
-  if (n == null) return "#FCFCF9";
+  if (n == null) return null;
   const r = ((n >> 16) & 255) / 255;
   const g = ((n >> 8) & 255) / 255;
   const b = (n & 255) / 255;
   const lin = (c: number) =>
-    c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-  const lum = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
-  return lum > ACCENT_INK_THRESHOLD ? "#27251E" : "#FCFCF9";
+    c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+
+/** WCAG 2.2 contrast ratio between two #rrggbb hex colors, or 1 if either is invalid. */
+export function contrastRatio(hexA: string, hexB: string): number {
+  const lumA = relativeLuminance(hexA);
+  const lumB = relativeLuminance(hexB);
+  if (lumA == null || lumB == null) return 1;
+  const lighter = Math.max(lumA, lumB);
+  const darker = Math.min(lumA, lumB);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+/** Readable text on top of an accent fill. Picks pure black vs pure white by
+ *  relative luminance of the accent hex so every sRGB color meets ≥4.58:1. */
+export function accentInkFor(hex: string): string {
+  const lum = relativeLuminance(hex);
+  if (lum == null) return "#FFFFFF";
+  return lum > ACCENT_INK_THRESHOLD ? "#000000" : "#FFFFFF";
+}
+
+/** Surface-aware focus color for a custom accent hex. Keeps the custom hex when
+ *  it achieves ≥3:1 contrast against the active theme surface, otherwise falls
+ *  back to the theme's high-contrast ink token. */
+export function focusColorFor(hex: string, theme: ThemeName): string {
+  if (!isValidCustomHex(hex)) return THEME_INK_HEX[theme];
+  return contrastRatio(hex, THEME_SURFACE_HEX[theme]) >= FOCUS_MIN_CONTRAST
+    ? hex
+    : THEME_INK_HEX[theme];
 }
 
 /** Persist + paint a scheme. Presets clear the custom inline overrides so
@@ -255,7 +295,7 @@ export function applyAccent(scheme: AccentName, customHex?: string): void {
   el.dataset.accent = next;
   if (next === "custom" && custom) {
     el.style.setProperty("--color-accent", custom);
-    el.style.setProperty("--color-focus", custom);
+    el.style.setProperty("--color-focus", focusColorFor(custom, currentTheme()));
     el.style.setProperty(
       "--color-accent-2",
       `color-mix(in oklch, ${custom} 72%, white)`,
@@ -285,7 +325,12 @@ export function applyAccent(scheme: AccentName, customHex?: string): void {
 
 export function applyTheme(theme: ThemeName): void {
   if (typeof document === "undefined") return;
-  document.documentElement.dataset.theme = theme;
+  const el = document.documentElement;
+  el.dataset.theme = theme;
+  if (currentScheme() === "custom") {
+    const custom = currentCustomHex() ?? DEFAULT_CUSTOM_HEX;
+    el.style.setProperty("--color-focus", focusColorFor(custom, theme));
+  }
   try {
     localStorage.setItem(THEME_KEY, theme);
   } catch {
