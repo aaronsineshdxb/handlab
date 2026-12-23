@@ -48,10 +48,10 @@ import {
   ZOOM_FINE_STEP,
   ZOOM_STEP,
   formatCoords,
-  isEditableEventTarget,
   type SceneControlApi,
   type SceneObjectSummary,
 } from "./sceneControl";
+import { isEditableTarget } from "./labShortcuts";
 
 export type VrShapeName =
   | "cube"
@@ -1166,7 +1166,7 @@ export class VRHandLabEngine implements SceneControlApi {
   private onKeyDown = (e: KeyboardEvent): void => {
     if (this.presenting) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
-    if (isEditableEventTarget(e.target)) return;
+    if (isEditableTarget(e.target)) return;
 
     const target = e.target as HTMLElement | null;
     const canvasFocused = document.activeElement === this.opts.canvas;

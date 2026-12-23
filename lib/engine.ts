@@ -29,11 +29,9 @@ import { clearToast, showToast } from "./toast";
 import {
   SCALE_MAX,
   SCALE_MIN,
+  TwoHandScaleController,
   clampedUniformScale,
-  interHandDist,
   nextPinchState,
-  pinchMid,
-  scaleFactorForDist,
 } from "./twoHandScale";
 import {
   importSceneJsonText,
@@ -42,6 +40,7 @@ import {
   parseSceneJson,
   saveSceneToStorage,
 } from "./sceneStorage";
+import { handleSharedLabShortcut } from "./labShortcuts";
 import { cmPerMeterFor, ndcFromLandmark, rulerText } from "./ruler";
 import type { SceneSnap } from "./lessons/checks";
 import {
@@ -502,12 +501,33 @@ export class HandLabEngine {
 
   // two-hand pinch-scale: both hands pinched -> spread/shrink to scale shape
   private pinchState2 = false;
-  private twoHandScaling = false;
-  private scaleTarget: THREE.Mesh | null = null;
-  private scaleStart = new THREE.Vector3(1, 1, 1);
-  private pinchDist0 = 0;
-  private pinchDistSmooth = 0;
-  private scaleFactor = 1;
+  private scaleCtrl = new TwoHandScaleController<
+    THREE.Mesh,
+    [number, number, number]
+  >({
+    pickTarget: () =>
+      this.grabbed ??
+      this.selected ??
+      this.hovered ??
+      this.nearestTo(this.cursor.position, 1.0),
+    isTargetAlive: (t) => this.spawnables.includes(t),
+    captureStart: (t) => [t.scale.x, t.scale.y, t.scale.z],
+    applyScale: (t, start, factor) => {
+      const [x, y, z] = clampedUniformScale(start, factor);
+      t.scale.set(x, y, z);
+      const s = this.shapeOf(t);
+      const maxK = Math.max(x, y, z);
+      t.userData.hr = this.hrFor(s) * maxK;
+      this.shadowsDirty = true;
+    },
+    onStart: () => {
+      this.toast("scaling — spread to enlarge, close to shrink");
+    },
+    onEnd: (_t, factor) => {
+      this.toast(`scaled x${factor.toFixed(2)}`);
+      this.opts.onScene?.();
+    },
+  });
 
   // two-hand pinch ruler (line-drawer chip): while armed, the both-hands
   // spread measures instead of scaling — each pinch midpoint is projected
@@ -1204,7 +1224,7 @@ export class HandLabEngine {
    *  state so the chip reflects reality even if the engine re-arms around it. */
   toggleRuler(): boolean {
     this.rulerOn = !this.rulerOn;
-    if (this.rulerOn && this.twoHandScaling) this.endTwoHandScale(true);
+    if (this.rulerOn && this.scaleCtrl.active) this.scaleCtrl.end(true);
     if (this.rulerOn) {
       // A span set before arming must still calibrate on the next pinch.
       this.rulerCalibrating = this.rulerSpanCm > 0;
@@ -1829,14 +1849,7 @@ export class HandLabEngine {
           /* tapped a vertex — nothing to place */
         } else if (this.shiftAtDown) {
           // Shift+tap forces shape creation even in line mode.
-          const hit = this.nearestTo(this.cursor.position, 0.8);
-          if (!hit) {
-            this.setSelected(this.placeAt(this.cursor.position));
-            this.toast("placed " + this.shape);
-          } else {
-            this.setSelected(hit);
-            this.toast("selected");
-          }
+          this.placeOrSelectAtCursor();
         } else if (this.lineMode) {
           if (this.grabbed) {
             // Press started on a solid — select it instead of dropping a
@@ -1847,14 +1860,7 @@ export class HandLabEngine {
             this.placeLinePoint(this.cursor.position);
           }
         } else {
-          const hit = this.nearestTo(this.cursor.position, 0.8);
-          if (!hit) {
-            this.setSelected(this.placeAt(this.cursor.position));
-            this.toast("placed " + this.shape);
-          } else {
-            this.setSelected(hit);
-            this.toast("selected");
-          }
+          this.placeOrSelectAtCursor();
         }
       }
       this.grabbed = null;
@@ -1864,12 +1870,23 @@ export class HandLabEngine {
     this.emitMath();
   }
 
+  private placeOrSelectAtCursor(): void {
+    const hit = this.nearestTo(this.cursor.position, 0.8);
+    if (!hit) {
+      this.setSelected(this.placeAt(this.cursor.position));
+      this.toast("placed " + this.shape);
+    } else {
+      this.setSelected(hit);
+      this.toast("selected");
+    }
+  }
+
   private onPinchMove(): void {
     if (this.pinchStartPos.distanceTo(this.cursor.position) > 0.45)
       this.pinchMoved = true;
     // Two-hand scale owns the gesture: freeze drag so spread maps to size,
     // not position. pinchMoved still updates so a scale never becomes a tap.
-    if (this.twoHandScaling) return;
+    if (this.scaleCtrl.active) return;
     if (this.grabbed)
       this.grabbed.position.copy(this.cursor.position).add(this.grabOffset);
     if (this.grabbedHandle) {
@@ -1885,87 +1902,6 @@ export class HandLabEngine {
       this.grabbedHandle.L.pts[this.grabbedHandle.idx].copy(s ? s.pos : this._v1);
       this.updateLine(this.grabbedHandle.L); // transforms only — junctions refresh on release
       if (++this.mathTick % 6 === 0) this.emitMath();
-    }
-  }
-
-  /* ---------- two-hand pinch-scale = enlarge / shrink ---------- */
-
-  private interPinchDist(
-    a: NormalizedLandmark[],
-    b: NormalizedLandmark[],
-  ): number {
-    return interHandDist(pinchMid(a[4], a[8]), pinchMid(b[4], b[8]));
-  }
-
-  private pickScaleTarget(): THREE.Mesh | null {
-    return (
-      this.grabbed ??
-      this.selected ??
-      this.hovered ??
-      this.nearestTo(this.cursor.position, 1.0)
-    );
-  }
-
-  private applyScaleToTarget(target: THREE.Mesh, factor: number): void {
-    const start: [number, number, number] = [
-      this.scaleStart.x,
-      this.scaleStart.y,
-      this.scaleStart.z,
-    ];
-    const [x, y, z] = clampedUniformScale(start, factor);
-    target.scale.set(x, y, z);
-    const s = this.shapeOf(target);
-    const maxK = Math.max(x, y, z);
-    target.userData.hr = this.hrFor(s) * maxK;
-    this.shadowsDirty = true;
-  }
-
-  /** Returns true while the two-hand scale gesture owns the frame. */
-  private updateTwoHandScale(
-    main: NormalizedLandmark[],
-    other: NormalizedLandmark[],
-  ): boolean {
-    const cur = this.interPinchDist(main, other);
-    if (!Number.isFinite(cur)) return this.twoHandScaling;
-    if (!this.twoHandScaling) {
-      const target = this.pickScaleTarget();
-      if (!target) return false;
-      if (cur < 0.02) return false;
-      this.twoHandScaling = true;
-      this.scaleTarget = target;
-      this.scaleStart.copy(target.scale);
-      this.pinchDist0 = cur;
-      this.pinchDistSmooth = cur;
-      this.scaleFactor = 1;
-      this.toast("scaling — spread to enlarge, close to shrink");
-      return true;
-    }
-    if (!this.scaleTarget || !this.spawnables.includes(this.scaleTarget)) {
-      this.endTwoHandScale(true);
-      return false;
-    }
-    // Light smoothing so sensor jitter doesn't shimmer the mesh.
-    this.pinchDistSmooth += (cur - this.pinchDistSmooth) * 0.5;
-    const factor = scaleFactorForDist(this.pinchDistSmooth, this.pinchDist0);
-    // Deadzone: ignore sub-percent tremor around the arming spread.
-    if (Math.abs(factor - this.scaleFactor) < 0.005) return true;
-    this.scaleFactor = factor;
-    this.applyScaleToTarget(this.scaleTarget, factor);
-    return true;
-  }
-
-  private endTwoHandScale(silent = false): void {
-    if (!this.twoHandScaling) return;
-    const done = this.scaleTarget;
-    const finishedFactor = this.scaleFactor;
-    this.twoHandScaling = false;
-    this.scaleTarget = null;
-    this.pinchDist0 = 0;
-    this.pinchDistSmooth = 0;
-    this.scaleFactor = 1;
-    if (done && !silent) {
-      this.toast(`scaled x${finishedFactor.toFixed(2)}`);
-      this.opts.onScene?.();
     }
   }
 
@@ -2040,7 +1976,7 @@ export class HandLabEngine {
       this.shadowsDirty = true;
       this.setCount();
       if (this.grabbed === v) this.grabbed = null;
-      if (this.scaleTarget === v) this.endTwoHandScale(true);
+      if (this.scaleCtrl.target === v) this.scaleCtrl.end(true);
       this.hovered = null;
       if (this.selected === v) this.setSelected(null);
       this.toast("deleted");
@@ -2581,22 +2517,17 @@ export class HandLabEngine {
     }
 
     if (canFireSingleKeyShortcut(e, this.opts.canvas, this.shortcutsEnabled)) {
-      if (e.shiftKey && e.code.startsWith("Digit")) {
-        // Shift+1..5 reach the 11th..15th palette shapes, which `1–9` cannot
-        // select. Shift+6..9 fall through the SHAPES.length guard.
-        const i = 9 + +e.code.slice(5);
-        if (i > 9 && i < SHAPES.length) this.setShape(SHAPES[i]);
+      if (
+        handleSharedLabShortcut(e, {
+          shapes: SHAPES,
+          setShape: (s) => this.setShape(s),
+          recenter: () => this.recenter(),
+          toggleLineMode: () => this.setLineMode(!this.lineMode),
+          placeCurrentShape: () => this.placeCurrentShape(),
+        })
+      ) {
         return;
       }
-      if (e.key >= "1" && e.key <= "9") {
-        const i = +e.key - 1;
-        if (i < SHAPES.length) this.setShape(SHAPES[i]);
-      }
-      if (e.key === "r" || e.key === "R") this.recenter();
-      if (e.key === "l" || e.key === "L") this.setLineMode(!this.lineMode);
-      // Place the current solid without leaving line mode (same as the
-      // toolbar "place" button; Shift+click is the mouse equivalent).
-      if (e.key === "p" || e.key === "P") this.placeCurrentShape();
     }
     if (e.key === "Escape") {
       if (this.lineMode) {
@@ -2665,10 +2596,9 @@ export class HandLabEngine {
       this.handActive = false;
       this.pinchState = false;
       this.pinchState2 = false;
-      this.endTwoHandScale(true);
+      this.scaleCtrl.end(true);
       // ruler measurement is lost with the hands — never leave a stuck label
       if (this.rulerLabel) this.rulerLabel.visible = false;
-      this.scaleFactor = 1;
       this.pinchHeld = false;
       this.grabbed = null;
       if (this.grabbedHandle) {
@@ -2746,7 +2676,7 @@ export class HandLabEngine {
       otherRatio = oPd / oSize;
       this.pinchState2 = nextPinchState(this.pinchState2, otherRatio, oSize);
     } else {
-      if (this.pinchState2 && this.twoHandScaling) this.endTwoHandScale();
+      if (this.pinchState2 && this.scaleCtrl.active) this.scaleCtrl.end();
       this.pinchState2 = false;
     }
     // `this.pinchState` still holds the PREVIOUS frame's value here (the
@@ -2834,18 +2764,18 @@ export class HandLabEngine {
         // Ruler owns the two-hand gesture while armed — measure, never scale;
         // the single-hand drag path stays frozen exactly as while scaling.
         this.updateRulerLabel(main, other);
-        if (this.twoHandScaling) this.endTwoHandScale(true);
+        if (this.scaleCtrl.active) this.scaleCtrl.end(true);
       } else {
-        this.updateTwoHandScale(main, other);
+        this.scaleCtrl.update(main, other);
         // While scaling, the single-hand drag path stays frozen (see
         // onPinchMove early-return + tick guard) so spread maps to size only.
-        if (!this.twoHandScaling && this.pinchState) this.onPinchMove();
+        if (!this.scaleCtrl.active && this.pinchState) this.onPinchMove();
       }
     } else {
       // ruler armed but hands not both pinched → hide the label (also no
       // per-frame work at all while this.rulerOn is false)
       if (this.rulerOn && this.rulerLabel) this.rulerLabel.visible = false;
-      if (this.twoHandScaling) this.endTwoHandScale();
+      if (this.scaleCtrl.active) this.scaleCtrl.end();
       if (this.pinchState) this.onPinchMove();
     }
 
@@ -2871,8 +2801,8 @@ export class HandLabEngine {
     const handOpen = open === 4 && thumbOpen;
     this.setText(
       "t-pinch",
-      this.twoHandScaling
-        ? `SCALE x${this.scaleFactor.toFixed(2)}`
+      this.scaleCtrl.active
+        ? `SCALE x${this.scaleCtrl.factor.toFixed(2)}`
         : this.pinchState
           ? `PINCH ${ratio.toFixed(2)}`
           : this.fistSince
@@ -3001,12 +2931,12 @@ export class HandLabEngine {
         ((this.selected.userData.hr as number | undefined) || 1) * 1.12,
       );
     }
-    if (this.grabbed && !this.twoHandScaling) {
+    if (this.grabbed && !this.scaleCtrl.active) {
       this.grabbed.position.copy(this.cursor.position).add(this.grabOffset);
       this.shadowsDirty = true;
     }
     if (this.grabbedHandle) this.shadowsDirty = true;
-    if (this.twoHandScaling) this.shadowsDirty = true;
+    if (this.scaleCtrl.active) this.shadowsDirty = true;
 
     if (this.handActive) {
       const s = this.screenOf(this.cursor.position);
