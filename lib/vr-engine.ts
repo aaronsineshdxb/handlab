@@ -6,8 +6,8 @@ import { onReducedMotionChange, prefersReducedMotion } from "./motion";
  * so scenes saved on `/` load on `/vr` and vice versa.
  */
 import * as THREE from "three";
-import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { XRHandModelFactory } from "three/examples/jsm/webxr/XRHandModelFactory.js";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { XRHandModelFactory } from "three/addons/webxr/XRHandModelFactory.js";
 import { requestVRSession } from "./xr/session";
 import {
   currentCustomHex,
