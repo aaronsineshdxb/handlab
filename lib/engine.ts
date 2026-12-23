@@ -111,7 +111,6 @@ export interface LabEngine {
   clearGhost?: () => void;
   enableWebcam: () => Promise<void> | void;
   cancelWebcamLoad: () => void;
-  setDepthEnabled?: (on: boolean) => Promise<void> | void;
   setCameraDistance?: (d: number) => void;
   placeCenter: () => void;
   placeCurrentShape: () => void;
@@ -126,8 +125,6 @@ export interface UiState {
   spin: boolean;
   grid: boolean;
   cam: CamState;
-  depthOn: boolean;
-  depth: string;
 }
 
 export const initialUiState: UiState = {
@@ -138,8 +135,6 @@ export const initialUiState: UiState = {
   spin: false,
   grid: true,
   cam: "idle",
-  depthOn: true,
-  depth: "depth v2 — starts with webcam",
 };
 
 export const SHAPES: ShapeName[] = [
@@ -658,8 +653,6 @@ export class HandLabEngine {
   // depth providers: Depth Anything V2 fused with palm-size baseline (always on)
   private palm = new PalmDepthProvider();
   private mono = new DepthAnythingV2Provider();
-  private depthOn = true;
-  private depthStatus = "depth v2 — starts with webcam";
 
   // frame / HUD
   private hudCache: Record<string, string> = {};
@@ -957,7 +950,7 @@ export class HandLabEngine {
     this.tick();
   }
 
-  /* ---------- Depth Anything V2 (opt-in monocular depth) ---------- */
+  /* ---------- Depth Anything V2 (monocular depth) ---------- */
 
   private depthListenerAttached = false;
 
@@ -966,40 +959,9 @@ export class HandLabEngine {
     this.depthListenerAttached = true;
     this.mono.setStatusListener((s, detail) => {
       if (this.disposed) return;
-      this.depthStatus =
-        s === "live"
-          ? `live${this.mono.fps > 0 ? ` · ${this.mono.fps.toFixed(1)}fps` : ""}`
-          : s === "loading"
-            ? detail || "loading…"
-            : s === "error"
-              ? `error — ${detail}`
-              : "off";
       if (s === "live") this.toast("depth AI live — push hand in/out");
       else if (s === "error") this.toast("depth AI failed: " + detail);
-      this.emit();
     });
-  }
-
-  /** Toggle the Depth Anything V2 monocular provider. Safe before webcam. */
-  async setDepthEnabled(on: boolean): Promise<void> {
-    this.attachDepthListener();
-    this.depthOn = on;
-    if (!on) {
-      this.mono.stop();
-      this.depthStatus = "off";
-      this.emit();
-      return;
-    }
-    const video = this.opts.video;
-    if (this.camLive && video.readyState >= 2) {
-      this.depthStatus = "loading depth model…";
-      this.emit();
-      await this.mono.start(video);
-    } else {
-      this.depthStatus = "waiting for camera — enable webcam first";
-      this.emit();
-      this.toast("depth AI armed — enable webcam to start it");
-    }
   }
 
   private onCtxLost = (e: Event): void => {
@@ -1734,15 +1696,9 @@ export class HandLabEngine {
         this.loopStarted = true;
         this.handLoop(performance.now());
       }
-      // Depth AI armed before the camera went live: start it now.
-      if (this.depthOn && !this.disposed && req === this.camRequest) {
+      // Start Depth AI once the camera is live.
+      if (!this.disposed && req === this.camRequest) {
         this.attachDepthListener();
-        // start() is a no-op for a provider that is already running (a
-        // restart), so only announce a load when nothing is live yet.
-        if (this.mono.status !== "live") {
-          this.depthStatus = "loading depth model…";
-          this.emit();
-        }
         void this.mono.start(video);
       }
     } catch (err) {
@@ -1838,8 +1794,6 @@ export class HandLabEngine {
       spin: this.controls.autoRotate,
       grid: this.grid.visible,
       cam: this.camState(),
-      depthOn: this.depthOn,
-      depth: this.depthStatus,
     });
   }
 
@@ -3246,13 +3200,15 @@ export class HandLabEngine {
     this.camera.getWorldDirection(this._camF); // into the screen
     const dx = (this.anchor.hx - tipX) * 14; // mirrored feed: smaller x = hand moved right
     const dy = (this.anchor.hy - tipY) * 10;
-    // depth: palm-size baseline fused with Depth Anything V2 when enabled.
+    // depth: palm-size baseline fused with Depth Anything V2.
     // The neural sample is ignored while stale/low-confidence, so the cursor
     // never depends on it — worst case is pure palm baseline.
     this.palm.observe(size);
     const palmS = this.palm.sample();
-    let dzRaw = palmS ? palmS.dzMeters : 0;
-    if (this.depthOn) dzRaw = fuseDepth(dzRaw, this.mono.sample(tipX, tipY));
+    const dzRaw = fuseDepth(
+      palmS ? palmS.dzMeters : 0,
+      this.mono.sample(tipX, tipY),
+    );
     // Fast responsive depth smoothing while preventing sudden teleports.
     // The per-frame cap is a fraction of the usable range (1.1 of the old
     // ±9 clamp), so retuning the gains changes how far the cursor travels,
