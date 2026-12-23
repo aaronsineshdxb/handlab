@@ -110,6 +110,24 @@ describe("LessonPanel rendering", () => {
     expect(markup).not.toContain("Step 1");
     expect(markup.match(/<button[^>]*disabled=""/g)).toHaveLength(2);
   });
+
+  it("renders course playlist titles as h3 without skipping heading levels", () => {
+    const markup = renderToStaticMarkup(
+      <LessonPanel
+        lessons={[lesson]}
+        active={null}
+        stepIdx={0}
+        onSelect={() => {}}
+        onNext={() => {}}
+        onBack={() => {}}
+        view="courses"
+        playlists={[{ id: "pl-1", title: "Foundations Course", lessonIds: [lesson.id] }]}
+      />,
+    );
+
+    expect(markup).toContain('<h3 class="solid-math__h lesson-playlist__title">Foundations Course</h3>');
+    expect(markup).not.toContain("<h4");
+  });
 });
 
 describe("LessonPanel level modes", () => {

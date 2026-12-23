@@ -2,9 +2,10 @@
 
 import {
   useEffect,
+  useId,
   useRef,
   useState,
-  type KeyboardEvent,
+  type FormEvent,
 } from "react";
 import type { Lesson } from "../lib/lessons/types";
 import {
@@ -16,6 +17,7 @@ import {
   type JoinState,
 } from "../lib/classroom/client";
 import { CODE_LENGTH } from "../lib/classroom/constants";
+import FormField from "./bits/FormField";
 
 export interface ClassCardProps {
   /** Currently persisted join state (null when not in a class). */
@@ -32,6 +34,7 @@ export interface ClassCardProps {
  * reloads (re-joining on mount refreshes presence + any reassignment).
  */
 export default function ClassCard({ classState, onJoined, onLeft }: ClassCardProps) {
+  const errorId = useId();
   const [name, setName] = useState(classState?.name ?? "");
   const [code, setCode] = useState(classState?.code ?? "");
   const [busy, setBusy] = useState(false);
@@ -106,12 +109,12 @@ export default function ClassCard({ classState, onJoined, onLeft }: ClassCardPro
     }
   };
 
-  // The inputs are not in a <form>, so Enter would otherwise do nothing.
-  const submitOnEnter = (e: KeyboardEvent<HTMLInputElement>): void => {
-    if (e.key !== "Enter" || busy) return;
-    if (code.trim().length >= CODE_LENGTH && name.trim().length > 0) {
-      void handleJoin();
-    }
+  const canSubmit = !busy && code.trim().length >= CODE_LENGTH && name.trim().length > 0;
+
+  const handleSubmit = (e: FormEvent<HTMLFormElement>): void => {
+    e.preventDefault();
+    if (!canSubmit) return;
+    void handleJoin();
   };
 
   const leave = (): void => {
@@ -141,39 +144,63 @@ export default function ClassCard({ classState, onJoined, onLeft }: ClassCardPro
   return (
     <section className="class-card" aria-label="Join a class">
       <span className="class-card__label">Join your teacher&apos;s class</span>
-      <div className="class-card__row">
-        <input
-          className="class-card__input"
-          value={code}
-          onChange={(e) => setCode(e.target.value.toUpperCase().slice(0, CODE_LENGTH))}
-          onKeyDown={submitOnEnter}
-          placeholder="CODE"
-          aria-label="Class code"
-          autoCapitalize="characters"
-          spellCheck={false}
-        />
-        <input
-          className="class-card__input class-card__input--name"
-          value={name}
-          onChange={(e) => setName(e.target.value.slice(0, 40))}
-          onKeyDown={submitOnEnter}
-          placeholder="Your name"
-          aria-label="Your name"
-        />
+      <form className="class-card__form" onSubmit={handleSubmit} noValidate>
+        <div className="class-card__fields">
+          <FormField
+            label="Class code"
+            hint={`${CODE_LENGTH}-character code from your teacher`}
+            invalid={Boolean(error)}
+            describedBy={error ? errorId : undefined}
+            className="class-card__field class-card__field--code"
+          >
+            {(controlProps) => (
+              <input
+                {...controlProps}
+                className="class-card__input"
+                value={code}
+                onChange={(e) => setCode(e.target.value.toUpperCase().slice(0, CODE_LENGTH))}
+                placeholder="ABCDE"
+                aria-label="Class code"
+                autoCapitalize="characters"
+                autoComplete="off"
+                spellCheck={false}
+                maxLength={CODE_LENGTH}
+              />
+            )}
+          </FormField>
+          <FormField
+            label="Your name"
+            invalid={Boolean(error)}
+            describedBy={error ? errorId : undefined}
+            className="class-card__field class-card__field--name"
+          >
+            {(controlProps) => (
+              <input
+                {...controlProps}
+                className="class-card__input class-card__input--name"
+                value={name}
+                onChange={(e) => setName(e.target.value.slice(0, 40))}
+                placeholder="Your name"
+                aria-label="Your name"
+                autoComplete="name"
+                maxLength={40}
+              />
+            )}
+          </FormField>
+        </div>
         <button
-          type="button"
-          className="btn"
-          disabled={busy || code.trim().length < CODE_LENGTH || name.trim().length === 0}
-          onClick={() => void handleJoin()}
+          type="submit"
+          className="btn class-card__submit"
+          disabled={!canSubmit}
         >
           Join
         </button>
-      </div>
-      {error && (
-        <p className="class-card__error" role="alert">
-          {error}
-        </p>
-      )}
+        {error && (
+          <p id={errorId} className="class-card__error" role="alert">
+            {error}
+          </p>
+        )}
+      </form>
     </section>
   );
 }

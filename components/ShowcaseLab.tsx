@@ -705,7 +705,7 @@ function UnifiedLab() {
 
   if (fatal) {
     return (
-      <main className="vr-fatal">
+      <main id="main-content" tabIndex={-1} className="vr-fatal">
         <div>
           <h1>hand<span>lab</span></h1>
           <p>{fatal}</p>
@@ -721,18 +721,6 @@ function UnifiedLab() {
 
   return (
     <div className="sc-root">
-      <main className="sc-stage">
-        <canvas
-          ref={canvasRef}
-          id="scene"
-          className="sc-canvas"
-          role="img"
-          aria-label="Interactive 3D hand-lab workspace"
-        />
-        <div className="sc-grid-overlay" aria-hidden="true" />
-      </main>
-      <div id="cursor2d" ref={cursor2dRef}></div>
-
       <div className="sc-top-stack">
         <header className="sc-header">
           <div className="sc-brand">
@@ -774,27 +762,42 @@ function UnifiedLab() {
           </div>
         </header>
 
-        <div className="sc-status" role="status" aria-label="Hand status">
-          <span id="d-hand" className="dot off" ref={dHandRef}></span>
-          <span id="t-hand" ref={tHandRef}>none</span>
-          <span aria-hidden="true">·</span>
-          <span id="t-pinch" ref={tPinchRef}>open</span>
-          <span aria-hidden="true">·</span>
-          <span><b id="t-count" ref={tCountRef}>0</b> placed</span>
-          {is2D && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span
-                className="sc-fallback-badge"
-                title="Running in 2D / software fallback mode (hardware WebGL unavailable)"
-              >
-                <span className="sc-fallback-badge__dot" aria-hidden="true" />
-                2D fallback
-              </span>
-            </>
-          )}
+        <div className="sc-status-wrap" role="region" aria-label="Hand status">
+          <div className="sc-status" role="status" aria-label="Hand status">
+            <span id="d-hand" className="dot off" ref={dHandRef}></span>
+            <span id="t-hand" ref={tHandRef}>none</span>
+            <span aria-hidden="true">·</span>
+            <span id="t-pinch" ref={tPinchRef}>open</span>
+            <span aria-hidden="true">·</span>
+            <span><b id="t-count" ref={tCountRef}>0</b> placed</span>
+            {is2D && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span
+                  className="sc-fallback-badge"
+                  title="Running in 2D / software fallback mode (hardware WebGL unavailable)"
+                >
+                  <span className="sc-fallback-badge__dot" aria-hidden="true" />
+                  2D fallback
+                </span>
+              </>
+            )}
+          </div>
         </div>
       </div>
+
+      <main id="main-content" tabIndex={-1} className="sc-main">
+        <div className="sc-stage">
+          <canvas
+            ref={canvasRef}
+            id="scene"
+            className="sc-canvas"
+            role="img"
+            aria-label="Interactive 3D hand-lab workspace"
+          />
+          <div className="sc-grid-overlay" aria-hidden="true" />
+        </div>
+        <div id="cursor2d" ref={cursor2dRef}></div>
 
       <nav className="sc-rail" aria-label="Showcase controls">
         <button
@@ -1222,6 +1225,7 @@ function UnifiedLab() {
 
       <span id="t-xyz" ref={tXyzRef} className="sr-only">0, 0, 0</span>
       <div id="toast" ref={toastRef} role="status" aria-live="polite" aria-atomic="true"></div>
+      </main>
     </div>
   );
 }

@@ -357,14 +357,14 @@ function LessonPanel({
             );
             return (
               <section key={playlist.id} className="lesson-playlist" aria-label={playlist.title}>
-                <h4 className="solid-math__h lesson-playlist__title">
+                <h3 className="solid-math__h lesson-playlist__title">
                   {playlist.title}
                   {complete && (
                     <span className="lesson-playlist__badge" aria-label="Course complete">
                       <CheckIcon size={13} />
                     </span>
                   )}
-                </h4>
+                </h3>
                 <ol className="lesson-playlist__list">
                   {playlist.lessonIds.map((id, index) => {
                     const entry = lessons.find(({ id: lid }) => lid === id);

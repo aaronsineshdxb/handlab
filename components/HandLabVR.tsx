@@ -140,7 +140,7 @@ export default function HandLabVR() {
 
   if (fatal)
     return (
-      <main className="vr-fatal">
+      <main id="main-content" tabIndex={-1} className="vr-fatal">
         <div>
           <h1>
             hand<span>lab</span> vr
@@ -159,7 +159,7 @@ export default function HandLabVR() {
 
   return (
     <>
-      <main>
+      <main id="main-content" tabIndex={-1}>
         <canvas
           id="scene"
           ref={canvasRef}
@@ -222,7 +222,7 @@ export default function HandLabVR() {
         {mobileToolsOpen ? "Hide tools" : "Tools"}
       </button>
 
-      <nav
+      <aside
         id="vr-toolbar"
         className={"toolbar" + (mobileToolsOpen ? "" : " is-mobile-hidden")}
         aria-label="VR palette"
@@ -362,8 +362,8 @@ export default function HandLabVR() {
         <div className="tool-row">
           <ThemeToggle />
         </div>
-        <AccentSection />
-      </nav>
+        <AccentSection headingLevel={3} />
+      </aside>
 
       <button
         type="button"

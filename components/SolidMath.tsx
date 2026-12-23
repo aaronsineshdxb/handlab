@@ -155,8 +155,8 @@ function SolidMath({
 
       {studio && (
         <>
-          <h3 className="solid-math__h">Mesh &amp; material</h3>
-          <div className="sc-chips">
+          <h3 id="solid-math-mesh-heading" className="solid-math__h">Mesh &amp; material</h3>
+          <div className="sc-chips" role="group" aria-labelledby="solid-math-mesh-heading">
             <Chip on={wireframe} onClick={() => onWireframe(!wireframe)}>Wireframe</Chip>
             <Chip on={matMode === "standard"} onClick={() => onMatMode("standard")}>Pastel</Chip>
             <Chip on={matMode === "clay"} onClick={() => onMatMode("clay")}>Clay</Chip>
@@ -176,8 +176,8 @@ function SolidMath({
             />
           </label>
 
-          <h3 className="solid-math__h">Cross-section slice</h3>
-          <div className="sc-chips">
+          <h3 id="solid-math-slice-heading" className="solid-math__h">Cross-section slice</h3>
+          <div className="sc-chips" role="group" aria-labelledby="solid-math-slice-heading">
             {(["x", "y", "z"] as ClipAxis[]).map((ax) => (
               <Chip
                 key={String(ax)}

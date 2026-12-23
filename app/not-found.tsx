@@ -8,7 +8,7 @@ export const metadata: Metadata = {
 
 export default function NotFound() {
   return (
-    <main className="nf-wrap">
+    <main id="main-content" tabIndex={-1} className="nf-wrap">
       <div className="nf-grid" aria-hidden="true" />
       <div className="nf-card">
         <p className="nf-brand">
