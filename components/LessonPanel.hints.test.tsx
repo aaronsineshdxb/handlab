@@ -69,7 +69,9 @@ const click = (el: Element | null | undefined): void => {
   });
 };
 const button = (dom: HTMLElement, text: string): HTMLElement | null =>
-  [...dom.querySelectorAll("button")].find(({ textContent }) => textContent === text) ?? null;
+  [...dom.querySelectorAll("button")].find(
+    ({ textContent }) => textContent === text || textContent === `Incorrect: ${text}`,
+  ) ?? null;
 const type = (dom: HTMLElement, value: string): void => {
   const input = dom.querySelector("input");
   if (!input) throw new Error("input not rendered");

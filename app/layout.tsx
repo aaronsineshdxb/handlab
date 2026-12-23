@@ -5,6 +5,7 @@ import "../tokens.css";
 import "./globals.css";
 import "../components/bits/bits.css";
 import "../components/showcase.css";
+import { LiveAnnouncerProvider } from "../components/LiveAnnouncer";
 
 const sans = Geist({
   subsets: ["latin"],
@@ -70,7 +71,7 @@ export default function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT }} />
       </head>
       <body>
-        {children}
+        <LiveAnnouncerProvider>{children}</LiveAnnouncerProvider>
         {ON_VERCEL && <Analytics />}
       </body>
     </html>

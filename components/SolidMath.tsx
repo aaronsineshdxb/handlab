@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useEffect, useState, type CSSProperties } from "react";
+import { memo, useEffect, useId, useState, type CSSProperties } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import {
   SHAPE_DEFS,
@@ -83,6 +83,7 @@ function SolidMath({
   onClipPos,
 }: SolidMathProps) {
   const id = mathIdFor(shape);
+  const netPanelId = useId();
   const [netOpen, setNetOpen] = useState(false);
   const [unfold, setUnfold] = useState(0.7);
   const [narrow, setNarrow] = useState(
@@ -173,6 +174,7 @@ function SolidMath({
               style={sliderTrackStyle(detail, 0, 2)}
               onChange={(e) => onDetail(Number(e.target.value))}
               aria-label="Tessellation level"
+              aria-valuetext={`Level ${detail}`}
             />
           </label>
 
@@ -217,34 +219,44 @@ function SolidMath({
         <>
           <h3 className="solid-math__h">Unfold · 2D net</h3>
           <div className="sc-chips">
-            <Chip on={netOpen} onClick={() => setNetOpen((v) => !v)}>
-              {netOpen ? "Hide net" : "Show net"}
-            </Chip>
+            <button
+              type="button"
+              className={"sc-chip" + (netOpen ? " on" : "")}
+              aria-expanded={netOpen}
+              aria-controls={netOpen ? netPanelId : undefined}
+              onClick={() => setNetOpen((v) => !v)}
+            >
+              2D net
+            </button>
           </div>
-          {netOpen && id !== "knot" && (
-            <>
-              <NetSvg shape={id} unfold={unfold} />
-              {unfoldable && (
-                <label className="sc-slider">
-                  <span className="sc-slider__head"><span>Unfold</span><b>{Math.round(unfold * 100)}%</b></span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={1}
-                    step={0.01}
-                    value={unfold}
-                    style={sliderTrackStyle(unfold, 0, 1)}
-                    onChange={(e) => setUnfold(Number(e.target.value))}
-                    aria-label="Unfold amount"
-                  />
-                </label>
+          {netOpen && (
+            <div id={netPanelId}>
+              {id !== "knot" ? (
+                <>
+                  <NetSvg shape={id} unfold={unfold} />
+                  {unfoldable && (
+                    <label className="sc-slider">
+                      <span className="sc-slider__head"><span>Unfold</span><b>{Math.round(unfold * 100)}%</b></span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.01}
+                        value={unfold}
+                        style={sliderTrackStyle(unfold, 0, 1)}
+                        onChange={(e) => setUnfold(Number(e.target.value))}
+                        aria-label="Unfold amount"
+                        aria-valuetext={`${Math.round(unfold * 100)}%`}
+                      />
+                    </label>
+                  )}
+                </>
+              ) : (
+                <div className="net-empty">
+                  <b>Torus knot net</b>
+                  <span>Non-developable — no exact flat net for a knotted tube.</span>
+                </div>
               )}
-            </>
-          )}
-          {netOpen && id === "knot" && (
-            <div className="net-empty">
-              <b>Torus knot net</b>
-              <span>Non-developable — no exact flat net for a knotted tube.</span>
             </div>
           )}
         </>

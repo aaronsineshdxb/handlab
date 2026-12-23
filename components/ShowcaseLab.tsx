@@ -706,7 +706,7 @@ function UnifiedLab() {
   if (fatal) {
     return (
       <main className="vr-fatal">
-        <div>
+        <div role="alert">
           <h1>hand<span>lab</span></h1>
           <p>{fatal}</p>
           <p>
@@ -802,7 +802,7 @@ function UnifiedLab() {
           type="button"
           className={"sc-fab" + (drawer === "shapes" ? " active" : "")}
           aria-expanded={drawer === "shapes"}
-          aria-controls="sc-drawer-shapes"
+          aria-controls={drawer === "shapes" ? "sc-drawer-shapes" : undefined}
           aria-label="Shapes"
           title="Shape library"
           onClick={() => toggleDrawer("shapes")}
@@ -814,7 +814,7 @@ function UnifiedLab() {
           type="button"
           className={"sc-fab" + (drawer === "line" ? " active" : "")}
           aria-expanded={drawer === "line"}
-          aria-controls="sc-drawer-line"
+          aria-controls={drawer === "line" ? "sc-drawer-line" : undefined}
           aria-label="Line tools"
           title="Line + measure tools"
           onClick={() => toggleDrawer("line")}
@@ -835,7 +835,7 @@ function UnifiedLab() {
           type="button"
           className={"sc-fab" + (mathOpen ? " active" : "")}
           aria-expanded={mathOpen}
-          aria-controls="solid-math-panel"
+          aria-controls={mathOpen ? "solid-math-panel" : undefined}
           aria-label="Math panel"
           title="Live mathematics"
           onClick={toggleMath}
@@ -847,7 +847,7 @@ function UnifiedLab() {
           type="button"
           className={"sc-fab" + (drawer === "lessons" ? " active" : "")}
           aria-expanded={drawer === "lessons"}
-          aria-controls="sc-drawer-lessons"
+          aria-controls={drawer === "lessons" ? "sc-drawer-lessons" : undefined}
           aria-label="Lessons"
           title="Guided lessons"
           onClick={() => toggleDrawer("lessons")}
@@ -859,7 +859,7 @@ function UnifiedLab() {
           type="button"
           className={"sc-fab" + (drawer === "settings" ? " active" : "")}
           aria-expanded={drawer === "settings"}
-          aria-controls="sc-drawer-settings"
+          aria-controls={drawer === "settings" ? "sc-drawer-settings" : undefined}
           aria-label="Settings and scene"
           title="Settings & scene"
           onClick={() => toggleDrawer("settings")}
@@ -871,7 +871,7 @@ function UnifiedLab() {
           type="button"
           className={"sc-fab" + (drawer === "help" ? " active" : "")}
           aria-expanded={drawer === "help"}
-          aria-controls="sc-drawer-help"
+          aria-controls={drawer === "help" ? "sc-drawer-help" : undefined}
           aria-label="Gestures"
           title="Gesture map"
           onClick={() => toggleDrawer("help")}
@@ -1146,7 +1146,7 @@ function UnifiedLab() {
         )}
       </AnimatePresence>
 
-      <div className="sc-params" aria-label="Dimensions">
+      <section className="sc-params" aria-label="Dimensions">
         <b className="sc-params__shape">{shapeLabel}</b>
         {mid === "knot" ? (
           <label className="sc-slider">
@@ -1182,11 +1182,18 @@ function UnifiedLab() {
             );
           })
         )}
-        <div className="sc-params__depth" aria-label="Hand depth">
+        <div
+          className="sc-params__depth"
+          role="meter"
+          aria-label="Hand depth"
+          aria-valuemin={-4}
+          aria-valuemax={4}
+          aria-valuenow={0}
+        >
           <span className="sc-slider__head"><span>depth&nbsp;(z)</span><b id="t-z" ref={tZRef}>0.0</b></span>
-          <div id="depthfill"><i id="depthi" ref={depthiRef}></i></div>
+          <div id="depthfill" aria-hidden="true"><i id="depthi" ref={depthiRef}></i></div>
         </div>
-      </div>
+      </section>
 
       <AnimatePresence>
         {mathOpen && (

@@ -16,6 +16,7 @@ import {
   type JoinState,
 } from "../lib/classroom/client";
 import { CODE_LENGTH } from "../lib/classroom/constants";
+import { useStatusAnnouncer } from "./LiveAnnouncer";
 
 export interface ClassCardProps {
   /** Currently persisted join state (null when not in a class). */
@@ -38,6 +39,7 @@ export default function ClassCard({ classState, onJoined, onLeft }: ClassCardPro
   const [error, setError] = useState<string | null>(null);
   // Set by Leave: a re-join that is still in flight must not undo it.
   const leftRef = useRef(false);
+  const { announce } = useStatusAnnouncer();
 
   const doJoin = async (joinCode: string, joinName: string): Promise<Lesson | null> => {
     const res = await joinClass(joinCode, joinName);
@@ -98,7 +100,14 @@ export default function ClassCard({ classState, onJoined, onLeft }: ClassCardPro
     setError(null);
     leftRef.current = false;
     try {
-      await doJoin(code.trim().toUpperCase(), name.trim());
+      const normalizedCode = code.trim().toUpperCase();
+      const lesson = await doJoin(normalizedCode, name.trim());
+      announce(
+        lesson
+          ? `Joined class ${normalizedCode}. Assigned lesson: ${lesson.title}.`
+          : `Joined class ${normalizedCode}.`,
+        "polite",
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "could not join");
     } finally {
@@ -118,6 +127,7 @@ export default function ClassCard({ classState, onJoined, onLeft }: ClassCardPro
     leftRef.current = true;
     clearJoinState();
     onLeft();
+    announce("Left class.", "polite");
   };
 
   if (classState) {

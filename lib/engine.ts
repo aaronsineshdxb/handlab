@@ -3500,11 +3500,14 @@ export class HandLabEngine {
         "t-xyz",
         `${this.cursor.position.x.toFixed(1)}, ${this.cursor.position.y.toFixed(1)}, ${this.cursor.position.z.toFixed(1)}`,
       );
-      this.setText("t-z", this.cursor.position.z.toFixed(1));
+      const zStr = this.cursor.position.z.toFixed(1);
+      this.setText("t-z", zStr);
       const dw = (((this.cursor.position.z + 4) / 8) * 100).toFixed(1) + "%";
       if (this.hudCache.depthw !== dw) {
         this.hudCache.depthw = dw;
         this.opts.hud.depthi.style.width = dw;
+        const meter = this.opts.hud.depthi.closest?.('[role="meter"]');
+        if (meter) meter.setAttribute("aria-valuenow", zStr);
       }
     }
 

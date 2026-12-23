@@ -24,7 +24,8 @@ describe("HandLabVR accessibility", () => {
 
     expect(well).toContain('aria-label="Shape color"');
     expect(well).toContain('value="#2563eb"');
-    expect(markup).toMatch(/<b aria-live="polite"[^>]*>0<\/b>/);
+    expect(markup).toContain("<b>0</b>");
+    expect(markup).not.toMatch(/<b aria-live="polite"[^>]*>0<\/b>/);
     expect(markup).toMatch(/Line mode: (On|Off)/);
     expect(markup).toMatch(/<button[^>]*aria-live="polite"[^>]*aria-atomic="true"[^>]*>/);
     expect(elementById(markup, "toast")).toContain('role="status"');
