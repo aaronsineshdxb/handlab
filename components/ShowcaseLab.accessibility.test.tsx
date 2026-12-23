@@ -47,7 +47,7 @@ describe("ShowcaseLab rail accessible names", () => {
     const container = parseMarkup(renderToStaticMarkup(<ShowcaseLab />));
     const buttons = Array.from(container.querySelectorAll("nav.sc-rail button.sc-fab"));
 
-    expect(buttons.length).toBe(7);
+    expect(buttons.length).toBe(8);
 
     const byVisible = new Map<string, string>();
     for (const button of buttons) {
@@ -60,6 +60,7 @@ describe("ShowcaseLab rail accessible names", () => {
     }
 
     expect(byVisible.get("lines")).toBe("Lines and measure tools");
+    expect(byVisible.get("control")).toBe("Scene controller");
     expect(byVisible.get("learn")).toBe("Learn lessons");
     expect(byVisible.get("help")).toBe("Help and gesture map");
 

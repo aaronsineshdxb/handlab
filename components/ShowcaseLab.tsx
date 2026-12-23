@@ -1281,7 +1281,7 @@ function UnifiedLab() {
             className={"sc-fab" + (drawer === "line" ? " active" : "")}
             aria-expanded={drawer === "line"}
             aria-controls={drawer === "line" ? "sc-drawer-line" : undefined}
-            aria-label="Line tools"
+            aria-label="Lines and measure tools"
             title="Line + measure tools"
             onClick={() => toggleDrawer("line")}
           >
