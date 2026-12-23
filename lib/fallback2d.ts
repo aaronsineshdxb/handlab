@@ -6,14 +6,10 @@ import { onReducedMotionChange, prefersReducedMotion } from "./motion";
  * mouse + webcam hand-tracking input, measurements, save/load, PNG export.
  */
 
-import type {
-  HandLandmarker,
-  NormalizedLandmark,
-} from "@mediapipe/tasks-vision";
+import type { NormalizedLandmark } from "@mediapipe/tasks-vision";
 import {
   SHAPES,
   initialUiState,
-  unpackLandmarks,
   type CamState,
   type ClipAxis,
   type EngineOpts,
@@ -31,19 +27,11 @@ import {
   pythagorasOf,
   sumDegrees,
 } from "./geometry/chainMath";
-import {
-  MODEL_URL,
-  MODEL_GZ_URL,
-  WASM_URL,
-  WASM_GZ_URL,
-  gzAssetsAvailable,
-} from "./handAssets";
-import { acquireCamera } from "./camera";
-import { shouldDetect } from "./handRate";
 import { perf } from "./perf/recorder";
 import { PalmDepthProvider } from "./depth/palm";
 import { DEPTH_RANGE } from "./depth/fusion";
-import type { HandTracker, TrackerResult } from "./handTracker";
+import { HandCameraPipeline } from "./handPipeline";
+import { HandSkeletonRenderer } from "./handSkeleton";
 import {
   importSceneJsonText,
   isValidSceneData,
@@ -91,27 +79,6 @@ export function isSoftwareWebGL(): boolean {
   }
 }
 
-// Same vendored assets as lib/engine.ts; constants + supply-chain notes live
-// in lib/handAssets.ts.
-
-function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
-  let t: ReturnType<typeof setTimeout> | undefined;
-  const limit = new Promise<never>(
-    (_, rej) =>
-      (t = setTimeout(
-        () => rej(new Error(`${what} timed out after ${ms / 1000}s`)),
-        ms,
-      )),
-  );
-  return Promise.race([p, limit]).finally(() => clearTimeout(t));
-}
-
-const EDGES: [number, number][] = [
-  [0, 1], [1, 2], [2, 3], [3, 4], [0, 5], [5, 6], [6, 7], [7, 8],
-  [5, 9], [9, 10], [10, 11], [11, 12], [9, 13], [13, 14], [14, 15],
-  [15, 16], [13, 17], [17, 18], [18, 19], [19, 20], [0, 17],
-];
-
 interface Obj2D {
   id: number;
   s: ShapeName;
@@ -138,7 +105,6 @@ export class HandLabFallbackEngine {
   readonly isFallback = true as const;
   private opts: EngineOpts;
   private ctx: CanvasRenderingContext2D;
-  private sctx: CanvasRenderingContext2D | null;
   private raf = 0;
   private disposed = false;
   private lastT = performance.now();
@@ -206,24 +172,8 @@ export class HandLabFallbackEngine {
   } | null = null;
 
   // webcam / hand tracking
-  private landmarker: HandLandmarker | null = null;
-  // Worker-backed detector (see lib/handTracker.ts) with the same
-  // one-bitmap-in-flight backpressure as the WebGL engine.
-  private tracker: HandTracker | null = null;
-  private bmpInFlight = false;
-  private stream: MediaStream | null = null;
-  private camStarting = false;
-  private camRequest = 0;
-  private camLive = false;
-  private handRaf = 0;
-  private loopStarted = false;
-  private lastVideoT = -1;
-  private lastDetectAt = -Infinity;
-  private frames = 0;
-  private fT = performance.now();
-  // 1s-window detect-cost accumulator feeding the "t-detect" HUD readout.
-  private detectAccum = 0;
-  private detectN = 0;
+  private pipeline: HandCameraPipeline;
+  private skelRenderer: HandSkeletonRenderer;
   private lostFrames = 0;
   // Cursor depth (parity with the WebGL engine's drive): palm-size baseline
   // rate-limited through smoothZ, plus the second-hand height slider.
@@ -255,7 +205,28 @@ export class HandLabFallbackEngine {
       );
     }
     this.ctx = ctx;
-    this.sctx = opts.skel.getContext("2d");
+    this.skelRenderer = new HandSkeletonRenderer({
+      canvas: opts.skel,
+      video: opts.video,
+      observeResize: false,
+      hashSkip: false,
+      defer: false,
+    });
+    this.pipeline = new HandCameraPipeline({
+      video: opts.video,
+      trackerFactory: opts.trackerFactory ?? null,
+      frameRate: { ideal: 30, max: 30 },
+      inlineDelegate: "cpu-only",
+      modelLiveLabel: () => "hand model: live (2D)",
+      liveToast: "webcam live (2D) — move your index finger",
+      fpsSuffix: " fps (2D)",
+      setHudText: (id, text) => this.setText(id, text),
+      emitCam: (state) => this.emitCam(state),
+      toast: (msg) => this.toast(msg),
+      onHands: (hands) => this.processHands(hands),
+      onHandLost: () => this.resetHandInput(),
+      onCamLive: () => this.opts.onCamLive?.(),
+    });
 
     this.onResize();
     this.refreshTheme();
@@ -307,9 +278,8 @@ export class HandLabFallbackEngine {
 
   dispose(): void {
     this.disposed = true;
-    this.camRequest++;
     cancelAnimationFrame(this.raf);
-    cancelAnimationFrame(this.handRaf);
+    this.skelRenderer.dispose();
     this.themeOff?.();
     this.themeOff = null;
     this.motionOff?.();
@@ -331,16 +301,7 @@ export class HandLabFallbackEngine {
     // cursor leaks onto every page the in-app <Link>s navigate to.
     document.body.style.cursor = "";
     if (this.toastT) clearTimeout(this.toastT);
-    try {
-      this.landmarker?.close();
-    } catch {
-      /* noop */
-    }
-    this.landmarker = null;
-    this.tracker?.dispose();
-    this.tracker = null;
-    this.stream?.getTracks().forEach((t) => t.stop());
-    this.stream = null;
+    this.pipeline.dispose();
     delete (window as unknown as Record<string, unknown>).__lab;
   }
 
@@ -521,229 +482,13 @@ export class HandLabFallbackEngine {
     return this.chains.map((L, i) => this.measure(L, i));
   }
 
-  async enableWebcam(): Promise<void> {
-    if (this.camStarting) return;
-    this.camStarting = true;
-    const req = ++this.camRequest;
-    const stale = (): boolean => req !== this.camRequest;
-    // The pipeline being replaced. Nothing touches it until the swap below,
-    // so a restart that fails before then keeps tracking on it.
-    const prevStream = this.stream;
-    this.emitCam("loading");
-    try {
-      // Start webcam permission/hardware warm-up in parallel with MediaPipe WASM/model load.
-      // acquireCamera stops a stream that arrives after this request was
-      // cancelled, disposed or timed out — one nobody would consume.
-      const streamPromise = acquireCamera(
-        {
-          video: {
-            width: 640,
-            height: 480,
-            facingMode: "user",
-            frameRate: { ideal: 30, max: 30 },
-          },
-        },
-        () => !stale() && !this.disposed,
-      );
-      // Preferred: worker-backed detector (same rationale as the WebGL
-      // engine); any failure degrades to inline CPU detection below.
-      let nextTracker = this.opts.trackerFactory?.() ?? null;
-      // Precompressed vendored payload when present (~13MB less cold).
-      const gz = await gzAssetsAvailable();
-      if (stale() || this.disposed) {
-        nextTracker?.dispose();
-        return;
-      }
-      const wasmUrl = gz ? WASM_GZ_URL : WASM_URL;
-      const modelUrl = gz ? MODEL_GZ_URL : MODEL_URL;
-      const modelPromise = (async () => {
-        if (nextTracker) {
-          try {
-            await withTimeout(
-              nextTracker.start(wasmUrl, modelUrl),
-              30000,
-              "model load",
-            );
-            if (stale() || this.disposed) {
-              nextTracker.dispose();
-              nextTracker = null;
-              return null;
-            }
-            return null;
-          } catch {
-            // the stale branch above may already have disposed + nulled it
-            nextTracker?.dispose();
-            nextTracker = null;
-            // fall through to the inline path
-          }
-        }
-        const { FilesetResolver, HandLandmarker } = await withTimeout(
-          import("@mediapipe/tasks-vision"),
-          30000,
-          "vision module",
-        );
-        if (stale() || this.disposed) return null;
-        const files = await withTimeout(
-          FilesetResolver.forVisionTasks(wasmUrl),
-          30000,
-          "wasm backend",
-        );
-        if (stale() || this.disposed) return null;
-        // CPU delegate: works without WebGL/GPU (the whole point of 2D mode)
-        return withTimeout(
-          HandLandmarker.createFromOptions(files, {
-            baseOptions: { modelAssetPath: modelUrl, delegate: "CPU" },
-            runningMode: "VIDEO",
-            numHands: 2,
-            minHandDetectionConfidence: 0.5,
-            minTrackingConfidence: 0.5,
-          }),
-          30000,
-          "model load",
-        );
-      })();
-      let nextLandmarker: HandLandmarker | null = null;
-      let stream: MediaStream | null = null;
-      const [modelRes, streamRes] = await Promise.allSettled([
-        modelPromise,
-        streamPromise,
-      ]);
-      if (modelRes.status === "fulfilled" && modelRes.value)
-        nextLandmarker = modelRes.value;
-      if (streamRes.status === "fulfilled") stream = streamRes.value;
-      if (modelRes.status === "rejected" || streamRes.status === "rejected") {
-        stream?.getTracks().forEach((t) => t.stop());
-        try {
-          nextLandmarker?.close();
-        } catch {
-          /* noop */
-        }
-        nextTracker?.dispose();
-        throw modelRes.status === "rejected"
-          ? modelRes.reason
-          : (streamRes as PromiseRejectedResult).reason;
-      }
-      // At least one model path (worker or inline) must have succeeded.
-      const modelReady = !!(nextLandmarker || nextTracker);
-      if (!modelReady) {
-        stream?.getTracks().forEach((t) => t.stop());
-        return;
-      }
-      if (!stream) {
-        nextLandmarker?.close();
-        nextTracker?.dispose();
-        return;
-      }
-      if (stale() || this.disposed) {
-        stream.getTracks().forEach((t) => t.stop());
-        nextLandmarker?.close();
-        nextTracker?.dispose();
-        return;
-      }
-      try {
-        this.landmarker?.close();
-      } catch {
-        /* noop */
-      }
-      this.tracker?.dispose();
-      this.tracker = nextTracker;
-      this.tracker?.onResult(this.onTrackerResult);
-      this.tracker?.onError(this.onTrackerError);
-      this.bmpInFlight = false;
-      this.landmarker = nextLandmarker;
-      this.stream = stream;
-      // Retire the previous stream only now that the new one is installed.
-      prevStream?.getTracks().forEach((t) => t.stop());
-      const video = this.opts.video;
-      video.srcObject = stream;
-      await video.play();
-      if (stale() || this.disposed) {
-        // Superseded while the video was starting. The swap above already
-        // retired the previous pipeline, so there is nothing to keep: release
-        // this one too and hand input to the mouse (dispose() has already
-        // done so if the engine is gone).
-        if (!this.disposed && req + 1 === this.camRequest) {
-          this.cameraLost();
-          this.toast("model load cancelled");
-        }
-        return;
-      }
-      this.camLive = true;
-      stream.getVideoTracks()[0]?.addEventListener("ended", this.onTrackEnded);
-      this.setText("t-model", "hand model: live (2D)");
-      this.emitCam("live");
-      this.toast("webcam live (2D) — move your index finger");
-      this.opts.onCamLive?.();
-      if (!this.loopStarted) {
-        // handLoop reschedules itself: a second call per restart stacked
-        // another loop on top (and multiplied the HUD fps readout).
-        this.loopStarted = true;
-        this.handLoop(performance.now());
-      }
-    } catch (err) {
-      if (stale()) return;
-      console.error(err);
-      const msg = err instanceof Error ? err.message : String(err);
-      if (prevStream && this.stream === prevStream) {
-        // Restart failed before the swap: the previous stream and model were
-        // never touched, so tracking simply continues on them.
-        this.toast("webcam restart failed, keeping previous stream: " + msg);
-        this.emitCam("live");
-        return;
-      }
-      // First start, or the swap already replaced the previous pipeline.
-      this.cameraLost();
-      this.toast("camera/model failed: " + msg);
-    } finally {
-      if (req === this.camRequest) this.camStarting = false;
-    }
+  enableWebcam(): Promise<void> {
+    return this.pipeline.enableWebcam();
   }
 
   cancelWebcamLoad(): void {
-    if (!this.camStarting) return;
-    this.camRequest++;
-    this.camStarting = false;
-    if (!this.camLive) {
-      this.setText("t-model", "camera unavailable — mouse fallback");
-      this.emitCam("idle");
-      this.toast("model load cancelled");
-    } else {
-      this.emitCam("live");
-    }
+    this.pipeline.cancelWebcamLoad();
   }
-
-  /** The camera is gone and nothing replaced it — a failed first start, a
-   *  restart that could not finish, or the track ending mid-session. Release
-   *  whatever is installed and hand input back to the mouse. */
-  private cameraLost(): void {
-    try {
-      this.landmarker?.close();
-    } catch {
-      /* noop */
-    }
-    this.landmarker = null;
-    this.tracker?.dispose();
-    this.tracker = null;
-    this.bmpInFlight = false;
-    const stream = this.stream;
-    this.stream = null;
-    stream?.getTracks().forEach((t) => t.stop());
-    if (this.opts.video.srcObject) this.opts.video.srcObject = null;
-    this.camLive = false;
-    this.resetHandInput();
-    this.setText("t-model", "camera unavailable — mouse fallback");
-    this.emitCam("idle");
-  }
-
-  /** A live track ends on its own when the camera is unplugged, its hardware
-   *  privacy switch closes, or another app takes it. Nothing else polls for
-   *  that: without this the engine stays "live" on a frozen frame with the
-   *  last hand state latched. */
-  private onTrackEnded = (): void => {
-    if (this.disposed || !this.stream) return;
-    this.cameraLost();
-    this.toast("camera disconnected — click to restart");
-  };
 
   /** Hand tracking is gone — the hand left, or the camera was released:
    *  drop every gesture so nothing sticks, and report waiting. */
@@ -1275,86 +1020,9 @@ export class HandLabFallbackEngine {
 
   /* ---------- hand tracking (simplified 2D drive) ---------- */
 
-  private handLoop = (now: number): void => {
-    if (this.disposed) return;
-    this.handRaf = requestAnimationFrame(this.handLoop);
-    if (document.hidden) return;
-    this.frames++;
-    if (now - this.fT > 1000) {
-      this.setText("t-fps", this.frames + " fps (2D)");
-      this.setText(
-        "t-detect",
-        this.detectN
-          ? (this.detectAccum / this.detectN).toFixed(1) + " ms"
-          : "— ms",
-      );
-      this.frames = 0;
-      this.fT = now;
-      this.detectAccum = 0;
-      this.detectN = 0;
-    }
-    const video = this.opts.video;
-    if (
-      (!this.landmarker && !this.tracker) ||
-      video.readyState < 2 ||
-      video.currentTime === this.lastVideoT ||
-      !shouldDetect(now, this.lastDetectAt)
-    )
-      return;
-    if (this.tracker) {
-      // Worker path: one bitmap in flight, results arrive in onTrackerResult.
-      if (this.bmpInFlight) return;
-      // Stamp the rate limiter only when a frame is really submitted: a frame
-      // skipped because the worker is still busy must not consume the
-      // detection window, or every skipped frame postpones the next detection.
-      this.lastVideoT = video.currentTime;
-      this.lastDetectAt = now;
-      this.bmpInFlight = true;
-      let bmp: ImageBitmap | null = null;
-      void createImageBitmap(video)
-        .then((b) => {
-          bmp = b;
-          // The tracker can be disposed/swapped while the bitmap decodes;
-          // submitting to a dead tracker (or leaking the bitmap) would wedge
-          // bmpInFlight forever.
-          if (this.disposed || !this.tracker) {
-            b.close();
-            this.bmpInFlight = false;
-            return;
-          }
-          this.tracker.submit(b, now);
-        })
-        .catch(() => {
-          // submit() itself can throw (e.g. DataCloneError) — the bitmap has
-          // to be released or every failure leaks GPU memory.
-          bmp?.close();
-          this.bmpInFlight = false;
-        });
-      return;
-    }
-    // Inline path: detection happens right here, so stamp the rate limiter.
-    this.lastVideoT = video.currentTime;
-    this.lastDetectAt = now;
-    let res: {
-      landmarks?: NormalizedLandmark[][];
-      handednesses?: { categoryName?: string }[][];
-    };
-    const inferT0 = performance.now();
-    try {
-      res = this.landmarker!.detectForVideo(video, now) as unknown as typeof res;
-    } catch {
-      return;
-    }
-    const inferMs = performance.now() - inferT0;
-    perf.detect.push(inferMs, performance.now());
-    this.detectAccum += inferMs;
-    this.detectN++;
-    this.processHands(res.landmarks ?? []);
-  };
-
   /** Shared tail of both detection paths (inline + worker), 2D flavor. */
   private processHands(hands: NormalizedLandmark[][]): void {
-    this.drawSkel(hands, this.pinchState || this.pinchState2);
+    this.skelRenderer.draw(hands, this.pinchState || this.pinchState2);
     if (!hands.length) {
       if (++this.lostFrames >= 4) this.resetHandInput();
       return;
@@ -1366,20 +1034,6 @@ export class HandLabFallbackEngine {
       hands.length + (hands.length > 1 ? " hands" : " hand");
     this.drive(hands);
   }
-
-  /** Worker result: unpack packed landmarks, then the usual 2D pipeline. */
-  private onTrackerResult = (r: TrackerResult): void => {
-    this.bmpInFlight = false;
-    if (this.disposed) return;
-    perf.detect.push(r.detectMs, performance.now());
-    this.detectAccum += r.detectMs;
-    this.detectN++;
-    this.processHands(r.hands.map((h) => unpackLandmarks(h.pts)));
-  };
-
-  private onTrackerError = (): void => {
-    this.bmpInFlight = false;
-  };
 
   private interPinchDist2D(
     a: NormalizedLandmark[],
@@ -1561,63 +1215,6 @@ export class HandLabFallbackEngine {
       "t-xyz",
       `${this.cursor.x.toFixed(1)}, ${this.cursor.y.toFixed(1)}, 0.0`,
     );
-  }
-
-  private drawSkel(all: NormalizedLandmark[][] | undefined, pinched = false): void {
-    if (!this.sctx) return;
-    const g = this.sctx;
-    const canvas = this.opts.skel;
-    const W = canvas.clientWidth || 248;
-    const H = canvas.clientHeight || 140;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const needW = Math.max(1, Math.round(W * dpr));
-    const needH = Math.max(1, Math.round(H * dpr));
-    if (canvas.width !== needW || canvas.height !== needH) {
-      canvas.width = needW;
-      canvas.height = needH;
-    }
-    g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    g.clearRect(0, 0, W, H);
-    const vw = this.opts.video.videoWidth || 0;
-    const vh = this.opts.video.videoHeight || 0;
-    let s = 1;
-    let cropX = 0;
-    let cropY = 0;
-    if (vw > 0 && vh > 0) {
-      s = Math.max(W / vw, H / vh);
-      cropX = (vw * s - W) / 2;
-      cropY = (vh * s - H) / 2;
-    }
-    const mapX = (nx: number): number =>
-      vw > 0 && vh > 0 ? W - (nx * vw * s - cropX) : (1 - nx) * W;
-    const mapY = (ny: number): number =>
-      vw > 0 && vh > 0 ? ny * vh * s - cropY : ny * H;
-    const accentNum = sceneThemeNow().cursor;
-    const ar = (accentNum >> 16) & 255;
-    const ag = (accentNum >> 8) & 255;
-    const ab = accentNum & 255;
-    const accentStroke = `rgba(${ar},${ag},${ab},.92)`;
-    const accentJoint = `rgb(${Math.min(255, ar + 45)},${Math.min(255, ag + 45)},${Math.min(255, ab + 45)})`;
-    (all || []).forEach((lm) => {
-      g.strokeStyle = pinched
-        ? "rgba(61,220,132,.95)"
-        : accentStroke;
-      g.lineWidth = 1.4;
-      g.beginPath();
-      EDGES.forEach(([a, b]) => {
-        g.moveTo(mapX(lm[a].x), mapY(lm[a].y));
-        g.lineTo(mapX(lm[b].x), mapY(lm[b].y));
-      });
-      g.stroke();
-      g.fillStyle = pinched ? "#3ddc84" : accentJoint;
-      lm.forEach((p, i) => {
-        if (i === 0 || i === 4 || i === 8 || i === 12 || i === 16 || i === 20) {
-          g.beginPath();
-          g.arc(mapX(p.x), mapY(p.y), i === 8 || i === 4 ? 3.2 : 2.2, 0, 7);
-          g.fill();
-        }
-      });
-    });
   }
 
   /* ---------- render ---------- */
