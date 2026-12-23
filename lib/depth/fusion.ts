@@ -114,22 +114,6 @@ export function sampleTip(
   return ix0 + (ix1 - ix0) * ty;
 }
 
-/**
- * Frame statistics for a cached depth map. Returns median + std of the frame
- * plus the bilinear tip value.
- */
-export function frameStats(
-  data: ArrayLike<number>,
-  w: number,
-  h: number,
-  u: number,
-  v: number,
-): { tip: number; median: number; std: number } {
-  const { median, std } = mapDistribution(data, w, h);
-  const tip = sampleTip(data, w, h, u, v, median);
-  return { tip, median, std };
-}
-
 /** Scale-invariant fingertip closeness: z-score of the tip vs the frame. */
 export function tipZ(tip: number, median: number, std: number): number {
   return (tip - median) / (std + 1e-6);

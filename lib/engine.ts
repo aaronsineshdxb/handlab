@@ -691,7 +691,7 @@ export class HandLabEngine {
   private onTrackerResult = (r: TrackerResult): void => {
     this.bmpInFlight = false;
     if (this.disposed) return;
-    perf.detect.push(r.detectMs, performance.now());
+    perf.detect.push(r.detectMs);
     this.detectAccum += r.detectMs;
     this.detectN++;
     const hands = r.hands.map((h) => unpackLandmarks(h.pts));
@@ -2995,7 +2995,7 @@ export class HandLabEngine {
       return;
     }
     const inferMs = performance.now() - inferT0;
-    perf.detect.push(inferMs, performance.now());
+    perf.detect.push(inferMs);
     this.detectAccum += inferMs;
     this.detectN++;
     this.processHands(res.landmarks ?? [], res.handednesses);
@@ -3368,7 +3368,7 @@ export class HandLabEngine {
     // protect the animation EMA, while perf.render must see real jank.
     const rawDtMs = Math.max(0, nowMs - this.lastFrameMs);
     this.lastFrameMs = nowMs;
-    perf.render.push(rawDtMs, nowMs);
+    perf.render.push(rawDtMs);
     const dt = Math.min(rawDtMs / 1000, 0.05);
     this.elapsedSec += dt;
     const t = this.elapsedSec;

@@ -6,7 +6,7 @@
  *   - `render`: raw rAF frame delta (ms) — the main-thread smoothness signal.
  *   - `detect`: wall time of one hand-landmarker inference (ms) — the ML cost.
  *
- * Pushes write two numbers into pre-allocated ring buffers, so sampling never
+ * Pushes write a single number into a pre-allocated ring buffer, so sampling never
  * allocates or perturbs the loop it measures. `snapshot()` allocates freely —
  * it only runs on demand (HUD readout, benchmark, console).
  *
@@ -22,13 +22,11 @@ export const JANK_MS = 32;
 
 class Series {
   private buf = new Float32Array(RING);
-  private stamps = new Float64Array(RING);
   private n = 0;
   private i = 0;
 
-  push(v: number, now: number): void {
+  push(v: number): void {
     this.buf[this.i] = v;
-    this.stamps[this.i] = now;
     this.i = (this.i + 1) % RING;
     if (this.n < RING) this.n++;
   }
@@ -40,20 +38,6 @@ class Series {
 
   get count(): number {
     return this.n;
-  }
-
-  /** Mean of entries recorded within the last `ms` of `now`. */
-  meanOver(now: number, ms: number): number {
-    if (!this.n) return -1;
-    let sum = 0;
-    let c = 0;
-    for (let k = 0; k < this.n; k++) {
-      const idx = (this.i - 1 - k + RING * 2) % RING;
-      if (now - this.stamps[idx] > ms) break;
-      sum += this.buf[idx];
-      c++;
-    }
-    return c ? sum / c : -1;
   }
 
   /** p50/p95/max over the whole window. */

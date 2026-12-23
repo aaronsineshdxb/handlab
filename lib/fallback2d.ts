@@ -167,7 +167,6 @@ const WORLD_W = 8.4;
 const WORLD_H = 5.4;
 
 export class HandLabFallbackEngine {
-  readonly isFallback = true as const;
   private opts: EngineOpts;
   private ctx: CanvasRenderingContext2D;
   private sctx: CanvasRenderingContext2D | null;
@@ -1473,7 +1472,7 @@ export class HandLabFallbackEngine {
       return;
     }
     const inferMs = performance.now() - inferT0;
-    perf.detect.push(inferMs, performance.now());
+    perf.detect.push(inferMs);
     this.detectAccum += inferMs;
     this.detectN++;
     this.processHands(res.landmarks ?? []);
@@ -1498,7 +1497,7 @@ export class HandLabFallbackEngine {
   private onTrackerResult = (r: TrackerResult): void => {
     this.bmpInFlight = false;
     if (this.disposed) return;
-    perf.detect.push(r.detectMs, performance.now());
+    perf.detect.push(r.detectMs);
     this.detectAccum += r.detectMs;
     this.detectN++;
     this.processHands(r.hands.map((h) => unpackLandmarks(h.pts)));
@@ -1755,7 +1754,7 @@ export class HandLabFallbackEngine {
     if (document.hidden) return;
     // Raw delta before the clamp so perf.render sees real jank.
     const rawDtMs = now - this.lastT;
-    perf.render.push(rawDtMs, now);
+    perf.render.push(rawDtMs);
     const dt = Math.min(0.05, rawDtMs / 1000);
     this.lastT = now;
     if (this.spin && !this.reducedMotion) {
