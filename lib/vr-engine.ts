@@ -27,6 +27,12 @@ import {
   type Vec3,
 } from "./xr/input";
 import { isIPadOS } from "./caps";
+import {
+  createMaterialCache,
+  createSceneChrome,
+  type MaterialCache,
+  type SceneChrome,
+} from "./three/sceneChrome";
 
 export type VrShapeName =
   | "cube"
@@ -137,14 +143,10 @@ export class VRHandLabEngine {
   private camera: THREE.PerspectiveCamera;
   private rig = new THREE.Group();
   private controls: OrbitControls | null = null;
-  private grid: THREE.GridHelper;
+  private chrome: SceneChrome;
   private lastFrameMs = 0;
   private activeControllerIdx = 0;
   private controllerCleanups: Array<() => void> = [];
-  private hemi: THREE.HemisphereLight;
-  private rimLight: THREE.DirectionalLight;
-  private boundsMat: THREE.LineBasicMaterial;
-  private floorMat: THREE.ShadowMaterial;
   private themeOff: (() => void) | null = null;
   private reducedMotion = prefersReducedMotion();
   private motionOff: (() => void) | null = null;
@@ -159,9 +161,8 @@ export class VRHandLabEngine {
   private color = "#2563eb";
   private cursorRest = sceneThemeNow().cursor;
   private geoCache: Partial<Record<VrShapeName, THREE.BufferGeometry>> = {};
-  private matCache: Record<string, THREE.MeshStandardMaterial> = {};
+  private matCache: MaterialCache = createMaterialCache();
   private hovered: THREE.Mesh | null = null;
-  private hoverRing: THREE.Mesh;
   private grabbed: THREE.Mesh | null = null;
   private grabOffset = new THREE.Vector3();
 
@@ -240,8 +241,6 @@ export class VRHandLabEngine {
     this.renderer.xr.setReferenceSpaceType("local-floor");
 
     const initTheme = sceneThemeNow();
-    this.scene.background = new THREE.Color(initTheme.bg);
-    this.scene.fog = new THREE.Fog(initTheme.bg, 14, 30);
 
     this.camera = new THREE.PerspectiveCamera(
       55,
@@ -261,37 +260,10 @@ export class VRHandLabEngine {
     this.controls.minDistance = 1;
 
     this.cursorRest = initTheme.cursor;
-    this.hemi = new THREE.HemisphereLight(initTheme.hemiSky, initTheme.hemiGround, 0.9);
-    this.scene.add(this.hemi);
-    const key = new THREE.DirectionalLight(0xffffff, 2.1);
-    key.position.set(4, 7, 5);
-    key.castShadow = true;
-    key.shadow.mapSize.set(1024, 1024);
-    this.scene.add(key);
-    this.rimLight = new THREE.DirectionalLight(initTheme.rim, initTheme.rimIntensity);
-    this.rimLight.position.set(-5, 3, -4);
-    this.scene.add(this.rimLight);
-
-    this.grid = new THREE.GridHelper(14, 28, initTheme.gridCenter, initTheme.gridMain);
-    this.scene.add(this.grid);
-    this.floorMat = new THREE.ShadowMaterial({ opacity: initTheme.floorOpacity });
-    const floor = new THREE.Mesh(
-      new THREE.PlaneGeometry(30, 30),
-      this.floorMat,
-    );
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.y = -1.4;
-    floor.receiveShadow = true;
-    this.scene.add(floor);
-    this.boundsMat = new THREE.LineBasicMaterial({ color: initTheme.bounds });
-    const boundsBox = new THREE.BoxGeometry(8.4, 5.4, 8);
-    const bounds = new THREE.LineSegments(
-      new THREE.EdgesGeometry(boundsBox),
-      this.boundsMat,
-    );
-    boundsBox.dispose();
-    bounds.position.y = 0.4;
-    this.scene.add(bounds);
+    this.chrome = createSceneChrome(this.scene, initTheme, {
+      floorY: -1.4,
+      boundsY: 0.4,
+    });
 
     // cursor — seeded from the effective scheme; applySceneTheme runs
     // after these exist (it touches core/ring).
@@ -321,18 +293,6 @@ export class VRHandLabEngine {
       if (this.controls) this.controls.enableDamping = !reduced;
     });
 
-    this.hoverRing = new THREE.Mesh(
-      new THREE.TorusGeometry(0.55, 0.025, 10, 40),
-      new THREE.MeshBasicMaterial({
-        color: 0xB26A00,
-        transparent: true,
-        opacity: 0.9,
-        depthTest: false,
-      }),
-    );
-    this.hoverRing.visible = false;
-    this.hoverRing.renderOrder = 998;
-    this.scene.add(this.hoverRing);
     this.scene.add(this.chainGroup);
 
     this.setupXRInput();
@@ -623,18 +583,6 @@ export class VRHandLabEngine {
     return g;
   }
 
-  private matFor(c: string): THREE.MeshStandardMaterial {
-    const hit = this.matCache[c];
-    if (hit) return hit;
-    const m = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(c),
-      roughness: 0.32,
-      metalness: 0.25,
-    });
-    this.matCache[c] = m;
-    return m;
-  }
-
   private placeAt(
     p: THREE.Vector3,
     s: VrShapeName = this.shape,
@@ -642,7 +590,7 @@ export class VRHandLabEngine {
     rot?: [number, number, number],
     scale?: [number, number, number],
   ): THREE.Mesh {
-    const m = new THREE.Mesh(this.geoFor(s), this.matFor(c));
+    const m = new THREE.Mesh(this.geoFor(s), this.matCache.get(c));
     const [x, y, z] = clampTarget([p.x, p.y, p.z], PLACE_MIN, PLACE_MAX);
     m.position.set(x, y, z);
     m.castShadow = true;
@@ -673,11 +621,11 @@ export class VRHandLabEngine {
 
   private setHover(m: THREE.Mesh | null): void {
     this.hovered = m;
-    this.hoverRing.visible = !!m;
+    this.chrome.hoverRing.visible = !!m;
     if (m) {
-      this.hoverRing.position.copy(m.position);
+      this.chrome.hoverRing.position.copy(m.position);
       const s = Math.max(m.scale.x, 1);
-      this.hoverRing.scale.setScalar(s);
+      this.chrome.hoverRing.scale.setScalar(s);
     }
   }
 
@@ -747,7 +695,7 @@ export class VRHandLabEngine {
     else this.toast("line mode — trigger drops points, Finish ends chain");
     this.emit();
   }
-  toggleGrid(): void { this.grid.visible = !this.grid.visible; this.emit(); }
+  toggleGrid(): void { this.chrome.toggleGrid(); this.emit(); }
   undo(): void {
     const m = this.spawnables.pop();
     if (m) {
@@ -1120,7 +1068,7 @@ export class VRHandLabEngine {
       shape: this.shape,
       color: this.color,
       lineMode: this.lineMode,
-      grid: this.grid.visible,
+      grid: this.chrome.gridVisible,
       xr: this.presenting ? "presenting" : "ready",
       count: this.spawnables.length,
       hint: hint ?? "",
@@ -1131,21 +1079,7 @@ export class VRHandLabEngine {
    *  Placed objects are user data and keep their colors. */
   private applySceneTheme(name: ThemeName): void {
     const p = sceneThemeFor(name, currentScheme(), currentCustomHex());
-    (this.scene.background as THREE.Color).setHex(p.bg);
-    (this.scene.fog as THREE.Fog).color.setHex(p.bg);
-    this.hemi.color.setHex(p.hemiSky);
-    this.hemi.groundColor.setHex(p.hemiGround);
-    this.rimLight.color.setHex(p.rim);
-    this.rimLight.intensity = p.rimIntensity;
-    this.boundsMat.color.setHex(p.bounds);
-    this.floorMat.opacity = p.floorOpacity;
-    const gridWasVisible = this.grid.visible;
-    this.scene.remove(this.grid);
-    this.grid.geometry.dispose();
-    (this.grid.material as THREE.Material).dispose();
-    this.grid = new THREE.GridHelper(14, 28, p.gridCenter, p.gridMain);
-    this.grid.visible = gridWasVisible;
-    this.scene.add(this.grid);
+    this.chrome.applyTheme(p);
     // Guarded: applySceneTheme now runs after cursor creation, but keep this
     // safe against future reorderings.
     this.cursorRest = p.cursor;
@@ -1183,8 +1117,7 @@ export class VRHandLabEngine {
     this.spawnables.length = 0;
     Object.values(this.geoCache).forEach((g) => g?.dispose());
     this.geoCache = {};
-    Object.values(this.matCache).forEach((m) => m.dispose());
-    this.matCache = {};
+    this.matCache.dispose();
     // Chain segments/handles share segGeo/segMat/handleGeo/handleMat.
     while (this.chainGroup.children.length) {
       const o = this.chainGroup.children.pop() as THREE.Object3D;
@@ -1197,30 +1130,14 @@ export class VRHandLabEngine {
     this.segMat.dispose();
     this.handleGeo.dispose();
     this.handleMat.dispose();
-    // Cursor / hover / floor / bounds / lasers own their geometry.
-    for (const o of [this.core, this.ring, this.hoverRing]) {
+    // Cursor meshes own their geometry; chrome owns hoverRing, grid, floor, bounds, and lights.
+    for (const o of [this.core, this.ring]) {
       (o.geometry as THREE.BufferGeometry)?.dispose?.();
       (o.material as THREE.Material)?.dispose?.();
       this.scene.remove(o);
     }
     this.scene.remove(this.cursor);
-    this.scene.remove(this.grid);
-    this.grid.geometry.dispose();
-    (this.grid.material as THREE.Material).dispose();
-    this.floorMat.dispose();
-    this.boundsMat.dispose();
-    this.scene.traverse((o) => {
-      const mesh = o as THREE.Mesh;
-      if (
-        o.parent === this.scene &&
-        mesh.geometry &&
-        (mesh.geometry.type === "PlaneGeometry" ||
-          mesh.geometry.type === "EdgesGeometry" ||
-          mesh.geometry.type === "BoxGeometry")
-      ) {
-        mesh.geometry.dispose();
-      }
-    });
+    this.chrome.dispose();
     // Remove XR controller listeners and dispose shared laser geometry.
     for (const off of this.controllerCleanups) off();
     this.controllerCleanups.length = 0;
