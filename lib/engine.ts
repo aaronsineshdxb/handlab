@@ -52,6 +52,12 @@ import {
   sceneThemeNow,
   type ThemeName,
 } from "./theme";
+import {
+  createMaterialCache,
+  createSceneChrome,
+  type MaterialCache,
+  type SceneChrome,
+} from "./three/sceneChrome";
 
 export type ShapeName =
   | "cube"
@@ -409,13 +415,9 @@ export class HandLabEngine {
   private scene = new THREE.Scene();
   private camera: THREE.PerspectiveCamera;
   private controls: OrbitControls;
-  private grid: THREE.GridHelper;
+  private chrome: SceneChrome;
   private lastFrameMs = 0;
   private elapsedSec = 0;
-  private hemi: THREE.HemisphereLight;
-  private rimLight: THREE.DirectionalLight;
-  private boundsMat: THREE.LineBasicMaterial;
-  private floorMat: THREE.ShadowMaterial;
   private cursorRest = SCENE_THEMES.light.cursor;
   private cursorPinch = 0x2E7D46;
   private cursorLine = 0xB26A00;
@@ -428,7 +430,6 @@ export class HandLabEngine {
   private zAxis: THREE.Mesh;
   private glow: THREE.PointLight;
   private dropLine: THREE.Line;
-  private hoverRing: THREE.Mesh;
   private selectRing: THREE.Mesh;
 
   private target = new THREE.Vector3(0, 0, 0);
@@ -467,7 +468,9 @@ export class HandLabEngine {
   private clipPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0);
   private clipHelper: THREE.Mesh | null = null;
   private geoCache: Partial<Record<ShapeName, THREE.BufferGeometry>> = {};
-  private matCache: Record<string, THREE.MeshStandardMaterial> = {};
+  private matCache: MaterialCache = createMaterialCache((m) =>
+    this.applyStudioProps(m),
+  );
   private hrCache: Partial<Record<ShapeName, number>> = {};
 
   // pinch gesture state
@@ -658,8 +661,6 @@ export class HandLabEngine {
     this.renderer.localClippingEnabled = true; // studio slicing planes
 
     const initTheme = sceneThemeNow();
-    this.scene.background = new THREE.Color(initTheme.bg);
-    this.scene.fog = new THREE.Fog(initTheme.bg, 14, 30);
 
     this.camera = new THREE.PerspectiveCamera(
       55,
@@ -676,37 +677,10 @@ export class HandLabEngine {
     this.controls.maxDistance = 16;
     this.controls.minDistance = 3;
 
-    this.hemi = new THREE.HemisphereLight(initTheme.hemiSky, initTheme.hemiGround, 0.9);
-    this.scene.add(this.hemi);
-    const key = new THREE.DirectionalLight(0xffffff, 2.1);
-    key.position.set(4, 7, 5);
-    key.castShadow = true;
-    key.shadow.mapSize.set(1024, 1024);
-    this.scene.add(key);
-    this.rimLight = new THREE.DirectionalLight(initTheme.rim, initTheme.rimIntensity);
-    this.rimLight.position.set(-5, 3, -4);
-    this.scene.add(this.rimLight);
-
-    this.grid = new THREE.GridHelper(14, 28, initTheme.gridCenter, initTheme.gridMain);
-    this.scene.add(this.grid);
-    this.floorMat = new THREE.ShadowMaterial({ opacity: initTheme.floorOpacity });
-    const floor = new THREE.Mesh(
-      new THREE.PlaneGeometry(30, 30),
-      this.floorMat,
-    );
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.y = -2.6;
-    floor.receiveShadow = true;
-    this.scene.add(floor);
-
-    this.boundsMat = new THREE.LineBasicMaterial({ color: initTheme.bounds });
-    const boundsBox = new THREE.BoxGeometry(8.4, 5.4, 8);
-    const bounds = new THREE.LineSegments(
-      new THREE.EdgesGeometry(boundsBox),
-      this.boundsMat,
-    );
-    boundsBox.dispose();
-    this.scene.add(bounds);
+    this.chrome = createSceneChrome(this.scene, initTheme, {
+      floorY: -2.6,
+      boundsY: 0,
+    });
 
     /* ---------- floating cursor (the 3-axis pointer) ---------- */
     // Seed cursor meshes from the effective scheme so first paint is
@@ -764,20 +738,7 @@ export class HandLabEngine {
       }
     });
 
-    /* ---------- hover + selection rings ---------- */
-    this.hoverRing = new THREE.Mesh(
-      new THREE.TorusGeometry(0.55, 0.025, 10, 40),
-      new THREE.MeshBasicMaterial({
-        color: 0xB26A00,
-        transparent: true,
-        opacity: 0.9,
-        depthTest: false,
-      }),
-    );
-    this.hoverRing.visible = false;
-    this.hoverRing.renderOrder = 998;
-    this.scene.add(this.hoverRing);
-
+    /* ---------- selection ring (hoverRing owned by SceneChrome) ---------- */
     this.selectRing = new THREE.Mesh(
       new THREE.TorusGeometry(0.55, 0.03, 10, 40),
       new THREE.MeshBasicMaterial({
@@ -920,21 +881,7 @@ export class HandLabEngine {
    *  sync when the user picks a scheme at will. */
   private applySceneTheme(name: ThemeName): void {
     const p = sceneThemeFor(name, currentScheme(), currentCustomHex());
-    (this.scene.background as THREE.Color).setHex(p.bg);
-    (this.scene.fog as THREE.Fog).color.setHex(p.bg);
-    this.hemi.color.setHex(p.hemiSky);
-    this.hemi.groundColor.setHex(p.hemiGround);
-    this.rimLight.color.setHex(p.rim);
-    this.rimLight.intensity = p.rimIntensity;
-    this.boundsMat.color.setHex(p.bounds);
-    this.floorMat.opacity = p.floorOpacity;
-    const gridWasVisible = this.grid.visible;
-    this.scene.remove(this.grid);
-    this.grid.geometry.dispose();
-    (this.grid.material as THREE.Material).dispose();
-    this.grid = new THREE.GridHelper(14, 28, p.gridCenter, p.gridMain);
-    this.grid.visible = gridWasVisible;
-    this.scene.add(this.grid);
+    this.chrome.applyTheme(p);
     this.cursorRest = p.cursor;
     // applySceneTheme runs once before the cursor meshes exist — guard it.
     if (this.zAxis)
@@ -1009,7 +956,6 @@ export class HandLabEngine {
     disposeObj(this.dropLine);
     disposeObj(this.previewLine);
     disposeObj(this.snapMarker);
-    disposeObj(this.hoverRing);
     disposeObj(this.selectRing);
     this.cursor.traverse((o) => {
       if (o === this.cursor) return;
@@ -1019,37 +965,21 @@ export class HandLabEngine {
       mat?.dispose?.();
     });
     this.scene.remove(this.cursor);
-    // Floor / bounds geometries were never disposed (only materials).
-    this.scene.traverse((o) => {
-      const mesh = o as THREE.Mesh;
-      if (
-        mesh.geometry &&
-        (mesh.geometry.type === "PlaneGeometry" ||
-          mesh.geometry.type === "EdgesGeometry" ||
-          mesh.geometry.type === "BoxGeometry")
-      ) {
-        // Floor + bounds live directly on the scene (not in caches).
-        if (o.parent === this.scene) mesh.geometry.dispose();
-      }
-    });
     Object.values(this.geoCache).forEach((g) => g?.dispose());
-    Object.values(this.matCache).forEach((m) => m.dispose());
     this.geoCache = {};
-    this.matCache = {};
+    this.matCache.dispose();
     for (const m of this.spawnables) this.scene.remove(m);
     this.spawnables.length = 0;
     this.SEG_GEO.dispose();
     this.SEG_MAT.dispose();
     this.HANDLE_GEO.dispose();
     this.HANDLE_MAT.dispose();
-    this.floorMat.dispose();
-    this.boundsMat.dispose();
     if (this.clipHelper) {
       this.clipHelper.geometry.dispose();
       (this.clipHelper.material as THREE.Material).dispose();
       this.clipHelper = null;
-    }    this.grid.geometry.dispose();
-    (this.grid.material as THREE.Material).dispose();
+    }
+    this.chrome.dispose();
     this.controls.dispose();
     this.renderer.dispose();
   }
@@ -1385,7 +1315,7 @@ export class HandLabEngine {
   }
 
   toggleGrid(): void {
-    this.grid.visible = !this.grid.visible;
+    this.chrome.toggleGrid();
     this.emit();
   }
 
@@ -1423,7 +1353,7 @@ export class HandLabEngine {
       lineMode: this.lineMode,
       snapOn: this.snapOn,
       spin: this.controls.autoRotate,
-      grid: this.grid.visible,
+      grid: this.chrome.gridVisible,
       cam: this.camState(),
     });
   }
@@ -1534,19 +1464,6 @@ export class HandLabEngine {
     return [this.clipPlane];
   }
 
-  private matFor(c: string): THREE.MeshStandardMaterial {
-    const hit = this.matCache[c];
-    if (hit) return hit;
-    const m = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(c),
-      roughness: 0.32,
-      metalness: 0.25,
-    });
-    this.applyStudioProps(m);
-    this.matCache[c] = m;
-    return m;
-  }
-
   /** Apply the current studio flags to one placed-solid material. */
   private applyStudioProps(m: THREE.MeshStandardMaterial): void {
     if (this.matMode === "clay") {
@@ -1570,7 +1487,7 @@ export class HandLabEngine {
   /** Wireframe overlay for every placed solid (Studio). */
   setWireframe(on: boolean): void {
     this.wireframe = on;
-    Object.values(this.matCache).forEach((m) => {
+    this.matCache.forEach((m) => {
       m.wireframe = on;
     });
   }
@@ -1578,7 +1495,7 @@ export class HandLabEngine {
   /** Lighting/material voice for placed solids (Studio). */
   setMaterialMode(mode: StudioMaterial): void {
     this.matMode = mode;
-    Object.values(this.matCache).forEach((m) => this.applyStudioProps(m));
+    this.matCache.forEach((m) => this.applyStudioProps(m));
   }
 
   /** Tessellation level 0–2 (Studio). Rebuilds shared geometries and swaps
@@ -1615,7 +1532,7 @@ export class HandLabEngine {
     // Only recompile shaders when toggling clipping on/off; moving the plane
     // mutates the shared THREE.Plane normal/constant uniform in place.
     if (wasActive !== isActive) {
-      Object.values(this.matCache).forEach((m) => {
+      this.matCache.forEach((m) => {
         m.clippingPlanes = planes;
         m.needsUpdate = true;
       });
@@ -1669,7 +1586,7 @@ export class HandLabEngine {
     rot?: [number, number, number],
     scale?: [number, number, number],
   ): THREE.Mesh {
-    const m = new THREE.Mesh(this.geoFor(s), this.matFor(c));
+    const m = new THREE.Mesh(this.geoFor(s), this.matCache.get(c));
     m.position.copy(p).clamp(this.PLACE_MIN, this.PLACE_MAX);
     m.castShadow = true;
     const k = scale ?? this.spawnScale;
@@ -2841,11 +2758,11 @@ export class HandLabEngine {
       this.snapMarker.lookAt(this.camera.position);
     }
 
-    this.hoverRing.visible = !!this.hovered;
+    this.chrome.hoverRing.visible = !!this.hovered;
     if (this.hovered) {
-      this.hoverRing.position.copy(this.hovered.position);
-      this.hoverRing.lookAt(this.camera.position);
-      this.hoverRing.scale.setScalar(
+      this.chrome.hoverRing.position.copy(this.hovered.position);
+      this.chrome.hoverRing.lookAt(this.camera.position);
+      this.chrome.hoverRing.scale.setScalar(
         (this.hovered.userData.hr as number | undefined) || 1,
       );
     }
