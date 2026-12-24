@@ -36,7 +36,7 @@ jobs:
       - run: npm run typecheck
 
       - name: Cache Next.js build cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .next/cache
           key: ${{ runner.os }}-nextjs-${{ hashFiles('package-lock.json') }}-${{ hashFiles('app/**', 'components/**', 'lib/**', 'workers/**', 'next.config.ts', 'tokens.css') }}
@@ -47,7 +47,7 @@ jobs:
       # with no restore-keys so stale compressed assets are never reused.
       - name: Cache precompressed static assets
         id: gz-cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             public/wasm/gz
@@ -81,7 +81,9 @@ jobs:
   rust-wasm:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       # Pinned to match rust/sw3d/rust-toolchain.toml so the release WASM bytes
       # stay reproducible across developer machines and CI.
@@ -90,7 +92,7 @@ jobs:
           toolchain: 1.99.1
           targets: wasm32-unknown-unknown
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.cargo/registry
@@ -121,3 +123,84 @@ jobs:
             echo "Run 'npm run build:wasm' locally (without wasm-opt) and commit the updated $COMMITTED."
             exit 1
           fi
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run build
+        env:
+          NODE_ENV: production
+
+      - name: Get Playwright version
+        id: playwright-version
+        run: |
+          VERSION=$(node -p "require('./package-lock.json').packages['node_modules/playwright'].version")
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright-version.outputs.version }}
+
+      - name: Install Playwright Chromium and system dependencies
+        run: npx playwright install --with-deps chromium
+
+      - name: Start production server
+        id: start-server
+        env:
+          HANDLAB_HOST_SECRET: e2e-ci-host-secret
+        run: |
+          PORT=3100 npm start > /tmp/e2e-server.log 2>&1 < /dev/null &
+          SERVER_PID=$!
+          echo "server_pid=${SERVER_PID}" >> "$GITHUB_OUTPUT"
+          for i in $(seq 1 60); do
+            if [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3100)" = "200" ]; then
+              echo "Server is ready on http://127.0.0.1:3100"
+              exit 0
+            fi
+            if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+              echo "Production server exited unexpectedly:"
+              cat /tmp/e2e-server.log
+              exit 1
+            fi
+            sleep 1
+          done
+          echo "Timed out waiting for http://127.0.0.1:3100"
+          cat /tmp/e2e-server.log
+          exit 1
+
+      - name: Run Playwright E2E smoke suite
+        env:
+          HANDLAB_HOST_SECRET: e2e-ci-host-secret
+        run: node scripts/e2e/smoke.mjs --out e2e-out
+
+      - name: Upload E2E failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: e2e-artifacts
+          path: e2e-out/
+          if-no-files-found: warn
+
+      - name: Stop production server
+        if: always() && steps.start-server.outputs.server_pid != ''
+        run: |
+          PID="${{ steps.start-server.outputs.server_pid }}"
+          pkill -TERM -P "$PID" 2>/dev/null || true
+          kill -TERM "$PID" 2>/dev/null || true
+          sleep 1
+          pkill -KILL -P "$PID" 2>/dev/null || true
+          kill -KILL "$PID" 2>/dev/null || true

@@ -26,7 +26,7 @@
 import { chromium } from "playwright";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { sep } from "node:path";
 
 function arg(name, fallback) {
   const i = process.argv.indexOf(`--${name}`);
@@ -37,7 +37,7 @@ const ORIGIN = arg("url", "http://127.0.0.1:3100");
 const outDir =
   arg("out", null) ?? mkdtempSync(join(tmpdir(), "handlab-smoke-"));
 mkdirSync(outDir, { recursive: true });
-const OUT = join(outDir, ""); // trailing separator, so OUT + "name.png" works
+const OUT = outDir.endsWith(sep) ? outDir : outDir + sep; // trailing separator, so OUT + "name.png" works
 // The part is the only positional argument; skip the values of the flags.
 const part =
   process.argv
@@ -433,6 +433,7 @@ if (part === "all" || part === "lessons") {
     await sleep(300);
     const before = (await roster()).step;
     await closeLessons();
+    await page.locator("#scene").focus();
     await page.keyboard.press("1"); // cube
     await sleep(200);
     const cubeByKey = await page.evaluate(() =>
@@ -527,6 +528,7 @@ if (part === "all" || part === "webgl") {
     { timeout: 60000 },
   );
   check("WebGL engine runs when the renderer string is not software", true);
+  await page.locator("#scene").focus();
   await page.keyboard.press("l");
   await sleep(300);
   // Well outside the 1-unit grab radius of the hero solid at the centre (~119px/unit).

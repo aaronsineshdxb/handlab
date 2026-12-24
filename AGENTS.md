@@ -1,14 +1,21 @@
 # AGENTS.md
 
-Instructions for coding agents and contributors working in `handlab` (Next.js + React + TypeScript + Three.js 3D hand-tracked cursor, with a Rust/WASM 3D software rasterizer in `rust/sw3d`).
+Instructions for developers and coding agents working in `handlab` (Next.js + React + TypeScript + Three.js 3D hand-tracked cursor, with a Rust/WASM 3D software rasterizer in `rust/sw3d`).
+
+## Prerequisites
+
+- Node.js 22 (matches `.github/workflows/ci.yml`)
+- Install dependencies:
+
+```bash
+npm ci
+```
 
 ## Local Verification Commands
 
-Run the CI verification suite in order before opening or updating a pull request. This mirrors `.github/workflows/ci.yml`, which runs two jobs in parallel on every pull request and push to `main`: `ci` (Node/Next.js) and `rust-wasm` (Rust software rasterizer). Run both suites locally before pushing.
+Run the CI verification suite in order before opening or updating a pull request. This mirrors `.github/workflows/ci.yml`, which runs three jobs in parallel on every pull request and push to `main`: `ci` (Node/Next.js), `rust-wasm` (Rust software rasterizer), and `e2e` (Playwright smoke suite). Run all suites locally before pushing.
 
 ### 1. Node / Next.js checks (`ci` job)
-
-Requires Node.js 22.
 
 ```bash
 npm ci
@@ -19,7 +26,7 @@ NODE_ENV=production npm run build
 npm test
 ```
 
-> **Note:** Run `npm run build` before `npm test`. `lib/perf-budget.test.ts` checks `.next/app-build-manifest.json` and only asserts bundle budgets when a production build exists.
+> **Note:** Always run `npm run build` before `npm test`. `lib/perf-budget.test.ts` checks `.next/app-build-manifest.json` and only asserts bundle budgets when a production build exists.
 
 Additional local checks:
 
@@ -27,9 +34,6 @@ Additional local checks:
 # Formatting (Prettier)
 npm run format:check
 npm run format
-
-# End-to-end smoke suite (Playwright; requires a running server and HANDLAB_HOST_SECRET)
-npm run e2e
 ```
 
 ### 2. Rust / WASM checks (`rust-wasm` job)
@@ -69,6 +73,51 @@ npm run build:wasm
 ```
 
 > Note: CI compares the raw `cargo build --target wasm32-unknown-unknown --release` output against `public/wasm/handlab_sw3d.wasm` without running `wasm-opt`. If `binaryen` (`wasm-opt`) is installed locally, `scripts/build-wasm.sh` will optimize the binary and its bytes will differ from CI's raw build — copy `rust/sw3d/target/wasm32-unknown-unknown/release/handlab_sw3d.wasm` directly or run without `wasm-opt` on `PATH` so CI parity passes.
+
+### 3. Playwright E2E Smoke Suite (`e2e` job)
+
+`scripts/e2e/smoke.mjs` runs 23 browser-level assertions across four parts (`camera`, `lessons`, `webgl`, `touch`) in headless Chromium with a fake webcam. The `lessons` part hosts a class through `POST /api/class/host`, which requires the `x-host-secret` header matching `HANDLAB_HOST_SECRET`.
+
+#### Install Chromium
+
+```bash
+# macOS / standard local setup
+npx playwright install chromium
+
+# Ubuntu / Linux (also installs required OS system libraries)
+npx playwright install --with-deps chromium
+```
+
+#### Build and start the production server on port 3100
+
+```bash
+NODE_ENV=production npm run build
+HANDLAB_HOST_SECRET=local-dev-host-secret PORT=3100 npm start
+```
+
+Wait until `http://127.0.0.1:3100` responds with HTTP 200.
+
+#### Run the E2E suite
+
+In a second terminal (while the server is running), pass the same secret:
+
+```bash
+export HANDLAB_HOST_SECRET=local-dev-host-secret
+
+# Run all 23 checks (writes screenshots + results.json to a temp dir)
+npm run e2e
+
+# Match CI output directory (writes e2e-out/results.json, e2e-fallback-shapes.png, e2e-touch.png)
+node scripts/e2e/smoke.mjs --out e2e-out
+
+# Run a single suite part (camera | lessons | webgl | touch)
+node scripts/e2e/smoke.mjs camera --out e2e-out
+node scripts/e2e/smoke.mjs lessons --out e2e-out
+node scripts/e2e/smoke.mjs webgl --out e2e-out
+node scripts/e2e/smoke.mjs touch --out e2e-out
+```
+
+When debugging a failed run, inspect `e2e-out/results.json`, `e2e-out/e2e-fallback-shapes.png`, and `e2e-out/e2e-touch.png` (uploaded as the `e2e-artifacts` workflow artifact on CI failures).
 
 ## Pre-commit Hooks
 
