@@ -188,6 +188,7 @@ describe("HandCameraPipeline", () => {
     const onHands = vi.fn();
     const onHandLost = vi.fn();
     const onCamLive = vi.fn();
+    const onCamLost = vi.fn();
     const pipeline = new HandCameraPipeline({
       video,
       frameRate: { ideal: 30, max: 30 },
@@ -203,11 +204,22 @@ describe("HandCameraPipeline", () => {
       onHands,
       onHandLost,
       onCamLive,
+      onCamLost,
       gzAssetsAvailableFn: () => Promise.resolve(false),
       createBitmapFn: () => Promise.resolve(makeFakeBitmap()),
       ...overrides,
     });
-    return { pipeline, video, hud, states, toasts, onHands, onHandLost, onCamLive };
+    return {
+      pipeline,
+      video,
+      hud,
+      states,
+      toasts,
+      onHands,
+      onHandLost,
+      onCamLive,
+      onCamLost,
+    };
   }
 
   it("starts webcam and worker tracker in parallel, goes live, and invokes onCamLive", async () => {
@@ -304,7 +316,7 @@ describe("HandCameraPipeline", () => {
     const firstTracker = makeFakeTracker();
     let call = 0;
 
-    const { pipeline, video, states, toasts, onHandLost } = setup({
+    const { pipeline, video, states, toasts, onHandLost, onCamLost } = setup({
       trackerFactory: () => (call === 0 ? firstTracker : makeFakeTracker()),
       acquireCameraFn: () => {
         call++;
@@ -325,6 +337,7 @@ describe("HandCameraPipeline", () => {
     expect(first.track.stop).not.toHaveBeenCalled();
     expect(firstTracker.disposeMock).not.toHaveBeenCalled();
     expect(onHandLost).not.toHaveBeenCalled();
+    expect(onCamLost).not.toHaveBeenCalled();
     expect(states).toEqual(["loading", "live", "loading", "live"]);
     expect(toasts[toasts.length - 1]).toBe(
       "webcam restart failed, keeping previous stream: device busy",
@@ -351,7 +364,7 @@ describe("HandCameraPipeline", () => {
   it("recovers cleanly when the active video track ends (unplugged camera)", async () => {
     const { stream, track } = makeFakeStream();
     const tracker = makeFakeTracker();
-    const { pipeline, video, states, toasts, hud, onHandLost } = setup({
+    const { pipeline, video, states, toasts, hud, onHandLost, onCamLost } = setup({
       trackerFactory: () => tracker,
       acquireCameraFn: () => Promise.resolve(stream),
     });
@@ -366,6 +379,7 @@ describe("HandCameraPipeline", () => {
     expect(tracker.disposeMock).toHaveBeenCalledTimes(1);
     expect(video.srcObject).toBeNull();
     expect(onHandLost).toHaveBeenCalledTimes(1);
+    expect(onCamLost).toHaveBeenCalledTimes(1);
     expect(hud["t-model"]).toBe("camera unavailable — mouse fallback");
     expect(states).toEqual(["loading", "live", "idle"]);
     expect(toasts).toContain("camera disconnected — click to restart");
