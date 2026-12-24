@@ -340,3 +340,22 @@ describe("ShowcaseLab SolidMath focus restoration", () => {
     expect(document.activeElement).toBe(mathBtn);
   });
 });
+
+describe("ShowcaseLab landmark structure", () => {
+  it("renders header.sc-header outside main#main-content as a sibling inside .sc-root", () => {
+    const container = parseMarkup(renderToStaticMarkup(<ShowcaseLab />));
+    const root = container.querySelector(".sc-root");
+    const topStack = container.querySelector(".sc-top-stack");
+    const header = container.querySelector("header.sc-header");
+    const main = container.querySelector("main#main-content.sc-main");
+
+    expect(root).not.toBeNull();
+    expect(topStack).not.toBeNull();
+    expect(header).not.toBeNull();
+    expect(main).not.toBeNull();
+    expect(main?.getAttribute("tabindex")).toBe("-1");
+    expect(main?.querySelector("header")).toBeNull();
+    expect(header?.closest("main")).toBeNull();
+    expect(Array.from(root?.children ?? [])).toEqual([topStack, main]);
+  });
+});

@@ -3,10 +3,12 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import TeacherPage from "./page";
+import { LiveAnnouncerProvider } from "../../components/LiveAnnouncer";
 import type { ClassStateFetchResult } from "../../lib/classroom/client";
 import type { ClassState } from "../../lib/classroom/types";
+import TeacherPage from "./page";
 
 const clientMocks = vi.hoisted(() => ({
   closeClass: vi.fn(),
@@ -116,5 +118,35 @@ describe("TeacherPage roster keyboard scroll region accessibility", () => {
     const css = readFileSync(resolve(__dirname, "teacher.css"), "utf8");
     expect(css).toMatch(/\.teacher-table-wrap:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--color-focus\)/);
     expect(css).toMatch(/\.teacher-table-wrap:focus-visible\s*\{[^}]*outline-offset:\s*2px/);
+  });
+});
+
+function parseMarkup(markup: string): HTMLDivElement {
+  const container = document.createElement("div");
+  container.innerHTML = markup;
+  return container;
+}
+
+describe("TeacherPage landmark structure", () => {
+  it("renders header.teacher-head outside main#main-content.teacher-main as a sibling inside .teacher-root", () => {
+    const container = parseMarkup(
+      renderToStaticMarkup(
+        <LiveAnnouncerProvider>
+          <TeacherPage />
+        </LiveAnnouncerProvider>,
+      ),
+    );
+
+    const root = container.querySelector(".teacher-root");
+    const header = container.querySelector("header.teacher-head");
+    const main = container.querySelector("main#main-content.teacher-main");
+
+    expect(root).not.toBeNull();
+    expect(header).not.toBeNull();
+    expect(main).not.toBeNull();
+    expect(main?.getAttribute("tabindex")).toBe("-1");
+    expect(main?.querySelector("header")).toBeNull();
+    expect(header?.closest("main")).toBeNull();
+    expect(Array.from(root?.children ?? [])).toEqual([header, main]);
   });
 });

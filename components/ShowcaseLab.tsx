@@ -28,6 +28,7 @@ import ThemeToggle from "./bits/ThemeToggle";
 import { AccentSection } from "./bits/AccentPicker";
 import ColorWell from "./bits/ColorWell";
 import DrawerPanel from "./bits/DrawerPanel";
+import PageShell from "./bits/PageShell";
 import SegmentedControl from "./bits/SegmentedControl";
 import DomainSwitcher from "./DomainSwitcher";
 import LessonPanel, { type LessonPanelView } from "./LessonPanel";
@@ -793,7 +794,7 @@ function UnifiedLab() {
 
   if (fatal) {
     return (
-      <main id="main-content" tabIndex={-1} className="vr-fatal">
+      <PageShell mainClassName="vr-fatal">
         <div role="alert">
           <h1>hand<span>lab</span></h1>
           <p>{fatal}</p>
@@ -803,13 +804,81 @@ function UnifiedLab() {
             </button>
           </p>
         </div>
-      </main>
+      </PageShell>
     );
   }
 
   return (
-    <div className="sc-root">
-      <main id="main-content" tabIndex={-1} className="sc-main">
+    <PageShell
+      rootClassName="sc-root"
+      mainClassName="sc-main"
+      banner={
+        <div className="sc-top-stack">
+          <header className="sc-header">
+            <div className="sc-brand">
+              <h1>handlab <span>· geometry</span></h1>
+              <i>interactive 3D geometry workbench</i>
+              <div className="sc-domains"><DomainSwitcher active="geometry" /></div>
+            </div>
+            <div className="sc-mode-slot">
+              <SegmentedControl
+                className="sc-mode seg"
+                label="Learning mode"
+                value={studio ? "studio" : "learn"}
+                onChange={setMode}
+                options={MODE_OPTIONS}
+              />
+            </div>
+            <div className="sc-header__actions">
+              <button
+                type="button"
+                className="sc-btn"
+                // Every handler below is a no-op until the engine exists (it is
+                // built after a dynamic import), so an early click was dropped.
+                disabled={engineRev === 0}
+                onClick={() => {
+                  if (ui.cam === "loading") {
+                    // The label flips to "Cancel" the moment a start begins, so
+                    // the second click of a double-click cancelled its own start.
+                    if (performance.now() - camLoadingAtRef.current < 500) return;
+                    engineRef.current?.cancelWebcamLoad();
+                  } else {
+                    camLoadingAtRef.current = performance.now();
+                    void engineRef.current?.enableWebcam();
+                  }
+                }}
+              >
+                {ui.cam === "live" ? "Restart camera" : ui.cam === "loading" ? "Cancel" : "Enable hand tracking"}
+              </button>
+              <button type="button" className="sc-btn ghost" onClick={onPhoto}>Export PNG</button>
+            </div>
+          </header>
+
+          <div className="sc-status-wrap" role="region" aria-label="Hand status">
+            <div className="sc-status" role="status" aria-label="Hand status">
+              <span id="d-hand" className="dot off" ref={dHandRef}></span>
+              <span id="t-hand" ref={tHandRef}>none</span>
+              <span aria-hidden="true">·</span>
+              <span id="t-pinch" ref={tPinchRef}>open</span>
+              <span aria-hidden="true">·</span>
+              <span><b id="t-count" ref={tCountRef}>0</b> placed</span>
+              {is2D && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span
+                    className="sc-fallback-badge"
+                    title="Running in 2D / software fallback mode (hardware WebGL unavailable)"
+                  >
+                    <span className="sc-fallback-badge__dot" aria-hidden="true" />
+                    2D fallback
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      }
+    >
         <div className="sc-stage">
         <canvas
           ref={canvasRef}
@@ -832,71 +901,6 @@ function UnifiedLab() {
           <div className="sc-grid-overlay" aria-hidden="true" />
         </div>
         <div id="cursor2d" ref={cursor2dRef}></div>
-
-      <div className="sc-top-stack">
-        <header className="sc-header">
-          <div className="sc-brand">
-            <h1>handlab <span>· geometry</span></h1>
-            <i>interactive 3D geometry workbench</i>
-            <div className="sc-domains"><DomainSwitcher active="geometry" /></div>
-          </div>
-          <div className="sc-mode-slot">
-            <SegmentedControl
-              className="sc-mode seg"
-              label="Learning mode"
-              value={studio ? "studio" : "learn"}
-              onChange={setMode}
-              options={MODE_OPTIONS}
-            />
-          </div>
-          <div className="sc-header__actions">
-            <button
-              type="button"
-              className="sc-btn"
-              // Every handler below is a no-op until the engine exists (it is
-              // built after a dynamic import), so an early click was dropped.
-              disabled={engineRev === 0}
-              onClick={() => {
-                if (ui.cam === "loading") {
-                  // The label flips to "Cancel" the moment a start begins, so
-                  // the second click of a double-click cancelled its own start.
-                  if (performance.now() - camLoadingAtRef.current < 500) return;
-                  engineRef.current?.cancelWebcamLoad();
-                } else {
-                  camLoadingAtRef.current = performance.now();
-                  void engineRef.current?.enableWebcam();
-                }
-              }}
-            >
-              {ui.cam === "live" ? "Restart camera" : ui.cam === "loading" ? "Cancel" : "Enable hand tracking"}
-            </button>
-            <button type="button" className="sc-btn ghost" onClick={onPhoto}>Export PNG</button>
-          </div>
-        </header>
-
-        <div className="sc-status-wrap" role="region" aria-label="Hand status">
-          <div className="sc-status" role="status" aria-label="Hand status">
-            <span id="d-hand" className="dot off" ref={dHandRef}></span>
-            <span id="t-hand" ref={tHandRef}>none</span>
-            <span aria-hidden="true">·</span>
-            <span id="t-pinch" ref={tPinchRef}>open</span>
-            <span aria-hidden="true">·</span>
-            <span><b id="t-count" ref={tCountRef}>0</b> placed</span>
-            {is2D && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span
-                  className="sc-fallback-badge"
-                  title="Running in 2D / software fallback mode (hardware WebGL unavailable)"
-                >
-                  <span className="sc-fallback-badge__dot" aria-hidden="true" />
-                  2D fallback
-                </span>
-              </>
-            )}
-          </div>
-        </div>
-      </div>
 
       <div className="sc-hud-body">
         <AnimatePresence mode="wait">
@@ -1420,8 +1424,7 @@ function UnifiedLab() {
 
       <span id="t-xyz" ref={tXyzRef} className="sr-only">0, 0, 0</span>
       <div id="toast" ref={toastRef} role="status" aria-live="polite" aria-atomic="true"></div>
-      </main>
-    </div>
+    </PageShell>
   );
 }
 

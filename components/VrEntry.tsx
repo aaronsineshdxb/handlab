@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
 import Boot from "./Boot";
+import PageShell from "./bits/PageShell";
 import { isIPadOS } from "../lib/caps";
 
 // Same reasoning as LabEntry: the VR engine pulls in the same Three.js bundle,
@@ -24,7 +25,7 @@ export default function VrEntry() {
   }
   if (ipad) {
     return (
-      <main className="vr-fatal">
+      <PageShell mainClassName="vr-fatal">
         <div>
           <h1>
             hand<span>lab</span>
@@ -37,7 +38,7 @@ export default function VrEntry() {
             </a>
           </p>
         </div>
-      </main>
+      </PageShell>
     );
   }
   return <HandLabVR />;
