@@ -385,7 +385,12 @@ export default function TeacherPage() {
             {ended && <b> Class ended — students can no longer join.</b>}
           </p>
 
-          <div className="teacher-table-wrap">
+          <div
+            className="teacher-table-wrap"
+            tabIndex={0}
+            role="region"
+            aria-label="Student roster"
+          >
             <table className="teacher-table">
               <caption className="sr-only">Student progress roster</caption>
               <thead>

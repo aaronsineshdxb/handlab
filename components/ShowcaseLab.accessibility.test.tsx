@@ -1,10 +1,60 @@
 // @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { LabEngine, SceneObjectSummary } from "../lib/engine";
+import type { SceneSnap } from "../lib/lessons/checks";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+vi.mock("../lib/handAssets", () => ({
+  prefetchHandAssets: vi.fn(),
+}));
+
+vi.mock("../lib/handTracker", () => ({
+  createWorkerTracker: vi.fn(),
+}));
+
+vi.mock("../lib/fallback2d", () => {
+  class MockFallbackEngine {
+    setCameraDistance = vi.fn();
+    setShape = vi.fn();
+    exportScene = vi.fn(() => ({ objects: [], chains: [] }));
+    placeCenter = vi.fn();
+    setWireframe = vi.fn();
+    setMaterialMode = vi.fn();
+    setDetail = vi.fn();
+    setClip = vi.fn();
+    setShortcutsEnabled = vi.fn();
+    setSpawnScale = vi.fn();
+    exportCheckSnap = vi.fn((quizAnswers: Record<string, number>): SceneSnap => ({
+      objects: [],
+      chains: [],
+      quizAnswers,
+    }));
+    getSceneObjects = vi.fn((): SceneObjectSummary[] => []);
+    selectObjectByIndex = vi.fn();
+    cycleSelection = vi.fn();
+    nudgeSelectedOrCursor = vi.fn();
+    deleteSelected = vi.fn();
+    placeCurrentShape = vi.fn();
+    dropLinePointAtCursor = vi.fn();
+    finishLine = vi.fn();
+    orbitCameraBy = vi.fn();
+    zoomCameraBy = vi.fn();
+    resetCameraView = vi.fn();
+    dispose = vi.fn();
+  }
+  return {
+    isSoftwareWebGL: () => true,
+    HandLabFallbackEngine: MockFallbackEngine as unknown as new (opts: unknown) => LabEngine,
+  };
+});
+
 import DomainSwitcher from "./DomainSwitcher";
 import SceneController from "./SceneController";
 import ShowcaseLab from "./ShowcaseLab";
-import type { SceneObjectSummary } from "../lib/sceneControl";
 
 function parseMarkup(markup: string): HTMLDivElement {
   const container = document.createElement("div");
@@ -186,4 +236,107 @@ describe("SceneController accessible names", () => {
       expect(names).toContain("Zoom minus, out");
     });
   }
+});
+
+describe("ShowcaseLab SolidMath focus restoration", () => {
+  let host: HTMLDivElement | null = null;
+  let root: Root | null = null;
+
+  beforeEach(() => {
+    Object.defineProperty(window, "innerWidth", { value: 1280, configurable: true });
+    Object.defineProperty(window, "matchMedia", {
+      writable: true,
+      configurable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+  });
+
+  afterEach(() => {
+    if (root) {
+      act(() => root!.unmount());
+      root = null;
+    }
+    host?.remove();
+    host = null;
+  });
+
+  async function mountLab(): Promise<HTMLDivElement> {
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => {
+      root!.render(<ShowcaseLab />);
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    return host;
+  }
+
+  it("restores focus to the Math panel button when SolidMath closes via the close button", async () => {
+    const container = await mountLab();
+    const mathBtn = container.querySelector<HTMLButtonElement>(
+      'nav.sc-rail button[aria-label="Math panel"]',
+    );
+    expect(mathBtn).not.toBeNull();
+
+    if (mathBtn!.getAttribute("aria-expanded") !== "true") {
+      await act(async () => {
+        mathBtn!.click();
+        await Promise.resolve();
+      });
+    }
+
+    const closeBtn = container.querySelector<HTMLButtonElement>(
+      '#solid-math-panel button[aria-label^="Close"]',
+    );
+    expect(closeBtn).not.toBeNull();
+
+    await act(async () => {
+      closeBtn!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(mathBtn!.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(mathBtn);
+  });
+
+  it("restores focus to the Math panel button when SolidMath closes via Escape", async () => {
+    const container = await mountLab();
+    const mathBtn = container.querySelector<HTMLButtonElement>(
+      'nav.sc-rail button[aria-label="Math panel"]',
+    );
+    expect(mathBtn).not.toBeNull();
+
+    if (mathBtn!.getAttribute("aria-expanded") !== "true") {
+      await act(async () => {
+        mathBtn!.click();
+        await Promise.resolve();
+      });
+    }
+
+    const panel = container.querySelector<HTMLElement>("#solid-math-panel");
+    expect(panel).not.toBeNull();
+    expect(mathBtn!.getAttribute("aria-expanded")).toBe("true");
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(mathBtn!.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(mathBtn);
+  });
 });

@@ -1368,6 +1368,7 @@ function UnifiedLab() {
             <span><CameraIcon size={18} /></span><i>camera</i>
           </button>
           <button
+            ref={mathTriggerRef}
             type="button"
             className={"sc-fab" + (mathOpen ? " active" : "")}
             aria-expanded={mathOpen}
