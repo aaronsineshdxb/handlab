@@ -11,6 +11,7 @@ import {
 } from "../../lib/classroom/client";
 import type { ClassState } from "../../lib/classroom/types";
 import { useStatusAnnouncer } from "../../components/LiveAnnouncer";
+import PageShell from "../../components/bits/PageShell";
 
 /**
  * Teacher desk: host a class (picking the lesson students receive on join),
@@ -69,8 +70,11 @@ export default function TeacherPage() {
   const [state, setState] = useState<ClassState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [lessonChoice, setLessonChoice] = useState<string>(LESSON_META[0]?.id ?? "");
+  const [lessonChoice, setLessonChoice] = useState<string>(
+    LESSON_META[0]?.id ?? "",
+  );
   const [importedLesson, setImportedLesson] = useState<Lesson | null>(null);
+  const [hostSecret, setHostSecret] = useState("");
   const [joinUrl, setJoinUrl] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
   const [copied, setCopied] = useState(false);
@@ -85,7 +89,12 @@ export default function TeacherPage() {
   const code = hosting?.code ?? "";
   // "localhost" resolves to each student's own device: a teacher who opened
   // the desk through it would copy an address nobody else can reach.
-  const loopbackUrl = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?\/?$/.test(joinUrl);
+  const loopbackUrl =
+    /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?\/?$/.test(joinUrl);
+
+  useEffect(() => {
+    setHostSecret(readHostSecret());
+  }, []);
 
   // The desk can bind from localStorage after a reload (mid-class refresh),
   // so the join URL is derived here rather than only when Host is pressed.
@@ -112,7 +121,9 @@ export default function TeacherPage() {
         })
         .catch((err: unknown) => {
           if (cancelled) return;
-          setError(err instanceof Error ? err.message : "roster refresh failed");
+          setError(
+            err instanceof Error ? err.message : "roster refresh failed",
+          );
         });
     };
     poll();
@@ -124,6 +135,13 @@ export default function TeacherPage() {
   }, [hosting, ended]);
 
   const host = useCallback(async (): Promise<void> => {
+    const trimmedSecret = hostSecret.trim();
+    if (!trimmedSecret) {
+      setError(
+        "Enter the host passcode from the server terminal or HANDLAB_HOST_SECRET.",
+      );
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -132,7 +150,7 @@ export default function TeacherPage() {
         const { LESSONS } = await import("../../lib/lessons/lessons.geometry");
         lesson = LESSONS.find(({ id }) => id === lessonChoice) ?? null;
       }
-      const res = await hostClass(lesson);
+      const res = await hostClass(lesson, trimmedSecret);
       try {
         localStorage.setItem(HOSTING_KEY, JSON.stringify(res));
       } catch {
@@ -145,7 +163,7 @@ export default function TeacherPage() {
     } finally {
       setBusy(false);
     }
-  }, [importedLesson, lessonChoice]);
+  }, [hostSecret, importedLesson, lessonChoice]);
 
   const close = useCallback(async (): Promise<void> => {
     if (!hosting) return;
@@ -169,15 +187,18 @@ export default function TeacherPage() {
       return;
     }
     try {
-      const { isLesson } = await import("../../lib/lessons/validation");
-      if (!isLesson(parsed)) {
+      const { sanitizeLesson } = await import("../../lib/lessons/validation");
+      const sanitized = sanitizeLesson(parsed);
+      if (!sanitized) {
         setError("lesson JSON failed validation");
         return;
       }
-      setImportedLesson(parsed);
+      setImportedLesson(sanitized);
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "could not validate lesson");
+      setError(
+        err instanceof Error ? err.message : "could not validate lesson",
+      );
     }
   };
 
@@ -236,21 +257,25 @@ export default function TeacherPage() {
   }, [announce, ended]);
 
   return (
-    <main id="main-content" tabIndex={-1} className="teacher-root">
-      <header className="teacher-head">
-        <h1>
-          hand<span>lab</span> · teacher
-        </h1>
-        <p className="teacher-sub">
-          Host a class, share the code, watch progress live. Runs on this
-          app&apos;s own server — keep the app running during class.
-        </p>
-        {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- plain anchor avoids pulling next/link chunk into /teacher */}
-        <a className="teacher-back" href="/">
-          ← back to the lab
-        </a>
-      </header>
-
+    <PageShell
+      rootClassName="teacher-root"
+      mainClassName="teacher-main"
+      banner={
+        <header className="teacher-head">
+          <h1>
+            hand<span>lab</span> · teacher
+          </h1>
+          <p className="teacher-sub">
+            Host a class, share the code, watch progress live. Runs on this
+            app&apos;s own server — keep the app running during class.
+          </p>
+          {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- plain anchor avoids pulling next/link chunk into /teacher */}
+          <a className="teacher-back" href="/">
+            ← back to the lab
+          </a>
+        </header>
+      }
+    >
       {!hosting && (
         <section className="teacher-card" aria-label="Host a class">
           <h2 className="teacher-card__label">1 · Assign a lesson</h2>
@@ -302,14 +327,37 @@ export default function TeacherPage() {
           </p>
 
           <h2 className="teacher-card__label">2 · Host</h2>
-          <button
-            type="button"
-            className="btn teacher-host-btn"
-            disabled={busy}
-            onClick={() => void host()}
+          <form
+            className="teacher-host-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void host();
+            }}
           >
-            Host a class
-          </button>
+            <label className="teacher-field">
+              <span className="teacher-card__label">Host passcode</span>
+              <input
+                type="password"
+                className="teacher-input"
+                value={hostSecret}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setHostSecret(next);
+                  saveHostSecret(next);
+                }}
+                placeholder="From server terminal or HANDLAB_HOST_SECRET"
+                autoComplete="off"
+                spellCheck={false}
+              />
+            </label>
+            <button
+              type="submit"
+              className="btn teacher-host-btn"
+              disabled={busy}
+            >
+              Host a class
+            </button>
+          </form>
           {error && (
             <p className="teacher-error" role="alert">
               {error}
@@ -329,14 +377,18 @@ export default function TeacherPage() {
               <span className="teacher-card__label">Students join here</span>
               {loopbackUrl ? (
                 <p className="teacher-note">
-                  Students can&apos;t reach a localhost address. Open this desk at
-                  this computer&apos;s network address instead
+                  Students can&apos;t reach a localhost address. Open this desk
+                  at this computer&apos;s network address instead
                   (http://192.168.x.x:3000) and copy that link.
                 </p>
               ) : (
                 <>
                   <code className="teacher-url">{joinUrl}</code>
-                  <button type="button" className="btn ghost" onClick={() => void copyJoinLink()}>
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    onClick={() => void copyJoinLink()}
+                  >
                     {copied ? "Copied" : "Copy link"}
                   </button>
                 </>
@@ -345,11 +397,17 @@ export default function TeacherPage() {
           </div>
           <p className="teacher-note">
             Students open this address, open the Lessons drawer, and enter the
-            code. Assigned lesson: <b>{state?.lesson?.title ?? assignedTitle}</b>.
+            code. Assigned lesson:{" "}
+            <b>{state?.lesson?.title ?? assignedTitle}</b>.
             {ended && <b> Class ended — students can no longer join.</b>}
           </p>
 
-          <div className="teacher-table-wrap">
+          <div
+            className="teacher-table-wrap"
+            tabIndex={0}
+            role="region"
+            aria-label="Student roster"
+          >
             <table className="teacher-table">
               <caption className="sr-only">Student progress roster</caption>
               <thead>
@@ -363,16 +421,19 @@ export default function TeacherPage() {
               </thead>
               <tbody>
                 {(state?.students ?? []).map((st) => {
-                  const p = state?.lesson
-                    ? st.progress[state.lesson.id]
-                    : undefined;
+                  const p =
+                    state?.lesson && Object.hasOwn(st.progress, state.lesson.id)
+                      ? st.progress[state.lesson.id]
+                      : undefined;
                   return (
                     <tr key={st.id}>
                       <th scope="row">{st.name}</th>
                       <td>{p ? p.stepIdx + 1 : "—"}</td>
                       <td>{p ? `${Math.round(p.score * 100)}%` : "—"}</td>
                       <td>{p?.hintsUsed ?? 0}</td>
-                      <td><RelativeTime ts={st.updatedAt} /></td>
+                      <td>
+                        <RelativeTime ts={st.updatedAt} />
+                      </td>
                     </tr>
                   );
                 })}
@@ -386,11 +447,21 @@ export default function TeacherPage() {
           </div>
 
           <div className="teacher-actions">
-            <button type="button" className="btn ghost" onClick={() => void downloadCsv()} disabled={!state}>
+            <button
+              type="button"
+              className="btn ghost"
+              onClick={() => void downloadCsv()}
+              disabled={!state}
+            >
               Export CSV
             </button>
             {!ended && (
-              <button type="button" className="btn ghost" disabled={busy} onClick={() => void close()}>
+              <button
+                type="button"
+                className="btn ghost"
+                disabled={busy}
+                onClick={() => void close()}
+              >
                 Close class
               </button>
             )}
@@ -420,11 +491,29 @@ export default function TeacherPage() {
           )}
         </section>
       )}
-    </main>
+    </PageShell>
   );
 }
 
 const HOSTING_KEY = "handlab.teacher.v1";
+const HOST_SECRET_KEY = "handlab.hostSecret.v1";
+
+function readHostSecret(): string {
+  try {
+    return sessionStorage.getItem(HOST_SECRET_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function saveHostSecret(value: string): void {
+  try {
+    if (value) sessionStorage.setItem(HOST_SECRET_KEY, value);
+    else sessionStorage.removeItem(HOST_SECRET_KEY);
+  } catch {
+    /* private mode */
+  }
+}
 
 function readHosting(): Hosting | null {
   try {

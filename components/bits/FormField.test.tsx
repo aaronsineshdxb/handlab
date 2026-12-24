@@ -10,7 +10,9 @@ describe("FormField", () => {
       </FormField>,
     );
 
-    expect(html).toContain('<label for="code-field" class="form-field__label">Class code</label>');
+    expect(html).toContain(
+      '<label for="code-field" class="form-field__label">Class code</label>',
+    );
     expect(html).toContain('<input id="code-field"/>');
     expect(html).not.toContain("aria-invalid");
     expect(html).not.toContain("aria-describedby");
@@ -29,9 +31,15 @@ describe("FormField", () => {
     );
 
     expect(html).toContain('aria-invalid="true"');
-    expect(html).toContain('aria-describedby="code-field-error code-field-hint"');
-    expect(html).toContain('<p id="code-field-hint" class="form-field__hint">5-character code</p>');
-    expect(html).toContain('<p id="code-field-error" role="alert" class="form-field__error">Class not found</p>');
+    expect(html).toContain(
+      'aria-describedby="code-field-error code-field-hint"',
+    );
+    expect(html).toContain(
+      '<p id="code-field-hint" class="form-field__hint">5-character code</p>',
+    );
+    expect(html).toContain(
+      '<p id="code-field-error" role="alert" class="form-field__error">Class not found</p>',
+    );
   });
 
   it("composes external describedBy before hint", () => {
@@ -65,7 +73,9 @@ describe("FormField", () => {
 
     expect(html).toContain('aria-invalid="true"');
     expect(html).toContain('aria-describedby="num-field-error"');
-    expect(html).toContain('<p id="num-field-error" class="form-field__error">Not quite — try again.</p>');
+    expect(html).toContain(
+      '<p id="num-field-error" class="form-field__error">Not quite — try again.</p>',
+    );
     expect(html).not.toContain('role="alert"');
   });
 });

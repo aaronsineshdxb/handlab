@@ -35,20 +35,22 @@ const REPO_DIR = join(
   ...DA_V2_MODEL_ID.split("/"),
 );
 
-const VENDORED: Record<string, { file: string; sha256: string; bytes: number }> =
-  {
-    // oids from huggingface.co/onnx-community/depth-anything-v2-small
-    "model_fp16.onnx": {
-      file: "onnx/model_fp16.onnx",
-      sha256: "2df6223f206b5164e21f664ace61dabeb9bb6a49b8b5a3e00510b4807d0f5b04",
-      bytes: 49642442,
-    },
-    "model_quantized.onnx": {
-      file: "onnx/model_quantized.onnx",
-      sha256: "fcf51f1b230362b28690bb9d1809bf0431f29cad20534e3f589bd7285547f20d",
-      bytes: 27258801,
-    },
-  };
+const VENDORED: Record<
+  string,
+  { file: string; sha256: string; bytes: number }
+> = {
+  // oids from huggingface.co/onnx-community/depth-anything-v2-small
+  "model_fp16.onnx": {
+    file: "onnx/model_fp16.onnx",
+    sha256: "2df6223f206b5164e21f664ace61dabeb9bb6a49b8b5a3e00510b4807d0f5b04",
+    bytes: 49642442,
+  },
+  "model_quantized.onnx": {
+    file: "onnx/model_quantized.onnx",
+    sha256: "fcf51f1b230362b28690bb9d1809bf0431f29cad20534e3f589bd7285547f20d",
+    bytes: 27258801,
+  },
+};
 
 describe("vendored Depth Anything V2 weights", () => {
   for (const [name, { file, sha256, bytes }] of Object.entries(VENDORED)) {
@@ -147,9 +149,10 @@ describe("vendored Depth Anything V2 weights", () => {
       if (!existsSync(gzAbs)) continue; // not generated yet (prebuild not run)
       const gz = readFileSync(gzAbs);
       const raw = readFileSync(join(REPO_DIR, file));
-      expect(gz.byteLength, `${name} gz should be smaller than raw`).toBeLessThan(
-        raw.byteLength,
-      );
+      expect(
+        gz.byteLength,
+        `${name} gz should be smaller than raw`,
+      ).toBeLessThan(raw.byteLength);
       expect(sha(gunzipSync(gz))).toBe(sha(raw));
     }
 

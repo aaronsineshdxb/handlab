@@ -18,3 +18,5 @@ target/
 public/wasm/gz/
 public/models/gz/
 public/ort/gz/
+# Playwright E2E smoke test output
+e2e-out/

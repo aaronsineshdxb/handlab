@@ -8,7 +8,9 @@ import AccentPicker from "./bits/AccentPicker";
 import SolidMath from "./SolidMath";
 import NumericCard from "./NumericCard";
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+(
+  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
 
 let root: Root | null = null;
 let container: HTMLElement | null = null;
@@ -47,8 +49,12 @@ describe("LiveAnnouncerProvider", () => {
       </LiveAnnouncerProvider>,
     );
 
-    const polite = dom.querySelector('[role="status"][aria-live="polite"][aria-atomic="true"]');
-    const assertive = dom.querySelector('[role="alert"][aria-live="assertive"][aria-atomic="true"]');
+    const polite = dom.querySelector(
+      '[role="status"][aria-live="polite"][aria-atomic="true"]',
+    );
+    const assertive = dom.querySelector(
+      '[role="alert"][aria-live="assertive"][aria-atomic="true"]',
+    );
     expect(polite).not.toBeNull();
     expect(assertive).not.toBeNull();
 
@@ -83,7 +89,9 @@ describe("LiveAnnouncerProvider", () => {
     });
     expect(assertive?.textContent).toBe("");
     act(() => vi.advanceTimersByTime(40));
-    expect(assertive?.textContent).toBe("Not quite — try again. Hint: check the grid.");
+    expect(assertive?.textContent).toBe(
+      "Not quite — try again. Hint: check the grid.",
+    );
 
     // Repeated identical assertive message clears first and re-announces
     act(() => {
@@ -92,7 +100,9 @@ describe("LiveAnnouncerProvider", () => {
     });
     expect(assertive?.textContent).toBe("");
     act(() => vi.advanceTimersByTime(40));
-    expect(assertive?.textContent).toBe("Not quite — try again. Hint: check the grid.");
+    expect(assertive?.textContent).toBe(
+      "Not quite — try again. Hint: check the grid.",
+    );
   });
 });
 
@@ -123,7 +133,9 @@ describe("Accessible control primitives", () => {
       setter.call(input, "#ff00aa");
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    expect(input.getAttribute("aria-label")).toBe("Custom color scheme, selected, #ff00aa");
+    expect(input.getAttribute("aria-label")).toBe(
+      "Custom color scheme, selected, #ff00aa",
+    );
   });
 
   it("SolidMath exposes stable 2D net disclosure and formatted slider aria-valuetext", () => {
@@ -155,7 +167,9 @@ describe("Accessible control primitives", () => {
       />,
     );
 
-    const tessSlider = dom.querySelector<HTMLInputElement>('input[aria-label="Tessellation level"]')!;
+    const tessSlider = dom.querySelector<HTMLInputElement>(
+      'input[aria-label="Tessellation level"]',
+    )!;
     expect(tessSlider.getAttribute("aria-valuetext")).toBe("Level 1");
 
     const netBtn = [...dom.querySelectorAll<HTMLButtonElement>("button")].find(
@@ -173,7 +187,9 @@ describe("Accessible control primitives", () => {
     expect(controlsId).toBeTruthy();
     expect(dom.querySelector(`[id="${controlsId}"]`)).not.toBeNull();
 
-    const unfoldSlider = dom.querySelector<HTMLInputElement>('input[aria-label="Unfold amount"]')!;
+    const unfoldSlider = dom.querySelector<HTMLInputElement>(
+      'input[aria-label="Unfold amount"]',
+    )!;
     expect(unfoldSlider.getAttribute("aria-valuetext")).toBe("70%");
 
     vi.unstubAllGlobals();
@@ -183,7 +199,12 @@ describe("Accessible control primitives", () => {
     vi.useFakeTimers();
     const dom = mount(
       <LiveAnnouncerProvider>
-        <NumericCard question="2 + 2?" answer={4} tolerance={0} onAnswer={() => {}} />
+        <NumericCard
+          question="2 + 2?"
+          answer={4}
+          tolerance={0}
+          onAnswer={() => {}}
+        />
       </LiveAnnouncerProvider>,
     );
 

@@ -135,7 +135,12 @@ describe("HandLabEngine.getMeasurements ext fields", () => {
   });
 
   it("zero-length segments report 0 degrees instead of 90 degrees", () => {
-    const pts = [new v(0, 0, 0), new v(1, 0, 0), new v(1, 0, 0), new v(1, 2, 0)];
+    const pts = [
+      new v(0, 0, 0),
+      new v(1, 0, 0),
+      new v(1, 0, 0),
+      new v(1, 2, 0),
+    ];
     const [m] = HandLabEngine.prototype.getMeasurements.call(
       fakeEngine([{ pts }]),
     );
@@ -348,11 +353,13 @@ describe("polyline incremental build, drag, and junction indexing", () => {
     }
     const L = eng.polylines[0];
 
-    const segSpies = L.lenLabels.map((lab: { userData: { set: (t: string) => void } }) =>
-      vi.spyOn(lab.userData, "set"),
+    const segSpies = L.lenLabels.map(
+      (lab: { userData: { set: (t: string) => void } }) =>
+        vi.spyOn(lab.userData, "set"),
     );
-    const angSpies = L.angLabels.map((a: { sp: { userData: { set: (t: string) => void } } }) =>
-      vi.spyOn(a.sp.userData, "set"),
+    const angSpies = L.angLabels.map(
+      (a: { sp: { userData: { set: (t: string) => void } } }) =>
+        vi.spyOn(a.sp.userData, "set"),
     );
 
     // Drag middle vertex idx = 2 upward

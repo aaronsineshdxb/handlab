@@ -57,7 +57,9 @@ describe("GET /api/class/state ETag and 304 handling", () => {
     const hosted = hostSession(minimalLesson);
     if ("error" in hosted) throw new Error(hosted.error);
 
-    const res1 = await GET(makeReq(hosted.code, { "x-host-token": hosted.token }));
+    const res1 = await GET(
+      makeReq(hosted.code, { "x-host-token": hosted.token }),
+    );
     expect(res1.status).toBe(200);
     const etag1 = res1.headers.get("etag");
     expect(etag1).toMatch(/^"[0-9a-f]{32}"$/);
@@ -83,7 +85,9 @@ describe("GET /api/class/state ETag and 304 handling", () => {
     const hosted = hostSession(minimalLesson);
     if ("error" in hosted) throw new Error(hosted.error);
 
-    const res0 = await GET(makeReq(hosted.code, { "x-host-token": hosted.token }));
+    const res0 = await GET(
+      makeReq(hosted.code, { "x-host-token": hosted.token }),
+    );
     const etag0 = res0.headers.get("etag")!;
 
     // 1. joinSession invalidates ETag.
@@ -203,7 +207,9 @@ describe("GET /api/class/state ETag and 304 handling", () => {
       "utf8",
     );
 
-    const res1 = await GET(makeReq(hosted.code, { "x-host-token": hosted.token }));
+    const res1 = await GET(
+      makeReq(hosted.code, { "x-host-token": hosted.token }),
+    );
     expect(res1.status).toBe(200);
     const body1 = await res1.text();
     const projectedBytes = Buffer.byteLength(body1, "utf8");

@@ -12,7 +12,8 @@ let escapeListenerAttached = false;
 function handleWindowKeyDown(e: KeyboardEvent): void {
   if (e.key !== "Escape" || activePanels.length === 0) return;
 
-  const activeEl = typeof document !== "undefined" ? document.activeElement : null;
+  const activeEl =
+    typeof document !== "undefined" ? document.activeElement : null;
   let target: ActivePanel | undefined;
 
   if (activeEl) {
@@ -41,7 +42,11 @@ function attachEscapeListener(): void {
 }
 
 function detachEscapeListenerIfEmpty(): void {
-  if (!escapeListenerAttached || activePanels.length > 0 || typeof window === "undefined") {
+  if (
+    !escapeListenerAttached ||
+    activePanels.length > 0 ||
+    typeof window === "undefined"
+  ) {
     return;
   }
   window.removeEventListener("keydown", handleWindowKeyDown, true);
@@ -103,7 +108,8 @@ export function useFocusPanel({
 
   useEffect(() => {
     if (isOpen && !wasOpenRef.current && autoFocus) {
-      const target = initialFocusRefRef.current?.current ?? panelRefRef.current.current;
+      const target =
+        initialFocusRefRef.current?.current ?? panelRefRef.current.current;
       target?.focus();
     }
     wasOpenRef.current = isOpen;

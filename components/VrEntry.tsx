@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
 import Boot from "./Boot";
+import PageShell from "./bits/PageShell";
 import { isIPadOS } from "../lib/caps";
 
 // Same reasoning as LabEntry: the VR engine pulls in the same Three.js bundle,
@@ -24,12 +25,15 @@ export default function VrEntry() {
   }
   if (ipad) {
     return (
-      <main className="vr-fatal">
+      <PageShell mainClassName="vr-fatal">
         <div>
           <h1>
             hand<span>lab</span>
           </h1>
-          <p>VR needs a headset browser — this iPad gets the full touch lab instead.</p>
+          <p>
+            VR needs a headset browser — this iPad gets the full touch lab
+            instead.
+          </p>
           <p>
             {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- plain anchor avoids pulling next/link chunk into /vr */}
             <a className="btn" href="/">
@@ -37,7 +41,7 @@ export default function VrEntry() {
             </a>
           </p>
         </div>
-      </main>
+      </PageShell>
     );
   }
   return <HandLabVR />;

@@ -9,6 +9,7 @@ import {
   type SceneObjectSummary,
 } from "../lib/sceneControl";
 import { SHAPE_LABELS } from "./icons";
+import AccessibleLabel from "./bits/AccessibleLabel";
 
 export interface SceneControllerProps {
   objects: SceneObjectSummary[];
@@ -70,28 +71,25 @@ function SceneController({
             type="button"
             className="scene-ctrl__btn"
             disabled={objects.length === 0}
-            aria-label="Select previous solid"
             onClick={() => onCycleSelection(-1)}
           >
-            Prev
+            <AccessibleLabel visible="Prev" srText="solid" />
           </button>
           <button
             type="button"
             className="scene-ctrl__btn"
             disabled={objects.length === 0}
-            aria-label="Select next solid"
             onClick={() => onCycleSelection(1)}
           >
-            Next
+            <AccessibleLabel visible="Next" srText="solid" />
           </button>
           <button
             type="button"
             className="scene-ctrl__btn scene-ctrl__btn--danger"
             disabled={!selectedObj}
-            aria-label="Delete selected solid"
             onClick={onDeleteSelected}
           >
-            Delete
+            <AccessibleLabel visible="Delete" srText="solid" />
           </button>
         </div>
 
@@ -160,50 +158,48 @@ function SceneController({
           <button
             type="button"
             className="scene-ctrl__btn"
-            aria-label="Move left (-X)"
             onClick={() => onNudge(-step, 0, 0)}
           >
-            X −
+            <AccessibleLabel visible="X" symbol="−" srText="minus, move left" />
           </button>
           <button
             type="button"
             className="scene-ctrl__btn"
-            aria-label="Move right (+X)"
             onClick={() => onNudge(step, 0, 0)}
           >
-            X +
+            <AccessibleLabel visible="X" symbol="+" srText="plus, move right" />
           </button>
           <button
             type="button"
             className="scene-ctrl__btn"
-            aria-label="Move down (-Y)"
             onClick={() => onNudge(0, -step, 0)}
           >
-            Y −
+            <AccessibleLabel visible="Y" symbol="−" srText="minus, move down" />
           </button>
           <button
             type="button"
             className="scene-ctrl__btn"
-            aria-label="Move up (+Y)"
             onClick={() => onNudge(0, step, 0)}
           >
-            Y +
+            <AccessibleLabel visible="Y" symbol="+" srText="plus, move up" />
           </button>
           <button
             type="button"
             className="scene-ctrl__btn"
-            aria-label="Move back (-Z)"
             onClick={() => onNudge(0, 0, -step)}
           >
-            Z −
+            <AccessibleLabel visible="Z" symbol="−" srText="minus, move back" />
           </button>
           <button
             type="button"
             className="scene-ctrl__btn"
-            aria-label="Move forward (+Z)"
             onClick={() => onNudge(0, 0, step)}
           >
-            Z +
+            <AccessibleLabel
+              visible="Z"
+              symbol="+"
+              srText="plus, move forward"
+            />
           </button>
         </div>
       </section>
@@ -249,50 +245,44 @@ function SceneController({
           <button
             type="button"
             className="scene-ctrl__btn"
-            aria-label="Orbit camera left"
             onClick={() => onOrbit(ORBIT_STEP, 0)}
           >
-            Orbit ←
+            <AccessibleLabel visible="Orbit" symbol="←" srText="left" />
           </button>
           <button
             type="button"
             className="scene-ctrl__btn"
-            aria-label="Orbit camera right"
             onClick={() => onOrbit(-ORBIT_STEP, 0)}
           >
-            Orbit →
+            <AccessibleLabel visible="Orbit" symbol="→" srText="right" />
           </button>
           <button
             type="button"
             className="scene-ctrl__btn"
-            aria-label="Orbit camera up"
             onClick={() => onOrbit(0, -ORBIT_STEP)}
           >
-            Orbit ↑
+            <AccessibleLabel visible="Orbit" symbol="↑" srText="up" />
           </button>
           <button
             type="button"
             className="scene-ctrl__btn"
-            aria-label="Orbit camera down"
             onClick={() => onOrbit(0, ORBIT_STEP)}
           >
-            Orbit ↓
+            <AccessibleLabel visible="Orbit" symbol="↓" srText="down" />
           </button>
           <button
             type="button"
             className="scene-ctrl__btn"
-            aria-label="Zoom camera in"
             onClick={() => onZoom(-ZOOM_STEP)}
           >
-            Zoom +
+            <AccessibleLabel visible="Zoom" symbol="+" srText="plus, in" />
           </button>
           <button
             type="button"
             className="scene-ctrl__btn"
-            aria-label="Zoom camera out"
             onClick={() => onZoom(ZOOM_STEP)}
           >
-            Zoom −
+            <AccessibleLabel visible="Zoom" symbol="−" srText="minus, out" />
           </button>
         </div>
       </section>

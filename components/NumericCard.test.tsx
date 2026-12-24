@@ -16,7 +16,9 @@ describe("NumericCard", () => {
         onAnswer={() => {}}
       />,
     );
-    const labelFor = html.match(/<label for="([^"]+)"[^>]*>Volume in m³\?<\/label>/)?.[1];
+    const labelFor = html.match(
+      /<label for="([^"]+)"[^>]*>Volume in m³\?<\/label>/,
+    )?.[1];
     expect(labelFor).toBeTruthy();
     expect(html).toContain(`<input id="${labelFor}"`);
     expect(html).toContain("Submit");
@@ -37,8 +39,9 @@ describe("NumericCard", () => {
 let container: HTMLElement | null = null;
 let rendered: ReturnType<typeof createRoot> | null = null;
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT =
-  true;
+(
+  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
 
 function mountNumericCard(answer: number, hint?: string) {
   const onAnswer = vi.fn<(value: number) => void>();
@@ -63,8 +66,12 @@ function mountNumericCard(answer: number, hint?: string) {
     card: container.querySelector("section.numeric-card") as HTMLElement,
     input: container.querySelector("input") as HTMLInputElement,
     submit: container.querySelector("button") as HTMLButtonElement,
-    assertive: container.querySelector('[data-live-announcer="assertive"]') as HTMLElement,
-    polite: container.querySelector('[data-live-announcer="polite"]') as HTMLElement,
+    assertive: container.querySelector(
+      '[data-live-announcer="assertive"]',
+    ) as HTMLElement,
+    polite: container.querySelector(
+      '[data-live-announcer="polite"]',
+    ) as HTMLElement,
   };
 }
 
@@ -145,7 +152,10 @@ describe("NumericCard grading", () => {
 
   it("announces a wrong (but numeric) answer and hint through LiveAnnouncer with aria-describedby linkage and no local role=alert", () => {
     vi.useFakeTimers();
-    const { onAnswer, card, input, submit, assertive } = mountNumericCard(0, "Check the scale.");
+    const { onAnswer, card, input, submit, assertive } = mountNumericCard(
+      0,
+      "Check the scale.",
+    );
 
     fireInput(input, "7");
     fireClick(submit);
@@ -160,7 +170,9 @@ describe("NumericCard grading", () => {
     expect(input.getAttribute("aria-describedby")).toBe(err?.id);
     expect(card.textContent).not.toContain("Inside tolerance");
     act(() => vi.advanceTimersByTime(40));
-    expect(assertive.textContent).toBe("Not quite — try again. Hint: Check the scale.");
+    expect(assertive.textContent).toBe(
+      "Not quite — try again. Hint: Check the scale.",
+    );
   });
 
   it("keeps focus on the Submit button with aria-disabled=true, readOnly input, and single polite announcement on a correct answer", () => {
@@ -183,7 +195,9 @@ describe("NumericCard grading", () => {
     expect(submit.getAttribute("aria-disabled")).toBe("true");
 
     expect(card.querySelector('[role="status"], [aria-live]')).toBeNull();
-    expect(card.querySelector(".numeric-card__ok")?.textContent).toContain("Inside tolerance");
+    expect(card.querySelector(".numeric-card__ok")?.textContent).toContain(
+      "Inside tolerance",
+    );
     act(() => vi.advanceTimersByTime(40));
     expect(polite.textContent).toBe("Inside tolerance.");
 
@@ -200,7 +214,9 @@ describe("NumericCard grading", () => {
     expect(document.activeElement).toBe(input);
 
     act(() => {
-      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
     });
 
     expect(onAnswer).toHaveBeenCalledTimes(1);
@@ -210,7 +226,9 @@ describe("NumericCard grading", () => {
     expect(input.getAttribute("aria-disabled")).toBe("true");
 
     act(() => {
-      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
     });
     expect(onAnswer).toHaveBeenCalledTimes(1);
   });

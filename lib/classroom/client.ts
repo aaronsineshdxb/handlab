@@ -80,10 +80,14 @@ export function clearJoinState(): void {
   }
 }
 
-async function postJson<T>(url: string, body: unknown): Promise<T> {
+async function postJson<T>(
+  url: string,
+  body: unknown,
+  extraHeaders?: Record<string, string>,
+): Promise<T> {
   const res = await fetch(url, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...extraHeaders },
     body: JSON.stringify(body),
   });
   const data: unknown = await res.json().catch(() => null);
@@ -99,8 +103,15 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
   return data as T;
 }
 
-export async function hostClass(lesson: Lesson | null): Promise<HostResponse> {
-  return postJson<HostResponse>("/api/class/host", { lesson });
+export async function hostClass(
+  lesson: Lesson | null,
+  hostSecret: string,
+): Promise<HostResponse> {
+  return postJson<HostResponse>(
+    "/api/class/host",
+    { lesson },
+    { "x-host-secret": hostSecret.trim() },
+  );
 }
 
 export async function joinClass(
@@ -122,7 +133,9 @@ export function postProgress(
   studentId: string,
   entry: ClassProgressEntry,
 ): void {
-  void postJson("/api/class/progress", { code, studentId, entry }).catch(() => {});
+  void postJson("/api/class/progress", { code, studentId, entry }).catch(
+    () => {},
+  );
 }
 
 export type ClassStateFetchResult =

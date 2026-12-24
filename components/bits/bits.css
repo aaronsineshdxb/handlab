@@ -1,11 +1,20 @@
 /* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 /* Bits layer — React Bits + Animate UI patterns, hand-ported to Hallmark tokens.
  * Every colour/font below references a named token. No Tailwind in this project. */
-.magnet { display: inline-block; will-change: auto; }
-.shape-grid .magnet { width: 100%; }
-.shape-grid .magnet .shape-btn { width: 100%; }
+.magnet {
+  display: inline-block;
+  will-change: auto;
+}
+.shape-grid .magnet {
+  width: 100%;
+}
+.shape-grid .magnet .shape-btn {
+  width: 100%;
+}
 @media (prefers-reduced-motion: reduce) {
-  .magnet { transform: none !important; }
+  .magnet {
+    transform: none !important;
+  }
 }
 
 .seg {
@@ -34,8 +43,14 @@
   line-height: 1;
   transition: color var(--dur-micro) var(--ease-out);
 }
-.seg__btn[aria-pressed="true"] { color: var(--color-ink); }
-.seg__btn:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; box-shadow: 0 0 0 2px var(--color-paper-2); }
+.seg__btn[aria-pressed="true"] {
+  color: var(--color-ink);
+}
+.seg__btn:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--color-paper-2);
+}
 .seg__thumb {
   position: absolute;
   top: 2px;
@@ -63,7 +78,8 @@
   cursor: pointer;
   min-height: 38px;
   box-shadow: var(--shadow-sm);
-  transition: background-color var(--dur-micro) var(--ease-out),
+  transition:
+    background-color var(--dur-micro) var(--ease-out),
     border-color var(--dur-micro) var(--ease-out),
     color var(--dur-micro) var(--ease-out),
     transform 100ms var(--ease-out);
@@ -87,7 +103,8 @@
   background: var(--color-control-track);
   border: 1px solid var(--color-control-border);
   flex-shrink: 0;
-  transition: background-color var(--dur-short) var(--ease-out),
+  transition:
+    background-color var(--dur-short) var(--ease-out),
     border-color var(--dur-short) var(--ease-out);
 }
 .theme-toggle__track.is-dark {
@@ -110,10 +127,18 @@
   background: var(--color-accent-ink);
 }
 @media (hover: hover) and (pointer: fine) {
-  .theme-toggle:hover { border-color: var(--color-ink); }
+  .theme-toggle:hover {
+    border-color: var(--color-ink);
+  }
 }
-.theme-toggle:active { transform: scale(0.98); }
-.theme-toggle:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; box-shadow: 0 0 0 2px var(--color-paper-2); }
+.theme-toggle:active {
+  transform: scale(0.98);
+}
+.theme-toggle:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--color-paper-2);
+}
 
 .alist {
   list-style: none;
@@ -123,12 +148,20 @@
   flex-direction: column;
   gap: 8px;
 }
-.alist__item { margin: 0; }
-.alist__item .mini { width: 100%; }
+.alist__item {
+  margin: 0;
+}
+.alist__item .mini {
+  width: 100%;
+}
 
-.domain-switch .domain-btn { position: relative; }
+.domain-switch .domain-btn {
+  position: relative;
+}
 
-.accent-picker { width: 100%; }
+.accent-picker {
+  width: 100%;
+}
 .accent-picker__row {
   display: flex;
   gap: 6px;
@@ -144,13 +177,22 @@
   border: 1px solid var(--color-control-border);
   cursor: pointer;
   padding: 0;
-  transition: border-color var(--dur-short) var(--ease-out), transform 100ms var(--ease-out);
+  transition:
+    border-color var(--dur-short) var(--ease-out),
+    transform 100ms var(--ease-out);
 }
 @media (hover: hover) and (pointer: fine) {
-  .accent-swatch:hover { border-color: var(--color-ink); transform: scale(1.08); }
+  .accent-swatch:hover {
+    border-color: var(--color-ink);
+    transform: scale(1.08);
+  }
 }
-.accent-swatch.active { border: 2px solid var(--color-ink); }
-.accent-swatch:active { transform: scale(0.94); }
+.accent-swatch.active {
+  border: 2px solid var(--color-ink);
+}
+.accent-swatch:active {
+  transform: scale(0.94);
+}
 .accent-swatch:focus-visible,
 .accent-swatch--custom:focus-within,
 .accent-swatch--custom:has(:focus-visible) {
@@ -161,20 +203,37 @@
 .accent-swatch--custom {
   display: inline-grid;
   place-items: center;
-  background: conic-gradient(from 0deg, #e86a7a, #e8a33d, #3ddc84, #34b4c4, #6d4de0, #e86a7a);
+  background: conic-gradient(
+    from 0deg,
+    #e86a7a,
+    #e8a33d,
+    #3ddc84,
+    #34b4c4,
+    #6d4de0,
+    #e86a7a
+  );
   color: #fff;
   font-weight: 700;
   overflow: hidden;
 }
-.accent-swatch--custom.active { background: none; }
+.accent-swatch--custom.active {
+  background: none;
+}
 .accent-swatch__plus {
   font-size: 16px;
   line-height: 1;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
   pointer-events: none;
 }
-.accent-swatch--custom.active .accent-swatch__plus { display: none; }
-.accent-swatch__input { position: absolute; inset: -6px; opacity: 0; cursor: pointer; }
+.accent-swatch--custom.active .accent-swatch__plus {
+  display: none;
+}
+.accent-swatch__input {
+  position: absolute;
+  inset: -6px;
+  opacity: 0;
+  cursor: pointer;
+}
 .accent-picker__label {
   margin-top: 6px;
   text-transform: lowercase;
@@ -228,8 +287,12 @@
 }
 
 @media (pointer: coarse) {
-  .seg__btn { min-height: 44px; }
-  .theme-toggle { min-height: 44px; }
+  .seg__btn {
+    min-height: 44px;
+  }
+  .theme-toggle {
+    min-height: 44px;
+  }
   .accent-swatch {
     width: 44px;
     height: 44px;

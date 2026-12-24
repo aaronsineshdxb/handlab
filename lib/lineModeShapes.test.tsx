@@ -55,9 +55,7 @@ describe("shapes in line mode", () => {
   });
 
   it("VR engine exposes placeCurrentShape and places at the cursor", () => {
-    expect(typeof VRHandLabEngine.prototype.placeCurrentShape).toBe(
-      "function",
-    );
+    expect(typeof VRHandLabEngine.prototype.placeCurrentShape).toBe("function");
     let placed: unknown = null;
     const fake = {
       lineMode: true,

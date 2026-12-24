@@ -61,18 +61,35 @@ function assetVersion(relPath: string): string {
   try {
     const abs = join(__dirname, relPath);
     if (!existsSync(abs)) return "";
-    return createHash("sha256").update(readFileSync(abs)).digest("hex").slice(0, 12);
+    return createHash("sha256")
+      .update(readFileSync(abs))
+      .digest("hex")
+      .slice(0, 12);
   } catch {
     return "";
   }
 }
 
+const skipNextChecks = process.env.CI_SKIP_NEXT_CHECKS === "1";
+
 const nextConfig: NextConfig = {
+  // CI runs `npm run lint` before `npm run build` and `npm run typecheck`
+  // after it (so Next-generated route types are checked), allowing CI to skip
+  // Next.js's duplicate passes via CI_SKIP_NEXT_CHECKS=1. Local and production
+  // builds keep both enabled.
+  eslint: {
+    ignoreDuringBuilds: skipNextChecks,
+  },
+  typescript: {
+    ignoreBuildErrors: skipNextChecks,
+  },
   // Inlined into the client bundle at build time (lib/sw3d.ts stamps it onto
   // the wasm URL). Empty when the binary is missing — the URL then stays
   // unversioned and the plain file is served.
   env: {
-    NEXT_PUBLIC_SW3D_WASM_VERSION: assetVersion("public/wasm/handlab_sw3d.wasm"),
+    NEXT_PUBLIC_SW3D_WASM_VERSION: assetVersion(
+      "public/wasm/handlab_sw3d.wasm",
+    ),
   },
   // The home directory holds a stray package-lock.json, so Next.js would
   // otherwise infer the workspace root as ~ and run output file tracing from
@@ -171,8 +188,7 @@ const nextConfig: NextConfig = {
           },
           {
             key: "Permissions-Policy",
-            value:
-              "camera=(self), xr-spatial-tracking=(self), microphone=()",
+            value: "camera=(self), xr-spatial-tracking=(self), microphone=()",
           },
           { key: "Content-Security-Policy", value: CSP },
         ],

@@ -254,17 +254,11 @@ export interface EngineOpts {
 
 /* ---------- module-level helpers (no DOM access at import time) ---------- */
 
-const dist = (
-  a: NormalizedLandmark,
-  b: NormalizedLandmark,
-): number => Math.hypot(a.x - b.x, a.y - b.y, (a.z - b.z) * 0.6);
+const dist = (a: NormalizedLandmark, b: NormalizedLandmark): number =>
+  Math.hypot(a.x - b.x, a.y - b.y, (a.z - b.z) * 0.6);
 const D = (a: NormalizedLandmark, b: NormalizedLandmark): number =>
   Math.hypot(a.x - b.x, a.y - b.y);
-function extended(
-  lm: NormalizedLandmark[],
-  tip: number,
-  pip: number,
-): boolean {
+function extended(lm: NormalizedLandmark[], tip: number, pip: number): boolean {
   return D(lm[tip], lm[0]) > D(lm[pip], lm[0]) * 1.15;
 }
 
@@ -276,7 +270,7 @@ type LabelSprite = THREE.Sprite & {
   };
 };
 
-const LABEL_FONT = '600 44px ui-monospace, SFMono-Regular, Menlo, monospace';
+const LABEL_FONT = "600 44px ui-monospace, SFMono-Regular, Menlo, monospace";
 
 function makeLabel(color = "#fde68a"): LabelSprite {
   const cv = document.createElement("canvas");
@@ -482,8 +476,8 @@ export class HandLabEngine {
   private lastFrameMs = 0;
   private elapsedSec = 0;
   private cursorRest = SCENE_THEMES.light.cursor;
-  private cursorPinch = 0x2E7D46;
-  private cursorLine = 0xB26A00;
+  private cursorPinch = 0x2e7d46;
+  private cursorLine = 0xb26a00;
   private themeOff: (() => void) | null = null;
   private motionOff: (() => void) | null = null;
 
@@ -849,7 +843,7 @@ export class HandLabEngine {
     this.scene.add(this.rulerGroup);
     this.snapMarker = new THREE.Mesh(
       new THREE.TorusGeometry(0.2, 0.03, 10, 32),
-      new THREE.MeshBasicMaterial({ color: 0x2E7D46 }),
+      new THREE.MeshBasicMaterial({ color: 0x2e7d46 }),
     );
     this.snapMarker.visible = false;
     this.scene.add(this.snapMarker);
@@ -859,7 +853,7 @@ export class HandLabEngine {
         new THREE.Vector3(),
       ]),
       new THREE.LineDashedMaterial({
-        color: 0xB26A00,
+        color: 0xb26a00,
         dashSize: 0.12,
         gapSize: 0.08,
       }),
@@ -985,7 +979,9 @@ export class HandLabEngine {
     if (this.zAxis)
       (this.zAxis.material as THREE.MeshBasicMaterial).color.setHex(p.cursor);
     if (this.dropLine)
-      (this.dropLine.material as THREE.LineBasicMaterial).color.setHex(p.cursor);
+      (this.dropLine.material as THREE.LineBasicMaterial).color.setHex(
+        p.cursor,
+      );
     // state tints stay readable on both canvases: deep pair on cream, bright pair on near-black
     const dark = name === "dark";
     this.cursorPinch = dark ? 0x3ddc84 : 0x2e7d46;
@@ -1042,7 +1038,8 @@ export class HandLabEngine {
     const disposeObj = (o: THREE.Object3D): void => {
       const mesh = o as THREE.Mesh;
       mesh.geometry?.dispose?.();
-      const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
+      const mat = mesh.material as
+        THREE.Material | THREE.Material[] | undefined;
       if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
       else if (mat) {
         const sm = mat as THREE.SpriteMaterial;
@@ -1163,8 +1160,7 @@ export class HandLabEngine {
     }
     const cur = this.selected ? this.spawnables.indexOf(this.selected) : -1;
     const step = delta >= 0 ? 1 : -1;
-    const next =
-      cur === -1 ? (step > 0 ? 0 : n - 1) : (cur + step + n) % n;
+    const next = cur === -1 ? (step > 0 ? 0 : n - 1) : (cur + step + n) % n;
     this.selectObjectByIndex(next);
   }
 
@@ -1226,7 +1222,10 @@ export class HandLabEngine {
     if (this._v1.lengthSq() < 1e-6) this._v1.set(0, 0.3, this.defaultCamDist);
     this._sph.setFromVector3(this._v1);
     this._sph.theta += dAzimuth;
-    this._sph.phi = Math.max(0.15, Math.min(Math.PI - 0.15, this._sph.phi + dPolar));
+    this._sph.phi = Math.max(
+      0.15,
+      Math.min(Math.PI - 0.15, this._sph.phi + dPolar),
+    );
     this._v1.setFromSpherical(this._sph);
     this.camera.position.copy(this.controls.target).add(this._v1);
     this.controls.update();
@@ -1364,9 +1363,7 @@ export class HandLabEngine {
    * (O(1) via userData, set in placeAt) and chain points directly, so a
    * 10Hz scene sync never touches getHexString or builds SceneData.
    */
-  exportCheckSnap(
-    quizAnswers: Record<string, number> = {},
-  ): SceneSnap {
+  exportCheckSnap(quizAnswers: Record<string, number> = {}): SceneSnap {
     return {
       // Fast path first: placeAt caches the shape in userData, so the common
       // case never even calls shapeOf (which falls back to a geometry scan
@@ -1483,7 +1480,8 @@ export class HandLabEngine {
       m.userData.shape = o.s;
       m.position.set(o.p[0], o.p[1], o.p[2]);
       m.rotation.set(o.r[0], o.r[1], o.r[2]);
-      if (o.k) m.scale.set(clampScale(o.k[0]), clampScale(o.k[1]), clampScale(o.k[2]));
+      if (o.k)
+        m.scale.set(clampScale(o.k[0]), clampScale(o.k[1]), clampScale(o.k[2]));
       m.renderOrder = 5;
       this.ghostGroup.add(m);
     }
@@ -1626,7 +1624,12 @@ export class HandLabEngine {
     if (hit) return hit;
     // detail scales tessellation: 0 = coarse, 1 = legacy, 2 = fine.
     const seg = (base: number): number =>
-      Math.max(3, Math.round(base * (this.detail === 0 ? 0.5 : this.detail === 2 ? 1.9 : 1)));
+      Math.max(
+        3,
+        Math.round(
+          base * (this.detail === 0 ? 0.5 : this.detail === 2 ? 1.9 : 1),
+        ),
+      );
     const poly = (base: number): number =>
       this.detail === 0 ? 0 : this.detail === 2 ? Math.max(base, 1) : base;
     let g: THREE.BufferGeometry;
@@ -1635,13 +1638,22 @@ export class HandLabEngine {
         g = new THREE.BoxGeometry(0.62, 0.62, 0.62);
         break;
       case "sphere":
-        g = new THREE.SphereGeometry(0.4, seg(32), Math.max(8, Math.round(seg(32) / 2)));
+        g = new THREE.SphereGeometry(
+          0.4,
+          seg(32),
+          Math.max(8, Math.round(seg(32) / 2)),
+        );
         break;
       case "cone":
         g = new THREE.ConeGeometry(0.4, 0.8, seg(28));
         break;
       case "torus":
-        g = new THREE.TorusGeometry(0.34, 0.13, Math.max(6, Math.round(seg(18) / 2)), seg(40));
+        g = new THREE.TorusGeometry(
+          0.34,
+          0.13,
+          Math.max(6, Math.round(seg(18) / 2)),
+          seg(40),
+        );
         break;
       case "cylinder":
         g = new THREE.CylinderGeometry(0.34, 0.34, 0.7, seg(28));
@@ -1650,7 +1662,12 @@ export class HandLabEngine {
         g = new THREE.IcosahedronGeometry(0.46, poly(0));
         break;
       case "knot":
-        g = new THREE.TorusKnotGeometry(0.34, 0.11, seg(90), Math.max(6, Math.round(seg(12) / 2)));
+        g = new THREE.TorusKnotGeometry(
+          0.34,
+          0.11,
+          seg(90),
+          Math.max(6, Math.round(seg(12) / 2)),
+        );
         break;
       case "tetra":
         g = new THREE.TetrahedronGeometry(0.58, poly(0));
@@ -1659,7 +1676,12 @@ export class HandLabEngine {
         g = new THREE.OctahedronGeometry(0.52, poly(0));
         break;
       case "capsule":
-        g = new THREE.CapsuleGeometry(0.28, 0.5, Math.max(2, Math.round(seg(6) / 2)), seg(14));
+        g = new THREE.CapsuleGeometry(
+          0.28,
+          0.5,
+          Math.max(2, Math.round(seg(6) / 2)),
+          seg(14),
+        );
         break;
       case "prism":
         g = new THREE.BoxGeometry(0.55, 0.6, 0.5);
@@ -1671,7 +1693,15 @@ export class HandLabEngine {
         break;
       }
       case "dome":
-        g = new THREE.SphereGeometry(0.4, seg(24), 12, 0, Math.PI * 2, 0, Math.PI / 2);
+        g = new THREE.SphereGeometry(
+          0.4,
+          seg(24),
+          12,
+          0,
+          Math.PI * 2,
+          0,
+          Math.PI / 2,
+        );
         break;
       case "hexPrism":
         g = new THREE.CylinderGeometry(0.36, 0.36, 0.6, 6);
@@ -1873,8 +1903,12 @@ export class HandLabEngine {
     this.pinchStartT = performance.now();
     this.pinchStartPos.copy(this.cursor.position);
     this.pinchMoved = false;
-    (this.core.material as THREE.MeshBasicMaterial).color.setHex(this.cursorPinch);
-    (this.ring.material as THREE.MeshBasicMaterial).color.setHex(this.cursorPinch);
+    (this.core.material as THREE.MeshBasicMaterial).color.setHex(
+      this.cursorPinch,
+    );
+    (this.ring.material as THREE.MeshBasicMaterial).color.setHex(
+      this.cursorPinch,
+    );
     this.grabbedHandle = this.nearestHandle(this.cursor.position, 1.0);
     if (this.grabbedHandle) {
       this.handleOffset
@@ -1896,8 +1930,12 @@ export class HandLabEngine {
     const quick =
       performance.now() - this.pinchStartT < 380 && !this.pinchMoved;
     this.pinchHeld = false;
-    (this.core.material as THREE.MeshBasicMaterial).color.setHex(this.cursorRest);
-    (this.ring.material as THREE.MeshBasicMaterial).color.setHex(this.cursorRest);
+    (this.core.material as THREE.MeshBasicMaterial).color.setHex(
+      this.cursorRest,
+    );
+    (this.ring.material as THREE.MeshBasicMaterial).color.setHex(
+      this.cursorRest,
+    );
     if (this.grabbed && !quick) {
       this.grabbed = null;
     }
@@ -1965,7 +2003,9 @@ export class HandLabEngine {
         .copy(this.cursor.position)
         .add(this.handleOffset)
         .clamp(this.LIM_MIN, this.LIM_MAX);
-      this.grabbedHandle.L.pts[this.grabbedHandle.idx].copy(s ? s.pos : this._v1);
+      this.grabbedHandle.L.pts[this.grabbedHandle.idx].copy(
+        s ? s.pos : this._v1,
+      );
       this.updateLine(this.grabbedHandle.L, this.grabbedHandle.idx); // incident transforms only — junctions refresh on release
       if (++this.mathTick % 6 === 0) this.emitMath();
     }
@@ -1991,10 +2031,7 @@ export class HandLabEngine {
     this.ndc.set(aNdc.x, aNdc.y);
     this.ray.setFromCamera(this.ndc, this.camera);
     this.camera.getWorldDirection(this._v1);
-    this.camPlane.setFromNormalAndCoplanarPoint(
-      this._v1.negate(),
-      this.target,
-    );
+    this.camPlane.setFromNormalAndCoplanarPoint(this._v1.negate(), this.target);
     if (!this.ray.ray.intersectPlane(this.camPlane, this.rulerA)) {
       if (this.rulerLabel) this.rulerLabel.visible = false;
       return;
@@ -2032,9 +2069,7 @@ export class HandLabEngine {
 
   private onFistHold(): void {
     const v =
-      this.grabbed ||
-      this.hovered ||
-      this.nearestTo(this.cursor.position, 1.0);
+      this.grabbed || this.hovered || this.nearestTo(this.cursor.position, 1.0);
     if (v) {
       this.scene.remove(v);
       const idx = this.spawnables.indexOf(v);
@@ -2099,14 +2134,12 @@ export class HandLabEngine {
     );
     this.ray.setFromCamera(this.ndc, this.camera);
     this.camera.getWorldDirection(this._v1);
-    this.camPlane.setFromNormalAndCoplanarPoint(
-      this._v1.negate(),
-      this.target,
-    );
+    this.camPlane.setFromNormalAndCoplanarPoint(this._v1.negate(), this.target);
     if (this.ray.ray.intersectPlane(this.camPlane, this._v2)) {
       this.target.copy(this._v2).clamp(this.LIM_MIN, this.LIM_MAX);
     }
-    if (this.mouseDown && (this.grabbed || this.grabbedHandle)) this.onPinchMove();
+    if (this.mouseDown && (this.grabbed || this.grabbedHandle))
+      this.onPinchMove();
   };
 
   private onCanvasPointerDown = (e: PointerEvent): void => {
@@ -2284,8 +2317,7 @@ export class HandLabEngine {
       L.sumLabel.userData.set("tap to add pts", sumColor);
     } else if (closed && L.pts.length >= 3) {
       const loopLen =
-        L.pts.length > 2 &&
-        L.pts[0].distanceTo(L.pts[L.pts.length - 1]) < 0.001
+        L.pts.length > 2 && L.pts[0].distanceTo(L.pts[L.pts.length - 1]) < 0.001
           ? L.pts.length - 1
           : L.pts.length;
       const { area } = newellArea(L.pts, loopLen, this._v2);
@@ -2340,8 +2372,7 @@ export class HandLabEngine {
       const angles = interiorAnglesDeg(anglePts, closed);
       // (n−2)·180° comparison basis for closed loops; pure triple data for
       // open 3-point chains. Both feed the React measure panel via onMath.
-      const angleSum =
-        closed && angles.length > 0 ? sumDegrees(angles) : null;
+      const angleSum = closed && angles.length > 0 ? sumDegrees(angles) : null;
       const pythag = !closed ? pythagorasOf(pts) : null;
       return {
         id,
@@ -2392,7 +2423,9 @@ export class HandLabEngine {
         for (let dx = -1; dx <= 1; dx++) {
           for (let dy = -1; dy <= 1; dy++) {
             for (let dz = -1; dz <= 1; dz++) {
-              const bucket = grid.get(junctionCellKey(cx + dx, cy + dy, cz + dz));
+              const bucket = grid.get(
+                junctionCellKey(cx + dx, cy + dy, cz + dz),
+              );
               if (!bucket) continue;
               for (let bi = 0; bi < bucket.length; bi++) {
                 const B = bucket[bi];
@@ -2495,7 +2528,12 @@ export class HandLabEngine {
         const d2 = dx * dx + dy * dy + dz * dz;
         if (d2 < bd2) {
           bd2 = d2;
-          best = { pos: new THREE.Vector3(cx, cy, cz), L, idx: -1, segIndex: i };
+          best = {
+            pos: new THREE.Vector3(cx, cy, cz),
+            L,
+            idx: -1,
+            segIndex: i,
+          };
         }
       }
     });
@@ -2708,7 +2746,7 @@ export class HandLabEngine {
         e.preventDefault();
       }
     }
-  };
+  }
 
   private onResize = (): void => {
     this.camera.aspect = window.innerWidth / window.innerHeight;
@@ -2890,7 +2928,11 @@ export class HandLabEngine {
     // ±9 clamp), so retuning the gains changes how far the cursor travels,
     // not how fast it gets there.
     const dzStep = DEPTH_RANGE * 0.122;
-    const dzDelta = THREE.MathUtils.clamp(dzRaw - this.smoothZ, -dzStep, dzStep);
+    const dzDelta = THREE.MathUtils.clamp(
+      dzRaw - this.smoothZ,
+      -dzStep,
+      dzStep,
+    );
     this.smoothZ += dzDelta * 0.52;
     this.target
       .copy(this.anchor.base)
@@ -3011,10 +3053,7 @@ export class HandLabEngine {
       // z-axis pulse below are skipped instead.
       this.cursor.position.copy(this.target);
     } else {
-      this.cursor.position.lerp(
-        this.target,
-        1 - Math.pow(0.0015, dt),
-      ); // smooth follow
+      this.cursor.position.lerp(this.target, 1 - Math.pow(0.0015, dt)); // smooth follow
     }
     // lookAt() rebuilds the quaternion, so the decorative spin must come
     // after it — otherwise lookAt overwrites the rotation every frame.
@@ -3034,7 +3073,8 @@ export class HandLabEngine {
       this.lastDropX = cx;
       this.lastDropY = cy;
       this.lastDropZ = cz;
-      const p = this.dropLine.geometry.attributes.position as THREE.BufferAttribute;
+      const p = this.dropLine.geometry.attributes
+        .position as THREE.BufferAttribute;
       p.setXYZ(0, cx, cy, cz);
       p.setXYZ(1, cx, -2.6, cz);
       p.needsUpdate = true;
@@ -3042,7 +3082,11 @@ export class HandLabEngine {
     }
 
     // cursor tint: green = pinching, amber = line mode, themed = normal
-    const cc = this.pinchHeld ? this.cursorPinch : this.lineMode ? this.cursorLine : this.cursorRest;
+    const cc = this.pinchHeld
+      ? this.cursorPinch
+      : this.lineMode
+        ? this.cursorLine
+        : this.cursorRest;
     if (cc !== this.lastCursorHex) {
       this.lastCursorHex = cc;
       (this.core.material as THREE.MeshBasicMaterial).color.setHex(cc);
@@ -3064,7 +3108,9 @@ export class HandLabEngine {
           ? this.findSnapTarget(this.cursor.position, null, this.activeLine)
           : null;
       this.setHover(
-        this.pinchHeld ? this.hovered : this.nearestTo(this.cursor.position, 0.8),
+        this.pinchHeld
+          ? this.hovered
+          : this.nearestTo(this.cursor.position, 0.8),
       );
     }
     const s = this.cachedSnap;
@@ -3151,7 +3197,7 @@ export class HandLabEngine {
     this.emaDt = this.emaDt * 0.95 + dt * 1000 * 0.05;
     if (++this.prTick >= (this.isIPad ? 60 : 120)) {
       this.prTick = 0;
-            const next = nextPixelRatio(this.prNow, this.emaDt, this.PR_MAX);
+      const next = nextPixelRatio(this.prNow, this.emaDt, this.PR_MAX);
       if (next !== this.prNow) {
         this.prNow = next;
         this.renderer.setPixelRatio(next);

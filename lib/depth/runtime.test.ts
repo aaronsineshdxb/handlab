@@ -84,9 +84,9 @@ describe("hasWebGPU", () => {
 });
 
 describe("loadDepthEstimator", () => {
-  function mockTransformers(
-    pipelineImpl: ReturnType<typeof vi.fn>,
-  ): { env: MockEnv } {
+  function mockTransformers(pipelineImpl: ReturnType<typeof vi.fn>): {
+    env: MockEnv;
+  } {
     const env: MockEnv = {
       backends: { onnx: { wasm: {} } },
     };
@@ -303,7 +303,10 @@ describe("gzip asset HEAD probes", () => {
     ).toEqual(ORT_WASM_GZ_PATHS);
     expect(
       await resolveOrtWasmPaths(
-        vi.fn().mockResolvedValue({ ok: false, status: 404 }) as unknown as typeof fetch,
+        vi.fn().mockResolvedValue({
+          ok: false,
+          status: 404,
+        }) as unknown as typeof fetch,
       ),
     ).toEqual(ORT_WASM_PATHS);
     expect(
@@ -321,7 +324,10 @@ describe("gzip asset HEAD probes", () => {
     ).toBe(DEPTH_LOCAL_MODEL_GZ_PATH);
     expect(
       await resolveDepthModelPath(
-        vi.fn().mockResolvedValue({ ok: false, status: 404 }) as unknown as typeof fetch,
+        vi.fn().mockResolvedValue({
+          ok: false,
+          status: 404,
+        }) as unknown as typeof fetch,
       ),
     ).toBe(DEPTH_LOCAL_MODEL_PATH);
     expect(

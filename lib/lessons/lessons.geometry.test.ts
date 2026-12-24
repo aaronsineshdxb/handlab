@@ -42,8 +42,10 @@ describe("LESSONS", () => {
 
   it("estimate-then-verify lesson stores the numeric reveal", () => {
     const lesson = LESSONS.find(({ id }) => id === "estimate-1");
-    expect(lesson!.steps.some(({ checks }) =>
-      checks.some((check) => check.kind === "numeric"),
-    )).toBe(true);
+    expect(
+      lesson!.steps.some(({ checks }) =>
+        checks.some((check) => check.kind === "numeric"),
+      ),
+    ).toBe(true);
   });
 });

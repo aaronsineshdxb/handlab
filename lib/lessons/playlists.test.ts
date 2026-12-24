@@ -41,9 +41,15 @@ describe("playlist unlock gating", () => {
   });
 
   it("completes when every known lesson is done", () => {
-    const all = { a: progress("a", true), b: progress("b", true), c: progress("c", true) };
+    const all = {
+      a: progress("a", true),
+      b: progress("b", true),
+      c: progress("c", true),
+    };
     expect(isPlaylistComplete(playlist, lessons, all)).toBe(true);
-    expect(isPlaylistComplete(playlist, lessons, { a: progress("a", true) })).toBe(false);
+    expect(
+      isPlaylistComplete(playlist, lessons, { a: progress("a", true) }),
+    ).toBe(false);
   });
 
   it("built-in playlists reference seeded lesson ids", () => {

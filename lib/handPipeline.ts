@@ -23,11 +23,7 @@ import {
   gzAssetsAvailable,
 } from "./handAssets";
 import { shouldDetect } from "./handRate";
-import type {
-  HandTracker,
-  TrackerFactory,
-  TrackerResult,
-} from "./handTracker";
+import type { HandTracker, TrackerFactory, TrackerResult } from "./handTracker";
 import { createLandmarker, withTimeout } from "./landmarker";
 import { perf } from "./perf/recorder";
 
@@ -450,7 +446,8 @@ export class HandCameraPipeline {
       this.bmpInFlight = true;
       let bmp: ImageBitmap | null = null;
       const makeBitmap =
-        this.opts.createBitmapFn ?? ((v: HTMLVideoElement) => createImageBitmap(v));
+        this.opts.createBitmapFn ??
+        ((v: HTMLVideoElement) => createImageBitmap(v));
       void makeBitmap(video)
         .then((b) => {
           bmp = b;
@@ -482,7 +479,10 @@ export class HandCameraPipeline {
     };
     const inferT0 = performance.now();
     try {
-      res = this.landmarker!.detectForVideo(video, now) as unknown as typeof res;
+      res = this.landmarker!.detectForVideo(
+        video,
+        now,
+      ) as unknown as typeof res;
     } catch {
       return;
     }

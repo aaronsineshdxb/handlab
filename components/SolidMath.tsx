@@ -12,8 +12,15 @@ import type { ClipAxis, ShapeName, StudioMaterial } from "../lib/engine";
 import DrawerPanel from "./bits/DrawerPanel";
 import NetSvg, { hasUnfoldableNet } from "./NetSvg";
 
-function sliderTrackStyle(value: number, min: number, max: number): CSSProperties {
-  const pct = max > min ? Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100)) : 0;
+function sliderTrackStyle(
+  value: number,
+  min: number,
+  max: number,
+): CSSProperties {
+  const pct =
+    max > min
+      ? Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100))
+      : 0;
   return { "--pct": `${pct.toFixed(1)}%` } as CSSProperties;
 }
 
@@ -148,16 +155,22 @@ function SolidMath({
           <article className="sc-card">
             <span className="sc-card__label">Volume V</span>
             <b>—</b>
-            <code className="sub">No elementary formula — the tube follows a knotted centerline.</code>
+            <code className="sub">
+              No elementary formula — the tube follows a knotted centerline.
+            </code>
           </article>
           <article className="sc-card">
             <span className="sc-card__label">Surface area A</span>
             <b>—</b>
-            <code className="sub">Numerically integrated in CAD; not a classroom formula.</code>
+            <code className="sub">
+              Numerically integrated in CAD; not a classroom formula.
+            </code>
           </article>
           <article className="sc-card">
             <span className="sc-card__label">Topology</span>
-            <b>genus-1 <span>tube</span></b>
+            <b>
+              genus-1 <span>tube</span>
+            </b>
             <code>Mesh Euler χ = 0 (same family as the torus)</code>
           </article>
         </>
@@ -167,15 +180,35 @@ function SolidMath({
 
       {studio && (
         <>
-          <h3 id="solid-math-mesh-heading" className="solid-math__h">Mesh &amp; material</h3>
-          <div className="sc-chips" role="group" aria-labelledby="solid-math-mesh-heading">
-            <Chip on={wireframe} onClick={() => onWireframe(!wireframe)}>Wireframe</Chip>
-            <Chip on={matMode === "standard"} onClick={() => onMatMode("standard")}>Pastel</Chip>
-            <Chip on={matMode === "clay"} onClick={() => onMatMode("clay")}>Clay</Chip>
-            <Chip on={matMode === "flat"} onClick={() => onMatMode("flat")}>Flat</Chip>
+          <h3 id="solid-math-mesh-heading" className="solid-math__h">
+            Mesh &amp; material
+          </h3>
+          <div
+            className="sc-chips"
+            role="group"
+            aria-labelledby="solid-math-mesh-heading"
+          >
+            <Chip on={wireframe} onClick={() => onWireframe(!wireframe)}>
+              Wireframe
+            </Chip>
+            <Chip
+              on={matMode === "standard"}
+              onClick={() => onMatMode("standard")}
+            >
+              Pastel
+            </Chip>
+            <Chip on={matMode === "clay"} onClick={() => onMatMode("clay")}>
+              Clay
+            </Chip>
+            <Chip on={matMode === "flat"} onClick={() => onMatMode("flat")}>
+              Flat
+            </Chip>
           </div>
           <label className="sc-slider">
-            <span className="sc-slider__head"><span>Tessellation</span><b>Level {detail}</b></span>
+            <span className="sc-slider__head">
+              <span>Tessellation</span>
+              <b>Level {detail}</b>
+            </span>
             <input
               type="range"
               min={0}
@@ -189,8 +222,14 @@ function SolidMath({
             />
           </label>
 
-          <h3 id="solid-math-slice-heading" className="solid-math__h">Cross-section slice</h3>
-          <div className="sc-chips" role="group" aria-labelledby="solid-math-slice-heading">
+          <h3 id="solid-math-slice-heading" className="solid-math__h">
+            Cross-section slice
+          </h3>
+          <div
+            className="sc-chips"
+            role="group"
+            aria-labelledby="solid-math-slice-heading"
+          >
             {(["x", "y", "z"] as ClipAxis[]).map((ax) => (
               <Chip
                 key={String(ax)}
@@ -200,10 +239,15 @@ function SolidMath({
                 {String(ax).toUpperCase()}
               </Chip>
             ))}
-            <Chip on={!clipAxis} onClick={() => onClipAxis(null)}>Off</Chip>
+            <Chip on={!clipAxis} onClick={() => onClipAxis(null)}>
+              Off
+            </Chip>
           </div>
           <label className="sc-slider">
-            <span className="sc-slider__head"><span>Slice position</span><b>{clipPos.toFixed(2)}</b></span>
+            <span className="sc-slider__head">
+              <span>Slice position</span>
+              <b>{clipPos.toFixed(2)}</b>
+            </span>
             <input
               type="range"
               min={-2}
@@ -220,7 +264,8 @@ function SolidMath({
           </label>
           {is2D && (
             <p className="sc-note">
-              Software 3D (Rust/WASM) — drag empty space to orbit, scroll to zoom.
+              Software 3D (Rust/WASM) — drag empty space to orbit, scroll to
+              zoom.
             </p>
           )}
         </>
@@ -247,7 +292,10 @@ function SolidMath({
                   <NetSvg shape={id} unfold={unfold} />
                   {unfoldable && (
                     <label className="sc-slider">
-                      <span className="sc-slider__head"><span>Unfold</span><b>{Math.round(unfold * 100)}%</b></span>
+                      <span className="sc-slider__head">
+                        <span>Unfold</span>
+                        <b>{Math.round(unfold * 100)}%</b>
+                      </span>
                       <input
                         type="range"
                         min={0}
@@ -265,7 +313,9 @@ function SolidMath({
               ) : (
                 <div className="net-empty">
                   <b>Torus knot net</b>
-                  <span>Non-developable — no exact flat net for a knotted tube.</span>
+                  <span>
+                    Non-developable — no exact flat net for a knotted tube.
+                  </span>
                 </div>
               )}
             </div>
@@ -290,25 +340,40 @@ function MathCards({ id, dims }: { id: ShowcaseShapeId; dims: ShapeDims }) {
     <>
       <article className="sc-card sc-card--vol">
         <span className="sc-card__label">Volume V</span>
-        <b>{m.volume.toFixed(2)}&nbsp;<span>cm³</span></b>
+        <b>
+          {m.volume.toFixed(2)}&nbsp;<span>cm³</span>
+        </b>
         <code>{m.volumeSym}</code>
         <SubLine text={m.volumeSub} />
       </article>
       <article className="sc-card sc-card--area">
         <span className="sc-card__label">Surface area A</span>
-        <b>{m.area.toFixed(2)}&nbsp;<span>cm²</span></b>
+        <b>
+          {m.area.toFixed(2)}&nbsp;<span>cm²</span>
+        </b>
         <code>{m.areaSym}</code>
         <SubLine text={m.areaSub} />
       </article>
       <article className="sc-card sc-card--euler">
         <span className="sc-card__label">Faces · Edges · Vertices</span>
         {m.faces != null ? (
-          <b>{m.faces}&nbsp;<span>F</span> · {m.edges}&nbsp;<span>E</span> · {m.vertices}&nbsp;<span>V</span></b>
+          <b>
+            {m.faces}&nbsp;<span>F</span> · {m.edges}&nbsp;<span>E</span> ·{" "}
+            {m.vertices}&nbsp;<span>V</span>
+          </b>
         ) : (
-          <b>smooth <span>· no flat faces</span></b>
+          <b>
+            smooth <span>· no flat faces</span>
+          </b>
         )}
-        <code>{m.euler != null ? `V − E + F = ${m.vertices} − ${m.edges} + ${m.faces} = ${m.euler}` : (def.eulerNote ?? "V − E + F → Studio mesh χ")}</code>
-        {def.eulerNote && m.euler != null && <code className="sub">{def.eulerNote}</code>}
+        <code>
+          {m.euler != null
+            ? `V − E + F = ${m.vertices} − ${m.edges} + ${m.faces} = ${m.euler}`
+            : (def.eulerNote ?? "V − E + F → Studio mesh χ")}
+        </code>
+        {def.eulerNote && m.euler != null && (
+          <code className="sub">{def.eulerNote}</code>
+        )}
       </article>
     </>
   );

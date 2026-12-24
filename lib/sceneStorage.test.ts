@@ -74,10 +74,9 @@ describe("isValidSceneData", () => {
       ),
     ).toBe(true);
     expect(
-      isValidSceneData(
-        makeScene({ chains: [[]] }),
-        { isValidShape: isKnownShape },
-      ),
+      isValidSceneData(makeScene({ chains: [[]] }), {
+        isValidShape: isKnownShape,
+      }),
     ).toBe(true);
   });
 
@@ -113,39 +112,63 @@ describe("isValidSceneData", () => {
 
     expect(
       isValidSceneData(
-        { version: 1, objects: Array.from({ length: 500 }, () => obj), chains: [] },
+        {
+          version: 1,
+          objects: Array.from({ length: 500 }, () => obj),
+          chains: [],
+        },
         { isValidShape: isKnownShape },
       ),
     ).toBe(true);
     expect(
       isValidSceneData(
-        { version: 1, objects: Array.from({ length: 501 }, () => obj), chains: [] },
+        {
+          version: 1,
+          objects: Array.from({ length: 501 }, () => obj),
+          chains: [],
+        },
         { isValidShape: isKnownShape },
       ),
     ).toBe(false);
 
     expect(
       isValidSceneData(
-        { version: 1, objects: [], chains: Array.from({ length: 100 }, () => [pt]) },
+        {
+          version: 1,
+          objects: [],
+          chains: Array.from({ length: 100 }, () => [pt]),
+        },
         { isValidShape: isKnownShape },
       ),
     ).toBe(true);
     expect(
       isValidSceneData(
-        { version: 1, objects: [], chains: Array.from({ length: 101 }, () => [pt]) },
+        {
+          version: 1,
+          objects: [],
+          chains: Array.from({ length: 101 }, () => [pt]),
+        },
         { isValidShape: isKnownShape },
       ),
     ).toBe(false);
 
     expect(
       isValidSceneData(
-        { version: 1, objects: [], chains: [Array.from({ length: 200 }, () => pt)] },
+        {
+          version: 1,
+          objects: [],
+          chains: [Array.from({ length: 200 }, () => pt)],
+        },
         { isValidShape: isKnownShape },
       ),
     ).toBe(true);
     expect(
       isValidSceneData(
-        { version: 1, objects: [], chains: [Array.from({ length: 201 }, () => pt)] },
+        {
+          version: 1,
+          objects: [],
+          chains: [Array.from({ length: 201 }, () => pt)],
+        },
         { isValidShape: isKnownShape },
       ),
     ).toBe(false);
@@ -172,9 +195,9 @@ describe("isValidSceneData", () => {
       objects: [makeObject({ c: 0xffffff })],
     });
 
-    expect(
-      isValidSceneData(nonHexScene, { isValidShape: isKnownShape }),
-    ).toBe(false);
+    expect(isValidSceneData(nonHexScene, { isValidShape: isKnownShape })).toBe(
+      false,
+    );
     expect(
       isValidSceneData(shortHexScene, { isValidShape: isKnownShape }),
     ).toBe(false);
@@ -210,12 +233,12 @@ describe("isValidSceneData", () => {
     });
 
     // Default (validateScale: false) ignores o.k
-    expect(
-      isValidSceneData(invalidScale, { isValidShape: isKnownShape }),
-    ).toBe(true);
-    expect(
-      isValidSceneData(nullScale, { isValidShape: isKnownShape }),
-    ).toBe(true);
+    expect(isValidSceneData(invalidScale, { isValidShape: isKnownShape })).toBe(
+      true,
+    );
+    expect(isValidSceneData(nullScale, { isValidShape: isKnownShape })).toBe(
+      true,
+    );
 
     // validateScale: true accepts omitted or valid k, rejects invalid k
     expect(

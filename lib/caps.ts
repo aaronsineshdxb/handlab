@@ -41,7 +41,9 @@ export function isIPadOS(): boolean {
     userAgent?: string;
   };
   const platform = nav.platform ?? "";
-  const ua = nav.userAgent ?? (typeof navigator.userAgent === "string" ? navigator.userAgent : "");
+  const ua =
+    nav.userAgent ??
+    (typeof navigator.userAgent === "string" ? navigator.userAgent : "");
   if (/iPad/i.test(platform) || /iPad/i.test(ua)) return true;
   // iPadOS 13+ masquerades as MacIntel — desktop Macs rarely have touch.
   if (platform === "MacIntel" && (nav.maxTouchPoints ?? 0) > 1) return true;

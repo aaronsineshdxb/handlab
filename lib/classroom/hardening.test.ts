@@ -1,7 +1,9 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { POST as hostPost } from "../../app/api/class/host/route";
+import { POST as joinPost } from "../../app/api/class/join/route";
 import { joinSession, hostSession, loadSession, recordProgress } from "./store";
 import { MAX_HINTS, MAX_PROGRESS_STEP } from "./types";
 import { MAX_SMALL_BODY_BYTES, readSmallBody } from "./http";
@@ -11,14 +13,20 @@ const unreachable = (): never => {
 };
 
 const originalEnv = process.env.HANDLAB_CLASSROOM_DIR;
+const originalHostSecret = process.env.HANDLAB_HOST_SECRET;
 
 beforeEach(() => {
-  process.env.HANDLAB_CLASSROOM_DIR = mkdtempSync(join(tmpdir(), "handlab-harden-"));
+  process.env.HANDLAB_CLASSROOM_DIR = mkdtempSync(
+    join(tmpdir(), "handlab-harden-"),
+  );
+  process.env.HANDLAB_HOST_SECRET = "test-teacher-secret";
 });
 
 afterEach(() => {
   if (originalEnv === undefined) delete process.env.HANDLAB_CLASSROOM_DIR;
   else process.env.HANDLAB_CLASSROOM_DIR = originalEnv;
+  if (originalHostSecret === undefined) delete process.env.HANDLAB_HOST_SECRET;
+  else process.env.HANDLAB_HOST_SECRET = originalHostSecret;
 });
 
 describe("progress uploads are stored bounded", () => {
@@ -51,17 +59,21 @@ describe("progress uploads are stored bounded", () => {
     expect("junk" in entry).toBe(false);
 
     // …and a huge hint count lands on the ceiling, not on the roster.
-    expect(recordProgress(hosted.code, "abcd1234abcd", {
-      lessonId: "class-lesson",
-      stepIdx: 0,
-      done: false,
-      score: 0,
-      updatedAt: 1,
-      hintsUsed: 1e9,
-    }).ok).toBe(true);
+    expect(
+      recordProgress(hosted.code, "abcd1234abcd", {
+        lessonId: "class-lesson",
+        stepIdx: 0,
+        done: false,
+        score: 0,
+        updatedAt: 1,
+        hintsUsed: 1e9,
+      }).ok,
+    ).toBe(true);
     const after = loadSession(hosted.code);
     if (!after) return unreachable();
-    expect(after.students["abcd1234abcd"]!.progress["class-lesson"]!.hintsUsed).toBe(MAX_HINTS);
+    expect(
+      after.students["abcd1234abcd"]!.progress["class-lesson"]!.hintsUsed,
+    ).toBe(MAX_HINTS);
   });
 });
 
@@ -75,7 +87,9 @@ describe("small classroom bodies are capped before parsing", () => {
   });
 
   it("refuses a chunked body over the cap (no content-length to check)", async () => {
-    const payload = new TextEncoder().encode("x".repeat(MAX_SMALL_BODY_BYTES + 1));
+    const payload = new TextEncoder().encode(
+      "x".repeat(MAX_SMALL_BODY_BYTES + 1),
+    );
     // A stream body has no content-length up front, like a chunked request.
     const req = new Request(url, {
       method: "POST",
@@ -106,6 +120,342 @@ describe("small classroom bodies are capped before parsing", () => {
     expect(await readSmallBody(notJson)).toEqual({
       error: "body must be JSON",
       status: 400,
+    });
+  });
+});
+
+describe("POST /api/class/host hardening", () => {
+  const hostUrl = "http://127.0.0.1:3000/api/class/host";
+  let ipCounter = 1;
+
+  function makeHostRequest(
+    headers: Record<string, string>,
+    body = '{"lesson":null}',
+  ): Request {
+    const merged: Record<string, string> = {
+      "content-type": "application/json",
+      "x-forwarded-for": `198.51.100.${ipCounter++}`,
+      ...headers,
+    };
+    return new Request(hostUrl, {
+      method: "POST",
+      headers: merged,
+      body,
+    });
+  }
+
+  function sessionFileCount(): number {
+    const dir = process.env.HANDLAB_CLASSROOM_DIR!;
+    return readdirSync(dir).filter((f) => f.endsWith(".json")).length;
+  }
+
+  it("rejects requests missing Origin and Sec-Fetch-Site headers", async () => {
+    const req = makeHostRequest({
+      host: "127.0.0.1:3000",
+      "x-host-secret": "test-teacher-secret",
+    });
+    const res = await hostPost(req);
+    expect(res.status).toBe(403);
+    expect(sessionFileCount()).toBe(0);
+  });
+
+  it("rejects requests missing Host header or with cross-origin headers", async () => {
+    const noHost = makeHostRequest({
+      "sec-fetch-site": "same-origin",
+      "x-host-secret": "test-teacher-secret",
+    });
+    expect((await hostPost(noHost)).status).toBe(403);
+
+    const crossOrigin = makeHostRequest({
+      host: "127.0.0.1:3000",
+      origin: "http://evil.example",
+      "x-host-secret": "test-teacher-secret",
+    });
+    expect((await hostPost(crossOrigin)).status).toBe(403);
+
+    const crossSite = makeHostRequest({
+      host: "127.0.0.1:3000",
+      origin: "http://127.0.0.1:3000",
+      "sec-fetch-site": "cross-site",
+      "x-host-secret": "test-teacher-secret",
+    });
+    expect((await hostPost(crossSite)).status).toBe(403);
+
+    const fetchSiteNone = makeHostRequest({
+      host: "127.0.0.1:3000",
+      "sec-fetch-site": "none",
+      "x-host-secret": "test-teacher-secret",
+    });
+    expect((await hostPost(fetchSiteNone)).status).toBe(403);
+    expect(sessionFileCount()).toBe(0);
+  });
+
+  it("rejects same-origin requests missing x-host-secret", async () => {
+    const req = makeHostRequest({
+      host: "127.0.0.1:3000",
+      origin: "http://127.0.0.1:3000",
+      "sec-fetch-site": "same-origin",
+    });
+    const res = await hostPost(req);
+    expect(res.status).toBe(401);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).toContain("HANDLAB_HOST_SECRET");
+    expect(sessionFileCount()).toBe(0);
+  });
+
+  it("rejects same-origin requests with a wrong or mismatched-length x-host-secret", async () => {
+    const wrongSameLen = makeHostRequest({
+      host: "127.0.0.1:3000",
+      origin: "http://127.0.0.1:3000",
+      "x-host-secret": "test-teacher-secreX",
+    });
+    expect((await hostPost(wrongSameLen)).status).toBe(401);
+
+    const wrongDiffLen = makeHostRequest({
+      host: "127.0.0.1:3000",
+      origin: "http://127.0.0.1:3000",
+      "x-host-secret": "short",
+    });
+    const res = await hostPost(wrongDiffLen);
+    expect(res.status).toBe(401);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).toContain("HANDLAB_HOST_SECRET");
+    expect(sessionFileCount()).toBe(0);
+  });
+
+  it("accepts valid same-origin requests (including LAN IP and Sec-Fetch-Site) with correct secret", async () => {
+    const byOrigin = makeHostRequest({
+      host: "192.168.1.42:3000",
+      origin: "http://192.168.1.42:3000",
+      "x-host-secret": "test-teacher-secret",
+    });
+    const res1 = await hostPost(byOrigin);
+    expect(res1.status).toBe(201);
+    const data1 = (await res1.json()) as { code: string; token: string };
+    expect(data1.code).toHaveLength(5);
+    expect(data1.token.length).toBeGreaterThan(0);
+
+    const byFetchSite = makeHostRequest({
+      host: "127.0.0.1:3000",
+      "sec-fetch-site": "same-origin",
+      "x-host-secret": "test-teacher-secret",
+    });
+    const res2 = await hostPost(byFetchSite);
+    expect(res2.status).toBe(201);
+    expect(sessionFileCount()).toBe(2);
+  });
+
+  it("rate-limits repeated host requests from the same client IP", async () => {
+    const ip = "203.0.113.77";
+    for (let i = 0; i < 10; i++) {
+      const req = new Request(hostUrl, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          host: "127.0.0.1:3000",
+          origin: "http://127.0.0.1:3000",
+          "x-forwarded-for": ip,
+          "x-host-secret": "wrong",
+        },
+        body: '{"lesson":null}',
+      });
+      expect((await hostPost(req)).status).toBe(401);
+    }
+
+    const throttled = new Request(hostUrl, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        host: "127.0.0.1:3000",
+        origin: "http://127.0.0.1:3000",
+        "x-forwarded-for": ip,
+        "x-host-secret": "test-teacher-secret",
+      },
+      body: '{"lesson":null}',
+    });
+    const res = await hostPost(throttled);
+    expect(res.status).toBe(429);
+    expect(Number(res.headers.get("retry-after"))).toBeGreaterThanOrEqual(1);
+    expect(sessionFileCount()).toBe(0);
+  });
+
+  it("generates and logs a per-process startup secret once when HANDLAB_HOST_SECRET is unset", async () => {
+    delete process.env.HANDLAB_HOST_SECRET;
+    const g = globalThis as Record<symbol, string | undefined>;
+    delete g[Symbol.for("handlab.hostSecret")];
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    try {
+      const badReq = makeHostRequest({
+        host: "127.0.0.1:3000",
+        origin: "http://127.0.0.1:3000",
+        "x-host-secret": "not-the-generated-secret",
+      });
+      expect((await hostPost(badReq)).status).toBe(401);
+      expect(logSpy).toHaveBeenCalledTimes(1);
+
+      const loggedLine = String(logSpy.mock.calls[0]?.[0] ?? "");
+      const generatedSecret = loggedLine.split(": ").pop()?.trim() ?? "";
+      expect(generatedSecret.length).toBeGreaterThanOrEqual(16);
+
+      const goodReq = makeHostRequest({
+        host: "127.0.0.1:3000",
+        origin: "http://127.0.0.1:3000",
+        "x-host-secret": generatedSecret,
+      });
+      expect((await hostPost(goodReq)).status).toBe(201);
+      // Printed only once across subsequent requests.
+      expect(logSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      logSpy.mockRestore();
+    }
+  });
+});
+
+describe("hosted lessons strip unknown fields before persistence and join", () => {
+  it("strips extra keys from hosted lesson files and join responses while preserving optional fields", async () => {
+    const dir = process.env.HANDLAB_CLASSROOM_DIR!;
+    const hostReq = new Request("http://127.0.0.1:3000/api/class/host", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        host: "127.0.0.1:3000",
+        origin: "http://127.0.0.1:3000",
+        "sec-fetch-site": "same-origin",
+        "x-host-secret": "test-teacher-secret",
+      },
+      body: JSON.stringify({
+        lesson: {
+          id: "inert-verify",
+          title: "Inert {{n}}",
+          level: "intro",
+          domain: "geometry",
+          topic: "shapes",
+          extraMarker: "inert-test",
+          vars: {
+            n: {
+              min: 1,
+              max: 3,
+              step: 1,
+              decimals: 0,
+              varMarker: "inert-test",
+            },
+          },
+          objectives: ["Check {{n}}"],
+          steps: [
+            {
+              id: "s1",
+              title: "S1",
+              prompt: "Place {{n}} cube.",
+              level: "intro",
+              hint: "Use a cube.",
+              stepMarker: "inert-test",
+              solution: {
+                version: 1,
+                sceneMarker: "inert-test",
+                objects: [
+                  {
+                    s: "cube",
+                    c: "#0D9488",
+                    p: [0, 0, 0],
+                    r: [0, 0, 0],
+                    k: [1, 1, 1],
+                    objMarker: "inert-test",
+                  },
+                ],
+                chains: [],
+              },
+              checks: [
+                {
+                  kind: "place-count",
+                  shape: "cube",
+                  count: "{{n}}",
+                  checkMarker: "inert-test",
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    });
+
+    const hostRes = await hostPost(hostReq);
+    expect(hostRes.status).toBe(201);
+    const hosted = (await hostRes.json()) as { code: string; token: string };
+
+    const sessionRaw = readFileSync(join(dir, `${hosted.code}.json`), "utf8");
+    const lessonRaw = readFileSync(
+      join(dir, `${hosted.code}.lesson.json`),
+      "utf8",
+    );
+    for (const marker of [
+      "extraMarker",
+      "varMarker",
+      "stepMarker",
+      "sceneMarker",
+      "objMarker",
+      "checkMarker",
+    ]) {
+      expect(sessionRaw).not.toContain(marker);
+      expect(lessonRaw).not.toContain(marker);
+    }
+
+    const joinReq = new Request("http://127.0.0.1:3000/api/class/join", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        code: hosted.code,
+        studentId: "abcd1234abcd",
+        name: "Ada",
+      }),
+    });
+    const joinRes = await joinPost(joinReq);
+    expect(joinRes.status).toBe(200);
+    const joined = (await joinRes.json()) as {
+      lesson: Record<string, unknown>;
+    };
+    const joinedRaw = JSON.stringify(joined.lesson);
+    for (const marker of [
+      "extraMarker",
+      "varMarker",
+      "stepMarker",
+      "sceneMarker",
+      "objMarker",
+      "checkMarker",
+    ]) {
+      expect(joinedRaw).not.toContain(marker);
+    }
+    expect(joined.lesson).toEqual({
+      id: "inert-verify",
+      title: "Inert {{n}}",
+      level: "intro",
+      domain: "geometry",
+      topic: "shapes",
+      vars: { n: { min: 1, max: 3, step: 1, decimals: 0 } },
+      objectives: ["Check {{n}}"],
+      steps: [
+        {
+          id: "s1",
+          title: "S1",
+          prompt: "Place {{n}} cube.",
+          level: "intro",
+          hint: "Use a cube.",
+          solution: {
+            version: 1,
+            objects: [
+              {
+                s: "cube",
+                c: "#0D9488",
+                p: [0, 0, 0],
+                r: [0, 0, 0],
+                k: [1, 1, 1],
+              },
+            ],
+            chains: [],
+          },
+          checks: [{ kind: "place-count", shape: "cube", count: "{{n}}" }],
+        },
+      ],
     });
   });
 });
