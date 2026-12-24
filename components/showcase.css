@@ -670,7 +670,7 @@
   flex-shrink: 0;
 }
 .solid-math__close {
-  border: 1px solid var(--color-rule);
+  border: 1px solid var(--color-control-border);
   background: var(--color-paper-2);
   color: var(--color-ink-2);
   border-radius: 50%;
@@ -1258,7 +1258,8 @@
   .sc-drawer__head button,
   .sc-shape,
   .sc-chip,
-  .class-card__input {
+  .class-card__input,
+  .solid-math__close {
     border-color: ButtonBorder;
   }
   .sc-mode.seg .seg__thumb {

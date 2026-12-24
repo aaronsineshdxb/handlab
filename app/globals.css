@@ -739,7 +739,7 @@ h1, h2, h3, .brand h1, .nf-code {
   margin-top: 10px;
   padding: 7px 9px;
   border-radius: 8px;
-  background: rgba(31, 122, 76, 0.14);
+  background: rgba(24, 107, 65, 0.14);
   background: color-mix(in oklch, var(--color-good) 14%, transparent);
   color: var(--color-good);
 }
@@ -1225,7 +1225,7 @@ h1, h2, h3, .brand h1, .nf-code {
   min-height: 34px;
   padding: 6px 10px;
   border-radius: var(--radius-input, 8px);
-  border: 1px solid var(--color-rule);
+  border: 1px solid var(--color-control-border);
   background: var(--color-paper-2);
   color: var(--color-ink);
   font-family: inherit;
@@ -1253,7 +1253,7 @@ h1, h2, h3, .brand h1, .nf-code {
   color: var(--color-paper);
 }
 .scene-ctrl__btn--danger {
-  color: var(--color-danger, #c62828);
+  color: var(--color-bad);
 }
 .scene-ctrl__btn:disabled {
   opacity: 0.45;
@@ -1289,7 +1289,7 @@ h1, h2, h3, .brand h1, .nf-code {
   min-height: 34px;
   padding: 6px 8px;
   border-radius: var(--radius-input, 8px);
-  border: 1px solid var(--color-rule);
+  border: 1px solid var(--color-control-border);
   background: var(--color-paper-2);
   color: var(--color-ink);
   font-family: inherit;
@@ -1408,7 +1408,9 @@ h1, h2, h3, .brand h1, .nf-code {
   .shape-btn,
   .btn.ghost,
   .domain-btn,
-  .vr-back-link {
+  .vr-back-link,
+  .scene-ctrl__btn,
+  .scene-ctrl__obj {
     border-color: ButtonBorder;
   }
   .hint .hint-close {
