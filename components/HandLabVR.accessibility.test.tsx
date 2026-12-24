@@ -1,5 +1,45 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+vi.mock("../lib/vr-engine", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../lib/vr-engine")>();
+  class MockVRHandLabEngine {
+    dispose = vi.fn();
+    enterVR = vi.fn();
+    exitVR = vi.fn();
+    setShape = vi.fn();
+    setColor = vi.fn();
+    setLineMode = vi.fn();
+    dropLinePointAtCursor = vi.fn();
+    finishLine = vi.fn();
+    clearLines = vi.fn();
+    placeCurrentShape = vi.fn();
+    undo = vi.fn();
+    clearAll = vi.fn();
+    selectObjectByIndex = vi.fn();
+    cycleSelection = vi.fn();
+    nudgeSelectedOrCursor = vi.fn();
+    deleteSelected = vi.fn();
+    orbitCameraBy = vi.fn();
+    zoomCameraBy = vi.fn();
+    resetCameraView = vi.fn();
+    saveToStorage = vi.fn();
+    loadFromStorage = vi.fn();
+    exportScene = vi.fn(() => ({ objects: [], chains: [] }));
+    importSceneJson = vi.fn(() => true);
+    toggleGrid = vi.fn();
+  }
+  return {
+    ...actual,
+    VRHandLabEngine: MockVRHandLabEngine,
+  };
+});
+
 import HandLabVR from "./HandLabVR";
 
 function elementById(markup: string, id: string): string {
@@ -47,6 +87,130 @@ describe("HandLabVR accessibility", () => {
     const toolbar = elementById(markup, "vr-toolbar");
     expect(toolbar.startsWith("<aside")).toBe(true);
     expect(toolbar).toContain('aria-label="VR palette"');
+    expect(toolbar).toContain('tabindex="-1"');
     expect(markup).toContain('<h3 class="accent-title">Color scheme</h3>');
+  });
+});
+
+describe("HandLabVR mobile drawer focus and Escape handling", () => {
+  let host: HTMLDivElement | null = null;
+  let root: Root | null = null;
+
+  function mockViewport(width: number): void {
+    Object.defineProperty(window, "innerWidth", { value: width, configurable: true });
+    Object.defineProperty(window, "matchMedia", {
+      writable: true,
+      configurable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: query.includes("max-width: 720px") ? width <= 720 : false,
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+  }
+
+  beforeEach(() => {
+    mockViewport(390);
+  });
+
+  afterEach(() => {
+    if (root) {
+      act(() => root!.unmount());
+      root = null;
+    }
+    host?.remove();
+    host = null;
+  });
+
+  async function mountVr(): Promise<HTMLDivElement> {
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => {
+      root!.render(<HandLabVR />);
+      await Promise.resolve();
+    });
+    return host;
+  }
+
+  it("moves focus into #vr-toolbar and #vr-controls-hint on mobile and restores focus on Escape", async () => {
+    mockViewport(720);
+    const container = await mountVr();
+
+    const toolsToggle = container.querySelector<HTMLButtonElement>(".vr-tools-toggle");
+    const hintToggle = container.querySelector<HTMLButtonElement>(".vr-hint-toggle");
+    const toolbar = container.querySelector<HTMLElement>("#vr-toolbar");
+    const hint = container.querySelector<HTMLElement>("#vr-controls-hint");
+
+    expect(toolsToggle).not.toBeNull();
+    expect(hintToggle).not.toBeNull();
+    expect(toolbar).not.toBeNull();
+    expect(hint).not.toBeNull();
+
+    // Open Tools drawer -> focus moves into #vr-toolbar.
+    await act(async () => {
+      toolsToggle!.click();
+      await Promise.resolve();
+    });
+    expect(toolsToggle!.getAttribute("aria-expanded")).toBe("true");
+    expect(toolbar!.classList.contains("is-mobile-hidden")).toBe(false);
+    expect(toolbar!.contains(document.activeElement)).toBe(true);
+
+    // Escape closes #vr-toolbar and restores focus to .vr-tools-toggle.
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(toolsToggle!.getAttribute("aria-expanded")).toBe("false");
+    expect(toolbar!.classList.contains("is-mobile-hidden")).toBe(true);
+    expect(document.activeElement).toBe(toolsToggle);
+
+    // Open VR controls drawer -> focus moves into #vr-controls-hint.
+    await act(async () => {
+      hintToggle!.click();
+      await Promise.resolve();
+    });
+    expect(hintToggle!.getAttribute("aria-expanded")).toBe("true");
+    expect(hint!.classList.contains("is-mobile-hidden")).toBe(false);
+    expect(hint!.contains(document.activeElement)).toBe(true);
+
+    // Escape closes #vr-controls-hint and restores focus to .vr-hint-toggle.
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(hintToggle!.getAttribute("aria-expanded")).toBe("false");
+    expect(hint!.classList.contains("is-mobile-hidden")).toBe(true);
+    expect(document.activeElement).toBe(hintToggle);
+  });
+
+  it("does not steal focus on initial desktop load or handle Escape for persistent desktop sidebars", async () => {
+    mockViewport(1280);
+    const container = await mountVr();
+
+    const toolbar = container.querySelector<HTMLElement>("#vr-toolbar");
+    const hint = container.querySelector<HTMLElement>("#vr-controls-hint");
+    const canvas = container.querySelector<HTMLCanvasElement>("#scene");
+
+    expect(toolbar!.contains(document.activeElement)).toBe(false);
+    expect(hint!.contains(document.activeElement)).toBe(false);
+
+    canvas!.focus();
+    expect(document.activeElement).toBe(canvas);
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(document.activeElement).toBe(canvas);
   });
 });

@@ -9,6 +9,7 @@ import {
 } from "../lib/vr-engine";
 import { isVRSupported, supportHint, xrApiPresent } from "../lib/xr/session";
 import { clearToast, showToast as showToastEl } from "../lib/toast";
+import { useFocusPanel } from "../lib/useFocusPanel";
 import Magnet from "./bits/Magnet";
 import ColorWell from "./bits/ColorWell";
 import ThemeToggle from "./bits/ThemeToggle";
@@ -36,11 +37,20 @@ const initial: VrUiState = {
   objects: [],
 };
 
+function matchesMobileVrViewport(): boolean {
+  if (typeof window === "undefined") return false;
+  if (typeof window.matchMedia === "function") {
+    return window.matchMedia("(max-width: 720px)").matches;
+  }
+  return window.innerWidth <= 720;
+}
+
 export default function HandLabVR() {
   const [ui, setUi] = useState<VrUiState>(initial);
   const [fatal, setFatal] = useState<string | null>(null);
   const [supported, setSupported] = useState<boolean | null>(null);
   const [entering, setEntering] = useState(false);
+  const [isMobileViewport, setIsMobileViewport] = useState(matchesMobileVrViewport);
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
   const [mobileHintOpen, setMobileHintOpen] = useState(false);
   const [sceneControlsOpen, setSceneControlsOpen] = useState(false);
@@ -48,6 +58,10 @@ export default function HandLabVR() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const toastRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const toolbarRef = useRef<HTMLElement>(null);
+  const hintRef = useRef<HTMLElement>(null);
+  const toolsToggleRef = useRef<HTMLButtonElement>(null);
+  const hintToggleRef = useRef<HTMLButtonElement>(null);
   const { announce } = useStatusAnnouncer();
   const prevXrRef = useRef<string | null>(null);
   const prevModeRef = useRef<string | null>(null);
@@ -57,6 +71,35 @@ export default function HandLabVR() {
   const showToast = (msg: string) => {
     showToastEl(toastRef.current, msg, 2600);
   };
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (typeof window.matchMedia === "function") {
+      const mq = window.matchMedia("(max-width: 720px)");
+      const sync = () => setIsMobileViewport(mq.matches);
+      sync();
+      mq.addEventListener("change", sync);
+      return () => mq.removeEventListener("change", sync);
+    }
+    const sync = () => setIsMobileViewport(window.innerWidth <= 720);
+    sync();
+    window.addEventListener("resize", sync);
+    return () => window.removeEventListener("resize", sync);
+  }, []);
+
+  useFocusPanel({
+    isOpen: isMobileViewport && mobileToolsOpen,
+    onClose: () => setMobileToolsOpen(false),
+    panelRef: toolbarRef,
+    returnFocusRef: toolsToggleRef,
+  });
+
+  useFocusPanel({
+    isOpen: isMobileViewport && mobileHintOpen,
+    onClose: () => setMobileHintOpen(false),
+    panelRef: hintRef,
+    returnFocusRef: hintToggleRef,
+  });
 
   useEffect(() => {
     if (!canvasRef.current || !toastRef.current) return;
@@ -267,7 +310,9 @@ export default function HandLabVR() {
 
       <div className="vr-hud-body">
       <aside
+        ref={toolbarRef}
         id="vr-toolbar"
+        tabIndex={-1}
         className={"toolbar" + (mobileToolsOpen ? "" : " is-mobile-hidden")}
         aria-label="VR palette"
       >
@@ -453,6 +498,7 @@ export default function HandLabVR() {
       </aside>
 
       <aside
+        ref={hintRef}
         id="vr-controls-hint"
         className={"hint vr-hint" + (mobileHintOpen ? "" : " is-mobile-hidden")}
         role="region"
@@ -477,6 +523,7 @@ export default function HandLabVR() {
 
       <div className="vr-bottom-bar">
       <button
+        ref={toolsToggleRef}
         type="button"
         className="btn ghost vr-tools-toggle"
         aria-expanded={mobileToolsOpen}
@@ -493,6 +540,7 @@ export default function HandLabVR() {
       </button>
 
       <button
+        ref={hintToggleRef}
         type="button"
         className="btn ghost vr-hint-toggle"
         aria-expanded={mobileHintOpen}

@@ -1,0 +1,120 @@
+// @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import TeacherPage from "./page";
+import type { ClassStateFetchResult } from "../../lib/classroom/client";
+import type { ClassState } from "../../lib/classroom/types";
+
+const clientMocks = vi.hoisted(() => ({
+  closeClass: vi.fn(),
+  fetchClassState: vi.fn<
+    (code: string, token: string, etag?: string | null) => Promise<ClassStateFetchResult>
+  >(),
+  hostClass: vi.fn(),
+}));
+
+vi.mock("../../lib/classroom/client", () => clientMocks);
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const HOSTING_KEY = "handlab.teacher.v1";
+
+const sampleState: ClassState = {
+  code: "4G4XD",
+  closed: false,
+  createdAt: 1700000000000,
+  lesson: { id: "shapes-101", title: "Shapes 101" },
+  students: [
+    {
+      id: "stu00000001",
+      name: "Maya Chen",
+      joinedAt: 1700000000000,
+      updatedAt: 1700000000000,
+      progress: {
+        "shapes-101": {
+          lessonId: "shapes-101",
+          stepIdx: 2,
+          done: false,
+          score: 0.88,
+          updatedAt: 1700000000000,
+          hintsUsed: 1,
+        },
+      },
+    },
+  ],
+};
+
+let container: HTMLElement | null = null;
+let root: Root | null = null;
+
+beforeEach(() => {
+  localStorage.clear();
+  clientMocks.closeClass.mockReset();
+  clientMocks.fetchClassState.mockReset();
+  clientMocks.hostClass.mockReset();
+});
+
+afterEach(() => {
+  act(() => {
+    root?.unmount();
+  });
+  root = null;
+  container?.remove();
+  container = null;
+});
+
+async function flushMicrotasks(): Promise<void> {
+  await Promise.resolve();
+  await Promise.resolve();
+}
+
+describe("TeacherPage roster keyboard scroll region accessibility", () => {
+  it("exposes .teacher-table-wrap as a focusable Student roster region while preserving semantic table markup", async () => {
+    localStorage.setItem(
+      HOSTING_KEY,
+      JSON.stringify({ code: "4G4XD", token: "tok-123" }),
+    );
+    clientMocks.fetchClassState.mockResolvedValue({
+      modified: true,
+      state: sampleState,
+      etag: '"etag-1"',
+    });
+
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root!.render(<TeacherPage />);
+      await flushMicrotasks();
+    });
+
+    const wrap = container.querySelector<HTMLDivElement>(".teacher-table-wrap");
+    expect(wrap).not.toBeNull();
+    expect(wrap?.getAttribute("tabindex")).toBe("0");
+    expect(wrap?.tabIndex).toBe(0);
+    expect(wrap?.getAttribute("role")).toBe("region");
+    expect(wrap?.getAttribute("aria-label")).toBe("Student roster");
+
+    const table = wrap?.querySelector("table.teacher-table");
+    expect(table).not.toBeNull();
+    expect(table?.querySelector("caption.sr-only")?.textContent).toBe("Student progress roster");
+
+    const colHeaders = Array.from(table?.querySelectorAll('thead th[scope="col"]') ?? []).map(
+      (th) => th.textContent,
+    );
+    expect(colHeaders).toEqual(["Student", "Step", "Score", "Hints", "Last seen"]);
+
+    const rowHeader = table?.querySelector('tbody th[scope="row"]');
+    expect(rowHeader?.textContent).toBe("Maya Chen");
+  });
+
+  it("defines a visible :focus-visible outline rule on .teacher-table-wrap for keyboard and forced-colors users", () => {
+    const css = readFileSync(resolve(__dirname, "teacher.css"), "utf8");
+    expect(css).toMatch(/\.teacher-table-wrap:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--color-focus\)/);
+    expect(css).toMatch(/\.teacher-table-wrap:focus-visible\s*\{[^}]*outline-offset:\s*2px/);
+  });
+});
