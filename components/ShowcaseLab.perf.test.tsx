@@ -210,7 +210,7 @@ describe("ShowcaseLab scene sync gating and callback stability", () => {
     expect(counts.getSceneObjects).toBe(0);
 
     const controlsBtn = container.querySelector(
-      'button[aria-label="Scene controller"]',
+      'button[aria-label="Control scene"]',
     ) as HTMLButtonElement | null;
     expect(controlsBtn).not.toBeNull();
 
@@ -314,7 +314,7 @@ describe("ShowcaseLab scene sync gating and callback stability", () => {
     const container = await mountLab();
 
     const controlsBtn = container.querySelector(
-      'button[aria-label="Scene controller"]',
+      'button[aria-label="Control scene"]',
     ) as HTMLButtonElement | null;
     expect(controlsBtn).not.toBeNull();
 

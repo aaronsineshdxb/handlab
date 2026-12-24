@@ -1351,7 +1351,7 @@ function UnifiedLab() {
             className={"sc-fab" + (drawer === "controls" ? " active" : "")}
             aria-expanded={drawer === "controls"}
             aria-controls={drawer === "controls" ? "sc-drawer-controls" : undefined}
-            aria-label="Scene controller"
+            aria-label="Control scene"
             title="Keyboard & single-pointer scene controller"
             onClick={() => toggleDrawer("controls")}
           >
@@ -1396,7 +1396,7 @@ function UnifiedLab() {
             className={"sc-fab" + (drawer === "settings" ? " active" : "")}
             aria-expanded={drawer === "settings"}
             aria-controls={drawer === "settings" ? "sc-drawer-settings" : undefined}
-            aria-label="Settings and scene"
+            aria-label="Scene and settings"
             title="Settings & scene"
             onClick={() => toggleDrawer("settings")}
           >
