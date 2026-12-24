@@ -239,16 +239,36 @@ export function deleteSession(code: unknown): boolean {
   return removedSession || removedLesson;
 }
 
+function unlinkIgnoringEnoent(path: string): boolean {
+  try {
+    unlinkSync(path);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException | null)?.code === "ENOENT";
+  }
+}
+
+interface ClosedSessionFile {
+  sessionPath: string;
+  lessonPath: string;
+  createdAt: number;
+}
+
 /**
- * Opportunistic TTL sweep; called before hosting a new class.
+ * Opportunistic TTL sweep and disk-cap enforcement; called before hosting a
+ * new class.
  *
- * Returns how many session files count against the host cap. Closed classes
- * keep their records for the teacher and do not count — otherwise a handful
- * of finished classes would lock the teacher out of hosting for the whole
- * TTL. Everything else still counts: a live class occupies the disk, and so
- * does a file that is not a valid session (junk or a torn write).
+ * Returns how many non-evictable session files count against the host cap
+ * (live sessions plus invalid or unreadable `.json` files). Closed classes do
+ * not lock the teacher out of hosting, but total session files on disk are
+ * still capped at `MAX_SESSIONS`: when `occupying < MAX_SESSIONS` and
+ * `occupying + closedSessions.length` exceeds the target ceiling, the oldest
+ * closed sessions (by `createdAt` ascending) are evicted first.
  */
-export function pruneExpired(now: number = Date.now()): number {
+export function pruneExpired(
+  now: number = Date.now(),
+  options: { reserveSlot?: boolean } = {},
+): number {
   let dir: string;
   try {
     dir = classDir();
@@ -262,17 +282,29 @@ export function pruneExpired(now: number = Date.now()): number {
     return 0;
   }
   let occupying = 0;
+  const closedSessions: ClosedSessionFile[] = [];
   for (const entry of entries) {
     if (!entry.endsWith(".json") || entry.endsWith(LESSON_FILE_SUFFIX)) continue;
+    const filePath = join(dir, entry);
+    const code = entry.slice(0, -".json".length);
+    const siblingLessonPath = join(dir, `${code}${LESSON_FILE_SUFFIX}`);
     try {
-      const raw = readFileSync(join(dir, entry), "utf8");
+      const raw = readFileSync(filePath, "utf8");
       const parsed: unknown = JSON.parse(raw);
       if (isSession(parsed)) {
         if (now - parsed.createdAt > CLASS_TTL_MS) {
-          unlinkSync(join(dir, entry));
-          const code = entry.slice(0, -".json".length);
-          unlinkIfExists(join(dir, `${code}${LESSON_FILE_SUFFIX}`));
-        } else if (!parsed.closed) {
+          if (unlinkIgnoringEnoent(filePath)) {
+            unlinkIfExists(siblingLessonPath);
+          } else {
+            occupying++;
+          }
+        } else if (parsed.closed) {
+          closedSessions.push({
+            sessionPath: filePath,
+            lessonPath: siblingLessonPath,
+            createdAt: parsed.createdAt,
+          });
+        } else {
           occupying++;
         }
         continue;
@@ -280,8 +312,28 @@ export function pruneExpired(now: number = Date.now()): number {
       // Not a valid session (junk or a torn write): it still occupies disk,
       // so it counts toward the cap.
       occupying++;
-    } catch {
-      /* unreadable file — leave it */
+    } catch (err) {
+      // If another request deleted the file concurrently, it no longer
+      // occupies disk. Otherwise (corrupt JSON, unreadable file), count it
+      // toward the cap so malformed files cannot bypass MAX_SESSIONS.
+      if ((err as NodeJS.ErrnoException | null)?.code !== "ENOENT") {
+        occupying++;
+      }
+    }
+  }
+  const maxTotal = options.reserveSlot ? MAX_SESSIONS - 1 : MAX_SESSIONS;
+  if (occupying < MAX_SESSIONS && occupying + closedSessions.length > maxTotal) {
+    closedSessions.sort(
+      (a, b) =>
+        a.createdAt - b.createdAt || a.sessionPath.localeCompare(b.sessionPath),
+    );
+    let remainingClosed = closedSessions.length;
+    for (const closed of closedSessions) {
+      if (occupying + remainingClosed <= maxTotal) break;
+      if (unlinkIgnoringEnoent(closed.sessionPath)) {
+        unlinkIfExists(closed.lessonPath);
+        remainingClosed--;
+      }
     }
   }
   return occupying;
@@ -291,9 +343,9 @@ export function hostSession(
   lesson: Lesson | null,
   rng: () => number = Math.random,
 ): { code: string; token: string } | { error: string } {
-  // Closed classes keep their records for the teacher and do not count
-  // toward the cap; everything else on disk does.
-  const liveSessions = pruneExpired();
+  // Evict expired sessions and oldest closed sessions so total files on disk
+  // stay strictly below MAX_SESSIONS before writing the new session file.
+  const liveSessions = pruneExpired(Date.now(), { reserveSlot: true });
   const dir = classDir();
   try {
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
@@ -572,6 +624,10 @@ export function closeSession(code: unknown, token: unknown): CloseResult {
     return { ok: false, status: 404, error: "class not found" };
   }
   session.closed = true;
+  if ("lesson" in session) {
+    session.lessonMeta = getLessonMeta(session);
+    delete session.lesson;
+  }
   if (!saveSession(session)) {
     return { ok: false, status: 500, error: "classroom storage unavailable" };
   }
