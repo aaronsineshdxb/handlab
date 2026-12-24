@@ -6,15 +6,19 @@ import { POST } from "./route";
 
 let dir: string;
 const originalEnv = process.env.HANDLAB_CLASSROOM_DIR;
+const originalHostSecret = process.env.HANDLAB_HOST_SECRET;
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "handlab-host-route-"));
   process.env.HANDLAB_CLASSROOM_DIR = dir;
+  process.env.HANDLAB_HOST_SECRET = "test-host-secret";
 });
 
 afterEach(() => {
   if (originalEnv === undefined) delete process.env.HANDLAB_CLASSROOM_DIR;
   else process.env.HANDLAB_CLASSROOM_DIR = originalEnv;
+  if (originalHostSecret === undefined) delete process.env.HANDLAB_HOST_SECRET;
+  else process.env.HANDLAB_HOST_SECRET = originalHostSecret;
 });
 
 function makeHostReq(lesson: unknown): Request {
@@ -22,7 +26,9 @@ function makeHostReq(lesson: unknown): Request {
     method: "POST",
     headers: {
       "content-type": "application/json",
+      host: "localhost",
       "sec-fetch-site": "same-origin",
+      "x-host-secret": "test-host-secret",
     },
     body: JSON.stringify({ lesson }),
   });

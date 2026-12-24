@@ -181,12 +181,13 @@ export default function TeacherPage() {
       return;
     }
     try {
-      const { isLesson } = await import("../../lib/lessons/validation");
-      if (!isLesson(parsed)) {
+      const { sanitizeLesson } = await import("../../lib/lessons/validation");
+      const sanitized = sanitizeLesson(parsed);
+      if (!sanitized) {
         setError("lesson JSON failed validation");
         return;
       }
-      setImportedLesson(parsed);
+      setImportedLesson(sanitized);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "could not validate lesson");

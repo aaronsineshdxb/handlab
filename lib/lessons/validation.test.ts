@@ -9,6 +9,7 @@ import {
   MAX_OBJECTIVES,
   MAX_QUIZ_OPTIONS,
   MAX_STEPS,
+  sanitizeLesson,
 } from "./validation";
 
 const lesson: Lesson = {
@@ -293,5 +294,147 @@ describe("solution scene ghosts", () => {
       };
     });
     expect(isLesson(badCoord)).toBe(false);
+
+    const badScale = mutate((draft) => {
+      draft.steps[0]!.solution = {
+        version: 1,
+        objects: [{ s: "cube", c: "#0D9488", p: [0, 0, 0], r: [0, 0, 0], k: [1e300, 1, 1] }],
+        chains: [],
+      };
+    });
+    expect(isLesson(badScale)).toBe(false);
+    expect(sanitizeLesson(badScale)).toBeNull();
+  });
+});
+
+describe("sanitizeLesson", () => {
+  it("strips unknown keys across lesson, vars, steps, checks, and solution while preserving valid optional fields", () => {
+    const raw = {
+      id: "sanitized-lesson",
+      title: "Sanitized {{n}}",
+      level: "advanced",
+      domain: "geometry",
+      topic: "solids",
+      extraMarker: "drop-me",
+      vars: {
+        n: { min: 1, max: 5, step: 1, decimals: 0, varMarker: "drop-me" },
+      },
+      objectives: ["Objective {{n}}"],
+      steps: [
+        {
+          id: "s1",
+          title: "Step 1",
+          prompt: "Place {{n}} cubes.",
+          level: "advanced",
+          hint: "Try placing {{n}}.",
+          stepMarker: "drop-me",
+          solution: {
+            version: 1,
+            sceneMarker: "drop-me",
+            objects: [
+              {
+                s: "cube",
+                c: "#0D9488",
+                p: [0, 0, 0],
+                r: [0, 0, 0],
+                k: [1, 2, 3],
+                objMarker: "drop-me",
+              },
+              {
+                s: "sphere",
+                c: "#112233",
+                p: [1, 0, 0],
+                r: [0, 1, 0],
+              },
+            ],
+            chains: [[[0, 0, 0], [1, 0, 0]]],
+          },
+          checks: [
+            { kind: "place-count", shape: "cube", count: "{{n}}", checkMarker: "drop-me" },
+            { kind: "chain-closed", minPoints: 3, checkMarker: "drop-me" },
+            { kind: "area-gt", min: 2, checkMarker: "drop-me" },
+            { kind: "angle-at", min: 45, max: 90, checkMarker: "drop-me" },
+            { kind: "length-range", min: 1, max: 4, checkMarker: "drop-me" },
+            {
+              kind: "numeric",
+              question: "How many?",
+              answer: "{{n}}",
+              tolerance: 0.1,
+              checkMarker: "drop-me",
+            },
+            {
+              kind: "quiz",
+              question: "Pick one",
+              options: ["A", "B"],
+              answer: 0,
+              checkMarker: "drop-me",
+            },
+          ],
+        },
+      ],
+    };
+
+    const clean = sanitizeLesson(raw);
+    expect(clean).toEqual({
+      id: "sanitized-lesson",
+      title: "Sanitized {{n}}",
+      level: "advanced",
+      domain: "geometry",
+      topic: "solids",
+      vars: {
+        n: { min: 1, max: 5, step: 1, decimals: 0 },
+      },
+      objectives: ["Objective {{n}}"],
+      steps: [
+        {
+          id: "s1",
+          title: "Step 1",
+          prompt: "Place {{n}} cubes.",
+          level: "advanced",
+          hint: "Try placing {{n}}.",
+          solution: {
+            version: 1,
+            objects: [
+              { s: "cube", c: "#0D9488", p: [0, 0, 0], r: [0, 0, 0], k: [1, 2, 3] },
+              { s: "sphere", c: "#112233", p: [1, 0, 0], r: [0, 1, 0] },
+            ],
+            chains: [[[0, 0, 0], [1, 0, 0]]],
+          },
+          checks: [
+            { kind: "place-count", shape: "cube", count: "{{n}}" },
+            { kind: "chain-closed", minPoints: 3 },
+            { kind: "area-gt", min: 2 },
+            { kind: "angle-at", min: 45, max: 90 },
+            { kind: "length-range", min: 1, max: 4 },
+            { kind: "numeric", question: "How many?", answer: "{{n}}", tolerance: 0.1 },
+            { kind: "quiz", question: "Pick one", options: ["A", "B"], answer: 0 },
+          ],
+        },
+      ],
+    });
+    expect("extraMarker" in (clean as unknown as Record<string, unknown>)).toBe(false);
+    expect("k" in clean!.steps[0]!.solution!.objects[1]!).toBe(false);
+    expect(clean).not.toBe(raw);
+  });
+
+  it("strips unknown keys when importing via addImportedLesson", () => {
+    const imported = {
+      ...structuredClone(lesson),
+      id: "imported-with-extra",
+      extraMarker: "drop-me",
+      steps: [
+        {
+          ...structuredClone(lesson.steps[0]!),
+          stepMarker: "drop-me",
+          checks: [{ kind: "place-count", shape: "cube", count: 3, checkMarker: "drop-me" }],
+        },
+      ],
+    };
+    const next = addImportedLesson([lesson], imported);
+    expect(next).toHaveLength(2);
+    const added = next[1]!;
+    expect("extraMarker" in (added as unknown as Record<string, unknown>)).toBe(false);
+    expect("stepMarker" in (added.steps[0] as unknown as Record<string, unknown>)).toBe(false);
+    expect("checkMarker" in (added.steps[0]!.checks[0] as unknown as Record<string, unknown>)).toBe(false);
   });
 });
