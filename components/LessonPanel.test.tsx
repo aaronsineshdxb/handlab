@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Lesson, Progress } from "../lib/lessons/types";
+import * as checks from "../lib/lessons/checks";
 import type { SceneSnap } from "../lib/lessons/checks";
 import LessonPanel, { getVisibleStepIndexes } from "./LessonPanel";
 
@@ -365,6 +366,69 @@ describe("LessonPanel hint ladder", () => {
       expect(ghostBanner.textContent).toContain("Solution ghost showing");
       expect(ghostBanner.getAttribute("tabindex")).toBe("-1");
       expect(document.activeElement).toBe(ghostBanner);
+    });
+  });
+
+  describe("memoization", () => {
+    it("skips re-rendering and evalCheck on unrelated parent updates when callbacks are stable", () => {
+      const sceneLesson: Lesson = {
+        ...lesson,
+        id: "scene-check-lesson",
+        steps: [
+          {
+            id: "step-place",
+            title: "Place a cube",
+            prompt: "Place at least one cube.",
+            level: "intro",
+            checks: [{ kind: "place-count", shape: "cube", count: 1 }],
+          },
+        ],
+      };
+      let host: HTMLDivElement | null = document.createElement("div");
+      document.body.appendChild(host);
+      const root = createRoot(host);
+      const stableLessons = [sceneLesson];
+      const onSelect = vi.fn();
+      const evalSpy = vi.spyOn(checks, "evalCheck");
+      let bumpParent: (() => void) | null = null;
+
+      function Harness() {
+        const [tick, setTick] = useState(0);
+        const [stepIdx, setStepIdx] = useState(0);
+        bumpParent = () => setTick((t) => t + 1);
+        return (
+          <div data-tick={tick}>
+            <LessonPanel
+              lessons={stableLessons}
+              active={sceneLesson.id}
+              stepIdx={stepIdx}
+              onSelect={onSelect}
+              onNext={setStepIdx}
+              onBack={setStepIdx}
+              snap={emptySnap}
+            />
+          </div>
+        );
+      }
+
+      try {
+        act(() => {
+          root.render(<Harness />);
+        });
+        expect(evalSpy).toHaveBeenCalledTimes(1);
+
+        for (let i = 0; i < 5; i++) {
+          act(() => {
+            bumpParent?.();
+          });
+        }
+        expect(evalSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        evalSpy.mockRestore();
+        act(() => root.unmount());
+        host.remove();
+        host = null;
+      }
     });
   });
 });
