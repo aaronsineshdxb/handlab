@@ -15,7 +15,9 @@ describe("NumericCard", () => {
         onAnswer={() => {}}
       />,
     );
-    const labelFor = html.match(/<label for="([^"]+)"[^>]*>Volume in m³\?<\/label>/)?.[1];
+    const labelFor = html.match(
+      /<label for="([^"]+)"[^>]*>Volume in m³\?<\/label>/,
+    )?.[1];
     expect(labelFor).toBeTruthy();
     expect(html).toContain(`<input id="${labelFor}"`);
     expect(html).toContain("Submit");
@@ -36,8 +38,9 @@ describe("NumericCard", () => {
 let container: HTMLElement | null = null;
 let rendered: ReturnType<typeof createRoot> | null = null;
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT =
-  true;
+(
+  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
 
 function mountNumericCard(answer: number) {
   const onAnswer = vi.fn<(value: number) => void>();
@@ -175,7 +178,9 @@ describe("NumericCard grading", () => {
     expect(document.activeElement).toBe(input);
 
     act(() => {
-      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
     });
 
     expect(onAnswer).toHaveBeenCalledTimes(1);
@@ -185,7 +190,9 @@ describe("NumericCard grading", () => {
     expect(input.getAttribute("aria-disabled")).toBe("true");
 
     act(() => {
-      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
     });
     expect(onAnswer).toHaveBeenCalledTimes(1);
   });

@@ -103,7 +103,8 @@ describe("roster CSV export", () => {
     const projected: ClassState = {
       ...unfiltered,
       students: unfiltered.students.map((st) => {
-        const progress: ClassState["students"][number]["progress"] = st.progress["math-1"]
+        const progress: ClassState["students"][number]["progress"] = st
+          .progress["math-1"]
           ? { "math-1": st.progress["math-1"] }
           : {};
         return { ...st, progress };

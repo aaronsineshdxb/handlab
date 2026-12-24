@@ -4,7 +4,8 @@ import { onReducedMotionChange, prefersReducedMotion } from "./motion";
 const realWindow = (globalThis as { window?: unknown }).window;
 
 afterEach(() => {
-  if (realWindow === undefined) delete (globalThis as { window?: unknown }).window;
+  if (realWindow === undefined)
+    delete (globalThis as { window?: unknown }).window;
   else (globalThis as { window?: unknown }).window = realWindow;
   vi.restoreAllMocks();
 });
@@ -64,7 +65,10 @@ describe("onReducedMotionChange", () => {
 
     expect(matchMedia).toHaveBeenCalledWith("(prefers-reduced-motion: reduce)");
     expect(addEventListener).toHaveBeenCalledTimes(1);
-    expect(addEventListener).toHaveBeenCalledWith("change", expect.any(Function));
+    expect(addEventListener).toHaveBeenCalledWith(
+      "change",
+      expect.any(Function),
+    );
     expect(listener).toBeTypeOf("function");
 
     listener?.({ matches: true } as MediaQueryListEvent);

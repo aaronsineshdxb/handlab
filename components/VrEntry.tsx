@@ -29,7 +29,10 @@ export default function VrEntry() {
           <h1>
             hand<span>lab</span>
           </h1>
-          <p>VR needs a headset browser — this iPad gets the full touch lab instead.</p>
+          <p>
+            VR needs a headset browser — this iPad gets the full touch lab
+            instead.
+          </p>
           <p>
             {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- plain anchor avoids pulling next/link chunk into /vr */}
             <a className="btn" href="/">

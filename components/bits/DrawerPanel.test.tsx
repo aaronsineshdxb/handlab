@@ -4,7 +4,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import DrawerPanel from "./DrawerPanel";
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+(
+  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
 
 let root: Root | null = null;
 let container: HTMLElement | null = null;
@@ -71,7 +73,9 @@ describe("DrawerPanel focus management", () => {
     expect(heading).not.toBeNull();
     expect(document.activeElement).toBe(heading);
 
-    const closeBtn = dom.querySelector('button[aria-label="Close"]') as HTMLButtonElement;
+    const closeBtn = dom.querySelector(
+      'button[aria-label="Close"]',
+    ) as HTMLButtonElement;
     act(() => {
       closeBtn.click();
     });
@@ -144,7 +148,9 @@ describe("DrawerPanel focus management", () => {
     expect(dom.querySelector("#solid-math-panel")).not.toBeNull();
 
     act(() => {
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
     });
     await flushMicrotasks();
 
@@ -156,7 +162,13 @@ describe("DrawerPanel focus management", () => {
     const closeMath = vi.fn();
     const closeDrawer = vi.fn();
 
-    function DualHarness({ showMath, showDrawer }: { showMath: boolean; showDrawer: boolean }) {
+    function DualHarness({
+      showMath,
+      showDrawer,
+    }: {
+      showMath: boolean;
+      showDrawer: boolean;
+    }) {
       return (
         <>
           <button id="outside-control" type="button">
@@ -202,7 +214,9 @@ describe("DrawerPanel focus management", () => {
     const mathInner = dom.querySelector("#math-inner") as HTMLButtonElement;
     mathInner.focus();
     act(() => {
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
     });
     expect(closeMath).toHaveBeenCalledTimes(1);
     expect(closeDrawer).toHaveBeenCalledTimes(0);
@@ -211,7 +225,9 @@ describe("DrawerPanel focus management", () => {
     const outside = dom.querySelector("#outside-control") as HTMLButtonElement;
     outside.focus();
     act(() => {
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
     });
     expect(closeDrawer).toHaveBeenCalledTimes(1);
     expect(closeMath).toHaveBeenCalledTimes(1);

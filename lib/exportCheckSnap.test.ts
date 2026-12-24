@@ -15,7 +15,14 @@ describe("HandLabEngine.exportCheckSnap", () => {
       { userData: { shape: "cube" } },
       { userData: { shape: "sphere" } },
     ],
-    polylines: [{ pts: [{ x: 0, y: 0, z: 0 }, { x: 1, y: 0, z: 0 }] }],
+    polylines: [
+      {
+        pts: [
+          { x: 0, y: 0, z: 0 },
+          { x: 1, y: 0, z: 0 },
+        ],
+      },
+    ],
   });
 
   it("is exposed for the HandLab union-type call", () => {
@@ -23,10 +30,7 @@ describe("HandLabEngine.exportCheckSnap", () => {
   });
 
   it("returns shape names without color/position work", () => {
-    const snap = HandLabEngine.prototype.exportCheckSnap.call(
-      fakeThis(),
-      {},
-    );
+    const snap = HandLabEngine.prototype.exportCheckSnap.call(fakeThis(), {});
     expect(snap.objects).toEqual([{ s: "cube" }, { s: "sphere" }]);
     expect(snap.chains).toEqual([
       [
@@ -70,10 +74,6 @@ describe("HandLabFallbackEngine.exportCheckSnap", () => {
       {},
     );
     expect(snap.objects).toEqual([{ s: "cube" }, { s: "torus" }]);
-    expect(snap.chains).toEqual([
-      [
-        [5, 6, 0],
-      ],
-    ]);
+    expect(snap.chains).toEqual([[[5, 6, 0]]]);
   });
 });

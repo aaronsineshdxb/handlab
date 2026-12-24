@@ -122,7 +122,9 @@ export function postProgress(
   studentId: string,
   entry: ClassProgressEntry,
 ): void {
-  void postJson("/api/class/progress", { code, studentId, entry }).catch(() => {});
+  void postJson("/api/class/progress", { code, studentId, entry }).catch(
+    () => {},
+  );
 }
 
 export type ClassStateFetchResult =

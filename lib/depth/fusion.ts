@@ -44,7 +44,11 @@ export const MONO_GAIN = 1.3;
 export const MONO_WEIGHT = 0.55;
 export const MIN_CONFIDENCE = 0.25;
 
-export function clampDepth(v: number, lo = -DEPTH_RANGE, hi = DEPTH_RANGE): number {
+export function clampDepth(
+  v: number,
+  lo = -DEPTH_RANGE,
+  hi = DEPTH_RANGE,
+): number {
   return Math.min(hi, Math.max(lo, v));
 }
 
@@ -129,7 +133,11 @@ export function fuseDepth(
   mono: DepthSample | null,
   weight = MONO_WEIGHT,
 ): number {
-  if (!mono || !Number.isFinite(mono.dzMeters) || mono.confidence < MIN_CONFIDENCE)
+  if (
+    !mono ||
+    !Number.isFinite(mono.dzMeters) ||
+    mono.confidence < MIN_CONFIDENCE
+  )
     return palmDz;
   const w = Math.min(0.75, Math.max(0, weight));
   return palmDz * (1 - w) + clampDepth(mono.dzMeters) * w;

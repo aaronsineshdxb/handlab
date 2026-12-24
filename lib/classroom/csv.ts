@@ -27,7 +27,9 @@ export function rosterCsv(state: ClassState): string {
       p ? p.score : 0,
       p?.hintsUsed ?? 0,
       new Date(p?.updatedAt ?? st.updatedAt).toISOString(),
-    ].map(esc).join(",");
+    ]
+      .map(esc)
+      .join(",");
   });
   return [header, ...rows].join("\n");
 }

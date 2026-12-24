@@ -16,11 +16,7 @@ export function QuizSuccessToast() {
   return (
     <div className="quiz-success-toast" aria-hidden="true">
       {Array.from({ length: 6 }, (_, index) => (
-        <span
-          key={index}
-          className="quiz-confetti"
-          aria-hidden="true"
-        />
+        <span key={index} className="quiz-confetti" aria-hidden="true" />
       ))}
       <span>Nice!</span>
     </div>
@@ -108,9 +104,7 @@ export default function QuizCard({
         })}
       </div>
       {correct && (
-        <div className="quiz-card__feedback--good">
-          Correct! Great job.
-        </div>
+        <div className="quiz-card__feedback--good">Correct! Great job.</div>
       )}
       {!correct && selected !== null && (
         <div className="quiz-card__feedback--bad">

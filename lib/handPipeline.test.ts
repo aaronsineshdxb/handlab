@@ -105,7 +105,9 @@ function makeFakeVideo(
   } as unknown as HTMLVideoElement & { playMock: ReturnType<typeof vi.fn> };
 }
 
-function makeFakeBitmap(): ImageBitmap & { closeMock: ReturnType<typeof vi.fn> } {
+function makeFakeBitmap(): ImageBitmap & {
+  closeMock: ReturnType<typeof vi.fn>;
+} {
   const closeMock = vi.fn();
   return {
     width: 640,
@@ -193,7 +195,8 @@ describe("HandCameraPipeline", () => {
       video,
       frameRate: { ideal: 30, max: 30 },
       inlineDelegate: "gpu-first",
-      modelLiveLabel: (cpu) => (cpu ? "hand model: live (cpu)" : "hand model: live"),
+      modelLiveLabel: (cpu) =>
+        cpu ? "hand model: live (cpu)" : "hand model: live",
       liveToast: "webcam live — move your index finger",
       fpsSuffix: " fps",
       setHudText: (id, text) => {
@@ -364,10 +367,11 @@ describe("HandCameraPipeline", () => {
   it("recovers cleanly when the active video track ends (unplugged camera)", async () => {
     const { stream, track } = makeFakeStream();
     const tracker = makeFakeTracker();
-    const { pipeline, video, states, toasts, hud, onHandLost, onCamLost } = setup({
-      trackerFactory: () => tracker,
-      acquireCameraFn: () => Promise.resolve(stream),
-    });
+    const { pipeline, video, states, toasts, hud, onHandLost, onCamLost } =
+      setup({
+        trackerFactory: () => tracker,
+        acquireCameraFn: () => Promise.resolve(stream),
+      });
 
     await pipeline.enableWebcam();
     expect(pipeline.isLive).toBe(true);
@@ -393,7 +397,8 @@ describe("HandCameraPipeline", () => {
 
     const { pipeline, video, onHandLost } = setup({
       trackerFactory: () => makeFakeTracker(),
-      acquireCameraFn: () => Promise.resolve(++n === 1 ? first.stream : second.stream),
+      acquireCameraFn: () =>
+        Promise.resolve(++n === 1 ? first.stream : second.stream),
     });
 
     await pipeline.enableWebcam();
@@ -492,7 +497,8 @@ describe("HandCameraPipeline", () => {
     const { pipeline, video } = setup({
       trackerFactory: () => tracker,
       acquireCameraFn: () => Promise.resolve(stream),
-      createBitmapFn: () => (++call === 1 ? Promise.resolve(bmp1) : bmp2Def.promise),
+      createBitmapFn: () =>
+        ++call === 1 ? Promise.resolve(bmp1) : bmp2Def.promise,
     });
 
     await pipeline.enableWebcam();
@@ -544,7 +550,10 @@ describe("HandCameraPipeline", () => {
     await pipeline.enableWebcam();
     expect(badTracker.disposeMock).toHaveBeenCalledTimes(1);
     expect(detectForVideo).toHaveBeenCalledTimes(1);
-    expect(onHands).toHaveBeenCalledWith([fakeLm], [[{ categoryName: "Left" }]]);
+    expect(onHands).toHaveBeenCalledWith(
+      [fakeLm],
+      [[{ categoryName: "Left" }]],
+    );
 
     // Hidden tab short-circuits handLoop without running inference.
     vi.stubGlobal("document", { hidden: true });

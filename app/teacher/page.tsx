@@ -69,7 +69,9 @@ export default function TeacherPage() {
   const [state, setState] = useState<ClassState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [lessonChoice, setLessonChoice] = useState<string>(LESSON_META[0]?.id ?? "");
+  const [lessonChoice, setLessonChoice] = useState<string>(
+    LESSON_META[0]?.id ?? "",
+  );
   const [importedLesson, setImportedLesson] = useState<Lesson | null>(null);
   const [joinUrl, setJoinUrl] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
@@ -85,7 +87,8 @@ export default function TeacherPage() {
   const code = hosting?.code ?? "";
   // "localhost" resolves to each student's own device: a teacher who opened
   // the desk through it would copy an address nobody else can reach.
-  const loopbackUrl = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?\/?$/.test(joinUrl);
+  const loopbackUrl =
+    /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?\/?$/.test(joinUrl);
 
   // The desk can bind from localStorage after a reload (mid-class refresh),
   // so the join URL is derived here rather than only when Host is pressed.
@@ -112,7 +115,9 @@ export default function TeacherPage() {
         })
         .catch((err: unknown) => {
           if (cancelled) return;
-          setError(err instanceof Error ? err.message : "roster refresh failed");
+          setError(
+            err instanceof Error ? err.message : "roster refresh failed",
+          );
         });
     };
     poll();
@@ -177,7 +182,9 @@ export default function TeacherPage() {
       setImportedLesson(parsed);
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "could not validate lesson");
+      setError(
+        err instanceof Error ? err.message : "could not validate lesson",
+      );
     }
   };
 
@@ -329,14 +336,18 @@ export default function TeacherPage() {
               <span className="teacher-card__label">Students join here</span>
               {loopbackUrl ? (
                 <p className="teacher-note">
-                  Students can&apos;t reach a localhost address. Open this desk at
-                  this computer&apos;s network address instead
+                  Students can&apos;t reach a localhost address. Open this desk
+                  at this computer&apos;s network address instead
                   (http://192.168.x.x:3000) and copy that link.
                 </p>
               ) : (
                 <>
                   <code className="teacher-url">{joinUrl}</code>
-                  <button type="button" className="btn ghost" onClick={() => void copyJoinLink()}>
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    onClick={() => void copyJoinLink()}
+                  >
                     {copied ? "Copied" : "Copy link"}
                   </button>
                 </>
@@ -345,7 +356,8 @@ export default function TeacherPage() {
           </div>
           <p className="teacher-note">
             Students open this address, open the Lessons drawer, and enter the
-            code. Assigned lesson: <b>{state?.lesson?.title ?? assignedTitle}</b>.
+            code. Assigned lesson:{" "}
+            <b>{state?.lesson?.title ?? assignedTitle}</b>.
             {ended && <b> Class ended — students can no longer join.</b>}
           </p>
 
@@ -372,7 +384,9 @@ export default function TeacherPage() {
                       <td>{p ? p.stepIdx + 1 : "—"}</td>
                       <td>{p ? `${Math.round(p.score * 100)}%` : "—"}</td>
                       <td>{p?.hintsUsed ?? 0}</td>
-                      <td><RelativeTime ts={st.updatedAt} /></td>
+                      <td>
+                        <RelativeTime ts={st.updatedAt} />
+                      </td>
                     </tr>
                   );
                 })}
@@ -386,11 +400,21 @@ export default function TeacherPage() {
           </div>
 
           <div className="teacher-actions">
-            <button type="button" className="btn ghost" onClick={() => void downloadCsv()} disabled={!state}>
+            <button
+              type="button"
+              className="btn ghost"
+              onClick={() => void downloadCsv()}
+              disabled={!state}
+            >
               Export CSV
             </button>
             {!ended && (
-              <button type="button" className="btn ghost" disabled={busy} onClick={() => void close()}>
+              <button
+                type="button"
+                className="btn ghost"
+                disabled={busy}
+                onClick={() => void close()}
+              >
                 Close class
               </button>
             )}

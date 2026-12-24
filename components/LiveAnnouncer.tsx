@@ -39,7 +39,8 @@ export function LiveAnnouncerProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     return () => {
       if (politeTimerRef.current !== null) clearTimeout(politeTimerRef.current);
-      if (assertiveTimerRef.current !== null) clearTimeout(assertiveTimerRef.current);
+      if (assertiveTimerRef.current !== null)
+        clearTimeout(assertiveTimerRef.current);
     };
   }, []);
 

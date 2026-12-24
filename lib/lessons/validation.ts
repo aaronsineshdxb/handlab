@@ -15,9 +15,14 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 const isText = (value: unknown, maxLength: number): value is string =>
-  typeof value === "string" && value.trim().length > 0 && value.length <= maxLength;
+  typeof value === "string" &&
+  value.trim().length > 0 &&
+  value.length <= maxLength;
 
-const isOptionalText = (value: unknown, maxLength: number): value is string | undefined =>
+const isOptionalText = (
+  value: unknown,
+  maxLength: number,
+): value is string | undefined =>
   value === undefined || isText(value, maxLength);
 
 const isFiniteNumber = (value: unknown): value is number =>
@@ -30,12 +35,14 @@ const isNonNegativeInteger = (value: unknown): value is number =>
  *  variable the lesson defines. Template ordering constraints (e.g. angle
  *  min ≤ max) can't be checked until instantiation, so only the reference
  *  itself is verified here. */
-const isNumField =
-  (value: unknown, varNames: ReadonlySet<string>): value is NumVal =>
-    isFiniteNumber(value) ||
-    (typeof value === "string" &&
-      isTemplateRef(value) &&
-      varNames.has(templateName(value) ?? ""));
+const isNumField = (
+  value: unknown,
+  varNames: ReadonlySet<string>,
+): value is NumVal =>
+  isFiniteNumber(value) ||
+  (typeof value === "string" &&
+    isTemplateRef(value) &&
+    varNames.has(templateName(value) ?? ""));
 
 /** A lesson step's optional solution ghost: the same SceneData JSON the
  *  scene export writes. Shape names are only structurally checked here;
@@ -52,7 +59,8 @@ const isVarSpec = (value: unknown): value is VarSpec =>
   isFiniteNumber(value.min) &&
   isFiniteNumber(value.max) &&
   value.min <= value.max &&
-  (value.step === undefined || (isFiniteNumber(value.step) && value.step > 0)) &&
+  (value.step === undefined ||
+    (isFiniteNumber(value.step) && value.step > 0)) &&
   (value.decimals === undefined ||
     (isFiniteNumber(value.decimals) &&
       Number.isInteger(value.decimals) &&
@@ -63,7 +71,9 @@ const isVars = (value: unknown): value is Record<string, VarSpec> => {
   if (!isRecord(value)) return false;
   const entries = Object.entries(value);
   if (entries.length === 0 || entries.length > MAX_VARS) return false;
-  return entries.every(([name, spec]) => /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name) && isVarSpec(spec));
+  return entries.every(
+    ([name, spec]) => /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name) && isVarSpec(spec),
+  );
 };
 
 export const isLessonCheck = (
@@ -76,12 +86,14 @@ export const isLessonCheck = (
       return (
         isText(value.shape, MAX_ID_LENGTH) &&
         (isNonNegativeInteger(value.count) ||
-          (typeof value.count === "string" && isNumField(value.count, varNames)))
+          (typeof value.count === "string" &&
+            isNumField(value.count, varNames)))
       );
     case "chain-closed":
       return (
         isNonNegativeInteger(value.minPoints) ||
-        (typeof value.minPoints === "string" && isNumField(value.minPoints, varNames))
+        (typeof value.minPoints === "string" &&
+          isNumField(value.minPoints, varNames))
       );
     case "area-gt":
       return isNumField(value.min, varNames);
@@ -158,17 +170,18 @@ export const isLesson = (value: unknown): value is Lesson => {
     !isText(value.id, MAX_ID_LENGTH) ||
     !isText(value.title, MAX_TITLE_LENGTH) ||
     (value.level !== "intro" && value.level !== "advanced") ||
-    (
-      value.domain !== undefined &&
+    (value.domain !== undefined &&
       value.domain !== "physics" &&
       value.domain !== "chemistry" &&
-      value.domain !== "geometry"
-    ) ||
-    (value.topic !== undefined && !isText(value.topic as string, MAX_ID_LENGTH)) ||
+      value.domain !== "geometry") ||
+    (value.topic !== undefined &&
+      !isText(value.topic as string, MAX_ID_LENGTH)) ||
     (value.vars !== undefined && !isVars(value.vars)) ||
     !Array.isArray(value.objectives) ||
     value.objectives.length > MAX_OBJECTIVES ||
-    !value.objectives.every((objective) => isText(objective, MAX_TEXT_LENGTH)) ||
+    !value.objectives.every((objective) =>
+      isText(objective, MAX_TEXT_LENGTH),
+    ) ||
     !Array.isArray(value.steps) ||
     value.steps.length === 0 ||
     value.steps.length > MAX_STEPS ||
@@ -192,6 +205,7 @@ export const isLesson = (value: unknown): value is Lesson => {
 };
 
 export function addImportedLesson(lessons: Lesson[], value: unknown): Lesson[] {
-  if (!isLesson(value) || lessons.some(({ id }) => id === value.id)) return lessons;
+  if (!isLesson(value) || lessons.some(({ id }) => id === value.id))
+    return lessons;
   return [...lessons, value];
 }

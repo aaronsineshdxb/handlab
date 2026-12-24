@@ -106,7 +106,11 @@ function formatNum(value: number, decimals: number): string {
     : fixed;
 }
 
-function substitute(text: string, rolls: VarRolls, specs: Record<string, VarSpec>): string {
+function substitute(
+  text: string,
+  rolls: VarRolls,
+  specs: Record<string, VarSpec>,
+): string {
   return text.replace(TEMPLATE_GLOBAL, (whole, name: string) => {
     const rolled = rolls[name];
     if (rolled === undefined) return whole;
@@ -114,7 +118,11 @@ function substitute(text: string, rolls: VarRolls, specs: Record<string, VarSpec
   });
 }
 
-function instantiateCheck(check: CheckKind, rolls: VarRolls, specs: Record<string, VarSpec>): CheckKind {
+function instantiateCheck(
+  check: CheckKind,
+  rolls: VarRolls,
+  specs: Record<string, VarSpec>,
+): CheckKind {
   const num = (v: NumVal): number => resolveNum(v, rolls);
   switch (check.kind) {
     case "place-count":
@@ -173,7 +181,8 @@ function readRollStore(): RollStore {
     const raw = localStorage.getItem(ROLLS_KEY);
     if (!raw) return {};
     const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+      return {};
     return parsed as RollStore;
   } catch {
     return {};

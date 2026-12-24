@@ -120,16 +120,20 @@ describe("host → join → progress → close roundtrip", () => {
     const state2 = teacherState(hosted.code, hosted.token);
     if (!state2.ok) return unreachable();
     expect(state2.state.students[0]!.progress["class-lesson"]?.stepIdx).toBe(1);
-    expect(state2.state.students[0]!.progress["class-lesson"]?.hintsUsed).toBe(2);
+    expect(state2.state.students[0]!.progress["class-lesson"]?.hintsUsed).toBe(
+      2,
+    );
 
     // Progress from a student who never joined is rejected.
-    expect(recordProgress(hosted.code, "ffff0000ffff", {
-      lessonId: "class-lesson",
-      stepIdx: 0,
-      done: true,
-      score: 1,
-      updatedAt: Date.now(),
-    }).ok).toBe(false);
+    expect(
+      recordProgress(hosted.code, "ffff0000ffff", {
+        lessonId: "class-lesson",
+        stepIdx: 0,
+        done: true,
+        score: 1,
+        updatedAt: Date.now(),
+      }).ok,
+    ).toBe(false);
 
     // Close blocks joins and further progress.
     expect(closeSession(hosted.code, hosted.token).ok).toBe(true);
@@ -144,7 +148,13 @@ describe("host → join → progress → close roundtrip", () => {
     const hosted = hostSession(null);
     if ("error" in hosted) return unreachable();
     for (let i = 0; i < 60; i++) {
-      expect(joinSession(hosted.code, `student${String(i).padStart(4, "0")}x`, `S${i}`).ok).toBe(true);
+      expect(
+        joinSession(
+          hosted.code,
+          `student${String(i).padStart(4, "0")}x`,
+          `S${i}`,
+        ).ok,
+      ).toBe(true);
     }
     const full = joinSession(hosted.code, "overflow00000xx", "Extra");
     expect(full.ok).toBe(false);
@@ -155,24 +165,28 @@ describe("host → join → progress → close roundtrip", () => {
     if ("error" in hosted) return unreachable();
     expect(joinSession(hosted.code, "abcd1234abcd", "Ada").ok).toBe(true);
     // Complete the lesson (step 3 = stepIdx 2).
-    expect(recordProgress(hosted.code, "abcd1234abcd", {
-      lessonId: "dogfood-vol",
-      stepIdx: 2,
-      done: true,
-      score: 1,
-      updatedAt: 1000,
-      hintsUsed: 1,
-    }).ok).toBe(true);
+    expect(
+      recordProgress(hosted.code, "abcd1234abcd", {
+        lessonId: "dogfood-vol",
+        stepIdx: 2,
+        done: true,
+        score: 1,
+        updatedAt: 1000,
+        hintsUsed: 1,
+      }).ok,
+    ).toBe(true);
     // A later hint/ghost event at step 0 must not regress the record.
     const beforeHint = Date.now();
-    expect(recordProgress(hosted.code, "abcd1234abcd", {
-      lessonId: "dogfood-vol",
-      stepIdx: 0,
-      done: false,
-      score: 0,
-      updatedAt: 2000,
-      hintsUsed: 3,
-    }).ok).toBe(true);
+    expect(
+      recordProgress(hosted.code, "abcd1234abcd", {
+        lessonId: "dogfood-vol",
+        stepIdx: 0,
+        done: false,
+        score: 0,
+        updatedAt: 2000,
+        hintsUsed: 3,
+      }).ok,
+    ).toBe(true);
     const session = loadSession(hosted.code);
     expect(session).not.toBeNull();
     const entry = session!.students["abcd1234abcd"]!.progress["dogfood-vol"]!;
@@ -228,8 +242,12 @@ describe("host → join → progress → close roundtrip", () => {
 
     // Full history remains on disk.
     const onDisk = loadSession(hosted.code);
-    expect(Object.keys(onDisk!.students["abcd1234abcd"]!.progress)).toHaveLength(11);
-    expect(Object.keys(onDisk!.students["efgh5678efgh"]!.progress)).toHaveLength(1);
+    expect(
+      Object.keys(onDisk!.students["abcd1234abcd"]!.progress),
+    ).toHaveLength(11);
+    expect(
+      Object.keys(onDisk!.students["efgh5678efgh"]!.progress),
+    ).toHaveLength(1);
 
     // teacherState projects each student's progress to at most the assigned lesson.
     const state = teacherState(hosted.code, hosted.token);
@@ -267,7 +285,11 @@ describe("host → join → progress → close roundtrip", () => {
     if (!state.ok) return unreachable();
     expect(state.state.students[0]!.progress).toEqual({});
     // Disk still retains the record.
-    expect(loadSession(hosted.code)!.students["abcd1234abcd"]!.progress["any-lesson"]).toBeDefined();
+    expect(
+      loadSession(hosted.code)!.students["abcd1234abcd"]!.progress[
+        "any-lesson"
+      ],
+    ).toBeDefined();
   });
 });
 
@@ -428,10 +450,9 @@ describe("split lesson storage", () => {
     expect(existsSync(lessonFile)).toBe(true);
     expect(readdirSync(dir).filter((f) => f.endsWith(".tmp"))).toHaveLength(0);
 
-    const savedSession = JSON.parse(readFileSync(sessionFile, "utf8")) as Record<
-      string,
-      unknown
-    >;
+    const savedSession = JSON.parse(
+      readFileSync(sessionFile, "utf8"),
+    ) as Record<string, unknown>;
     expect(savedSession.lessonMeta).toEqual({
       id: minimalLesson.id,
       title: minimalLesson.title,
@@ -445,7 +466,9 @@ describe("split lesson storage", () => {
     const emptyHosted = hostSession(null);
     if ("error" in emptyHosted) return unreachable();
     expect(existsSync(join(dir, `${emptyHosted.code}.json`))).toBe(true);
-    expect(existsSync(join(dir, `${emptyHosted.code}.lesson.json`))).toBe(false);
+    expect(existsSync(join(dir, `${emptyHosted.code}.lesson.json`))).toBe(
+      false,
+    );
     const emptySaved = JSON.parse(
       readFileSync(join(dir, `${emptyHosted.code}.json`), "utf8"),
     ) as Record<string, unknown>;
@@ -504,7 +527,9 @@ describe("split lesson storage", () => {
     // Create MAX_SESSIONS - 1 live sessions, each with a sibling .lesson.json
     // (198 files total on disk). Hosting the 100th must still succeed.
     for (let i = 0; i < MAX_SESSIONS - 1; i++) {
-      const code = `A${String(i).padStart(4, "2")}`.replace(/0/g, "2").replace(/1/g, "3");
+      const code = `A${String(i).padStart(4, "2")}`
+        .replace(/0/g, "2")
+        .replace(/1/g, "3");
       // Use valid session records directly to keep test fast while exercising
       // both .json and .lesson.json files on disk.
       const session: ClassSession = {

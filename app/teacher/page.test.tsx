@@ -8,9 +8,14 @@ import type { ClassState } from "../../lib/classroom/types";
 
 const clientMocks = vi.hoisted(() => ({
   closeClass: vi.fn(),
-  fetchClassState: vi.fn<
-    (code: string, token: string, etag?: string | null) => Promise<ClassStateFetchResult>
-  >(),
+  fetchClassState:
+    vi.fn<
+      (
+        code: string,
+        token: string,
+        etag?: string | null,
+      ) => Promise<ClassStateFetchResult>
+    >(),
   hostClass: vi.fn(),
 }));
 
@@ -32,7 +37,9 @@ vi.mock("next/link", () => ({
   ),
 }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+(
+  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
 
 const HOSTING_KEY = "handlab.teacher.v1";
 

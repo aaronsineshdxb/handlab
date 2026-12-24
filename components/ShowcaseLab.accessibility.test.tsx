@@ -24,17 +24,22 @@ function accessibleText(el: Element): string {
 
 describe("DomainSwitcher accessible names", () => {
   it("computes accessible names from full visible link text without hiding prefixes", () => {
-    const container = parseMarkup(renderToStaticMarkup(<DomainSwitcher active="geometry" />));
+    const container = parseMarkup(
+      renderToStaticMarkup(<DomainSwitcher active="geometry" />),
+    );
     const links = Array.from(container.querySelectorAll("nav.domain-switch a"));
 
     expect(links.length).toBeGreaterThanOrEqual(2);
 
     const names = links.map((link) => {
       const visible = normalizeText(link.textContent);
-      const accessible = normalizeText(link.getAttribute("aria-label")) || accessibleText(link);
+      const accessible =
+        normalizeText(link.getAttribute("aria-label")) || accessibleText(link);
       expect(link.querySelector('[aria-hidden="true"]')).toBeNull();
       expect(accessible.toLowerCase()).toContain(visible.toLowerCase());
-      expect(accessible.toLowerCase().startsWith(visible.toLowerCase())).toBe(true);
+      expect(accessible.toLowerCase().startsWith(visible.toLowerCase())).toBe(
+        true,
+      );
       return accessible;
     });
 
@@ -45,7 +50,9 @@ describe("DomainSwitcher accessible names", () => {
 describe("ShowcaseLab rail accessible names", () => {
   it("aligns every rail button aria-label with its visible label text", () => {
     const container = parseMarkup(renderToStaticMarkup(<ShowcaseLab />));
-    const buttons = Array.from(container.querySelectorAll("nav.sc-rail button.sc-fab"));
+    const buttons = Array.from(
+      container.querySelectorAll("nav.sc-rail button.sc-fab"),
+    );
 
     expect(buttons.length).toBe(8);
 

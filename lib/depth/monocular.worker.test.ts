@@ -153,7 +153,7 @@ describe("DepthAnythingV2Provider worker backend", () => {
     p.stop();
   });
 
-  it("gives up with the reason after repeated inference failures instead of retrying behind \"live\"", async () => {
+  it('gives up with the reason after repeated inference failures instead of retrying behind "live"', async () => {
     (globalThis as { Worker?: unknown }).Worker = FakeWorker;
     const p = new DepthAnythingV2Provider();
     const statuses: DepthStatus[] = [];
@@ -194,7 +194,15 @@ describe("DepthAnythingV2Provider worker backend", () => {
     fail();
     fail();
     w.onmessage?.({
-      data: { type: "map", data: new Float32Array([1]), w: 1, h: 1, median: 1, std: 1, ms: 5 },
+      data: {
+        type: "map",
+        data: new Float32Array([1]),
+        w: 1,
+        h: 1,
+        median: 1,
+        std: 1,
+        ms: 5,
+      },
     });
     fail();
     fail();
@@ -560,7 +568,11 @@ describe("DepthAnythingV2Provider timer suspension and camera-loss lifecycle", (
 
   it("still retries at IDLE_RETRY_MS while active and waiting for video.readyState >= 2", async () => {
     const p = new DepthAnythingV2Provider();
-    const video = { readyState: 0, videoWidth: 0, videoHeight: 0 } as unknown as HTMLVideoElement;
+    const video = {
+      readyState: 0,
+      videoWidth: 0,
+      videoHeight: 0,
+    } as unknown as HTMLVideoElement;
     const w = await startLive(p, video);
 
     // Not ready yet -> schedules an IDLE_RETRY_MS (120ms) retry.
@@ -697,7 +709,9 @@ describe("DepthAnythingV2Provider webgpu init and gzip fallback", () => {
     };
 
     const env: {
-      backends: { onnx: { wasm: { wasmPaths?: unknown; numThreads?: number } } };
+      backends: {
+        onnx: { wasm: { wasmPaths?: unknown; numThreads?: number } };
+      };
       localModelPath?: string;
     } = {
       backends: { onnx: { wasm: {} } },

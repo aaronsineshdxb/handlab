@@ -73,9 +73,7 @@ function AccentPicker() {
             (scheme === "custom" ? " active" : "")
           }
           title="Custom color scheme — pick any color"
-          style={
-            scheme === "custom" ? { backgroundColor: custom } : undefined
-          }
+          style={scheme === "custom" ? { backgroundColor: custom } : undefined}
         >
           <span className="sr-only">Custom color scheme</span>
           <span aria-hidden="true" className="accent-swatch__plus">

@@ -76,8 +76,7 @@ export function clampedUniformScale(
   start: readonly [number, number, number],
   factor: number,
 ): [number, number, number] {
-  const cl = (v: number): number =>
-    Math.min(SCALE_MAX, Math.max(SCALE_MIN, v));
+  const cl = (v: number): number => Math.min(SCALE_MAX, Math.max(SCALE_MIN, v));
   const f = Number.isFinite(factor) && factor > 0 ? factor : 1;
   return [cl(start[0] * f), cl(start[1] * f), cl(start[2] * f)];
 }
@@ -128,10 +127,7 @@ export class TwoHandScaleController<TTarget, TStart> {
   }
 
   /** Returns true while the two-hand scale gesture owns the frame. */
-  update(
-    main: readonly PinchPoint[],
-    other: readonly PinchPoint[],
-  ): boolean {
+  update(main: readonly PinchPoint[], other: readonly PinchPoint[]): boolean {
     const cur = interPinchDist(main, other);
     if (!Number.isFinite(cur)) return this._active;
     if (!this._active) {

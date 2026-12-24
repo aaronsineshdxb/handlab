@@ -91,7 +91,8 @@ export const LESSONS: Lesson[] = [
       {
         id: "triangle-sum",
         title: "Quiz: triangle angle sum",
-        prompt: "Close a 3-point loop. What have the three interior angles added up to every time?",
+        prompt:
+          "Close a 3-point loop. What have the three interior angles added up to every time?",
         level: "advanced",
         checks: [
           {
