@@ -1,6 +1,20 @@
+// @vitest-environment jsdom
+import { act, useState } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
-import SolidMath from "./SolidMath";
+import { describe, expect, it, vi } from "vitest";
+import * as math from "../lib/geometry/math";
+import SolidMath, { type StudioState } from "./SolidMath";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const DEFAULT_STUDIO_STATE: StudioState = {
+  wireframe: false,
+  matMode: "standard",
+  detail: 1,
+  clipAxis: null,
+  clipPos: 0,
+};
 
 describe("SolidMath accessibility", () => {
   it("groups mesh/material and cross-section slice chips with aria-labelledby", () => {
@@ -11,13 +25,7 @@ describe("SolidMath accessibility", () => {
         onReset={() => {}}
         studio
         is2D={false}
-        studioState={{
-          wireframe: false,
-          matMode: "standard",
-          detail: 1,
-          clipAxis: null,
-          clipPos: 0,
-        }}
+        studioState={DEFAULT_STUDIO_STATE}
         onWireframe={() => {}}
         onMatMode={() => {}}
         onDetail={() => {}}
@@ -30,5 +38,79 @@ describe("SolidMath accessibility", () => {
     expect(html).toContain('<div class="sc-chips" role="group" aria-labelledby="solid-math-mesh-heading">');
     expect(html).toContain('<h3 id="solid-math-slice-heading" class="solid-math__h">Cross-section slice</h3>');
     expect(html).toContain('<div class="sc-chips" role="group" aria-labelledby="solid-math-slice-heading">');
+  });
+});
+
+describe("SolidMath memoization", () => {
+  it("skips re-rendering on unrelated parent updates when callbacks are stable", () => {
+    Object.defineProperty(window, "matchMedia", {
+      writable: true,
+      configurable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const dims = { a: 1 };
+    const onReset = vi.fn();
+    const onClose = vi.fn();
+    const onWireframe = vi.fn();
+    const onMatMode = vi.fn();
+    const onDetail = vi.fn();
+    const onClipAxis = vi.fn();
+    const onClipPos = vi.fn();
+    const metricsSpy = vi.spyOn(math, "metricsFor");
+    let bumpParent: (() => void) | null = null;
+
+    function Harness() {
+      const [tick, setTick] = useState(0);
+      bumpParent = () => setTick((t) => t + 1);
+      return (
+        <div data-tick={tick}>
+          <SolidMath
+            shape="cube"
+            dims={dims}
+            onReset={onReset}
+            onClose={onClose}
+            studio={false}
+            is2D={false}
+            studioState={DEFAULT_STUDIO_STATE}
+            onWireframe={onWireframe}
+            onMatMode={onMatMode}
+            onDetail={onDetail}
+            onClipAxis={onClipAxis}
+            onClipPos={onClipPos}
+          />
+        </div>
+      );
+    }
+
+    try {
+      act(() => {
+        root.render(<Harness />);
+      });
+      expect(metricsSpy).toHaveBeenCalledTimes(1);
+
+      for (let i = 0; i < 5; i++) {
+        act(() => {
+          bumpParent?.();
+        });
+      }
+      expect(metricsSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      metricsSpy.mockRestore();
+      act(() => root.unmount());
+      host.remove();
+    }
   });
 });
