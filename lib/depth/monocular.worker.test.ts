@@ -16,12 +16,14 @@ class FakeWorker {
   onmessage: ((e: Msg) => void) | null = null;
   onerror: (() => void) | null = null;
   posted: unknown[] = [];
+  transfers: unknown[][] = [];
   terminated = false;
   constructor(public url: string | URL) {
     FakeWorker.last = this;
   }
-  postMessage(m: unknown): void {
+  postMessage(m: unknown, transfer?: unknown[]): void {
     this.posted.push(m);
+    this.transfers.push(transfer ?? []);
   }
   terminate(): void {
     this.terminated = true;
@@ -30,10 +32,19 @@ class FakeWorker {
 
 const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 
-const prevWorker = (globalThis as { Worker?: unknown }).Worker;
+const globals = globalThis as {
+  Worker?: unknown;
+  createImageBitmap?: unknown;
+  document?: unknown;
+};
+const prevWorker = globals.Worker;
+const prevCreateImageBitmap = globals.createImageBitmap;
+const prevDocument = globals.document;
 
 afterEach(() => {
-  (globalThis as { Worker?: unknown }).Worker = prevWorker;
+  globals.Worker = prevWorker;
+  globals.createImageBitmap = prevCreateImageBitmap;
+  globals.document = prevDocument;
   FakeWorker.last = null;
 });
 
@@ -160,5 +171,181 @@ describe("DepthAnythingV2Provider worker backend", () => {
     fail();
     expect(p.status).toBe("live");
     p.stop();
+  });
+
+  it("transfers a resized ImageBitmap created directly from <video> without allocating a scratch canvas", async () => {
+    globals.Worker = FakeWorker;
+    let createCanvasCalls = 0;
+    globals.document = {
+      createElement: (tag: string) => {
+        if (tag === "canvas") createCanvasCalls++;
+        throw new Error(`unexpected createElement(${tag})`);
+      },
+    };
+    const bitmapCalls: Array<{ src: unknown; opts: unknown }> = [];
+    const fakeBitmap = {
+      width: 192,
+      height: 108,
+      closed: false,
+      close() {
+        this.closed = true;
+      },
+    };
+    globals.createImageBitmap = async (src: unknown, opts?: unknown) => {
+      bitmapCalls.push({ src, opts });
+      return fakeBitmap;
+    };
+
+    const video = {
+      readyState: 4,
+      videoWidth: 640,
+      videoHeight: 360,
+    } as unknown as HTMLVideoElement;
+    const p = new DepthAnythingV2Provider();
+    void p.start(video);
+    await flush();
+    const w = FakeWorker.last!;
+    w.onmessage?.({ data: { type: "ready", device: "webgpu", dtype: "fp16" } });
+    await flush();
+
+    expect(createCanvasCalls).toBe(0);
+    expect(bitmapCalls).toEqual([
+      {
+        src: video,
+        opts: { resizeWidth: 192, resizeHeight: 108, resizeQuality: "low" },
+      },
+    ]);
+    expect(w.posted[1]).toEqual({ type: "infer", bitmap: fakeBitmap });
+    expect(w.transfers[1]).toEqual([fakeBitmap]);
+    expect(fakeBitmap.closed).toBe(false);
+    p.stop();
+  });
+
+  it("falls back to the scratch canvas once if createImageBitmap rejects resize options", async () => {
+    globals.Worker = FakeWorker;
+    let createCanvasCalls = 0;
+    const drawCalls: Array<{ src: unknown; w: number; h: number }> = [];
+    const fakeScratch = {
+      width: 0,
+      height: 0,
+      getContext: (kind: string) =>
+        kind === "2d"
+          ? {
+              drawImage: (
+                src: unknown,
+                _x: number,
+                _y: number,
+                w: number,
+                h: number,
+              ) => {
+                drawCalls.push({ src, w, h });
+              },
+            }
+          : null,
+    };
+    globals.document = {
+      createElement: (tag: string) => {
+        if (tag === "canvas") {
+          createCanvasCalls++;
+          return fakeScratch;
+        }
+        throw new Error(`unexpected createElement(${tag})`);
+      },
+    };
+
+    const bitmapCalls: Array<{ src: unknown; opts: unknown }> = [];
+    globals.createImageBitmap = async (src: unknown, opts?: unknown) => {
+      bitmapCalls.push({ src, opts });
+      if (opts !== undefined) {
+        throw new TypeError("resize options unsupported");
+      }
+      return {
+        width: 192,
+        height: 144,
+        close() {},
+      };
+    };
+
+    const video = {
+      readyState: 4,
+      videoWidth: 640,
+      videoHeight: 480,
+    } as unknown as HTMLVideoElement;
+    const p = new DepthAnythingV2Provider();
+    void p.start(video);
+    await flush();
+    const w = FakeWorker.last!;
+    w.onmessage?.({ data: { type: "ready", device: "wasm", dtype: "q8" } });
+    await flush();
+
+    // First frame attempted direct resize, rejected, and fell back to scratch.
+    expect(createCanvasCalls).toBe(1);
+    expect(drawCalls).toEqual([{ src: video, w: 192, h: 144 }]);
+    expect(bitmapCalls).toEqual([
+      {
+        src: video,
+        opts: { resizeWidth: 192, resizeHeight: 144, resizeQuality: "low" },
+      },
+      { src: fakeScratch, opts: undefined },
+    ]);
+    expect(w.posted).toHaveLength(2);
+
+    // Reply with a map so the next frame triggers without retrying resize options.
+    w.onmessage?.({
+      data: {
+        type: "map",
+        data: new Float32Array([1, 2, 3]),
+        w: 3,
+        h: 1,
+        median: 2,
+        std: 1,
+        ms: 5,
+      },
+    });
+    await new Promise((r) => setTimeout(r, 140));
+
+    expect(createCanvasCalls).toBe(1);
+    expect(drawCalls).toHaveLength(2);
+    expect(bitmapCalls).toHaveLength(3);
+    expect(bitmapCalls[2]).toEqual({ src: fakeScratch, opts: undefined });
+    expect(w.posted).toHaveLength(3);
+    p.stop();
+  });
+
+  it("closes the direct ImageBitmap if stop() runs while createImageBitmap is pending", async () => {
+    globals.Worker = FakeWorker;
+    let resolveBitmap: ((bmp: unknown) => void) | null = null;
+    globals.createImageBitmap = () =>
+      new Promise((resolve) => {
+        resolveBitmap = resolve;
+      });
+    const fakeBitmap = {
+      width: 192,
+      height: 144,
+      closed: false,
+      close() {
+        this.closed = true;
+      },
+    };
+    const video = {
+      readyState: 4,
+      videoWidth: 640,
+      videoHeight: 480,
+    } as unknown as HTMLVideoElement;
+    const p = new DepthAnythingV2Provider();
+    void p.start(video);
+    await flush();
+    const w = FakeWorker.last!;
+    w.onmessage?.({ data: { type: "ready", device: "webgpu", dtype: "fp16" } });
+    await flush();
+
+    expect(resolveBitmap).not.toBeNull();
+    p.stop();
+    resolveBitmap!(fakeBitmap);
+    await flush();
+
+    expect(fakeBitmap.closed).toBe(true);
+    // Only the initial "init" message should have been posted.
+    expect(w.posted).toEqual([{ type: "init" }]);
   });
 });

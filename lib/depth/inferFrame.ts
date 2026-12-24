@@ -43,21 +43,46 @@ export function packDepth(
   return { data, w, h, median, std };
 }
 
+let cachedCanvas: OffscreenCanvas | null = null;
+let cachedCtx: OffscreenCanvasRenderingContext2D | null = null;
+
+/** Clear the cached worker OffscreenCanvas (for unit tests). */
+export function resetInferCanvas(): void {
+  cachedCanvas = null;
+  cachedCtx = null;
+}
+
+function getInferCanvas(
+  w: number,
+  h: number,
+): { canvas: OffscreenCanvas; ctx: OffscreenCanvasRenderingContext2D } {
+  if (!cachedCanvas || !cachedCtx) {
+    const canvas = new OffscreenCanvas(w, h);
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) throw new Error("depth worker: no 2d context");
+    cachedCanvas = canvas;
+    cachedCtx = ctx;
+  } else if (cachedCanvas.width !== w || cachedCanvas.height !== h) {
+    cachedCanvas.width = w;
+    cachedCanvas.height = h;
+  }
+  return { canvas: cachedCanvas, ctx: cachedCtx };
+}
+
 /**
  * Run one inference on a decoded video frame and pack the result.
  *
  * The frame is an ImageBitmap, which the pipeline rejects with "Unsupported
- * input type: object" — it is drawn onto an OffscreenCanvas first. That
- * rejection is invisible from the main thread (every inference simply fails),
- * so inferFrame.test.ts pins the accepted input type.
+ * input type: object" — it is drawn onto a reused readback-hinted
+ * OffscreenCanvas first. That rejection is invisible from the main thread
+ * (every inference simply fails), so inferFrame.test.ts pins the accepted
+ * input type.
  */
 export async function inferDepth(
   est: DepthEstimator,
   frame: ImageBitmap,
 ): Promise<PackedDepthMap> {
-  const canvas = new OffscreenCanvas(frame.width, frame.height);
-  const g = canvas.getContext("2d");
-  if (!g) throw new Error("depth worker: no 2d context");
-  g.drawImage(frame, 0, 0);
+  const { canvas, ctx } = getInferCanvas(frame.width, frame.height);
+  ctx.drawImage(frame, 0, 0);
   return packDepth(await est(canvas));
 }
