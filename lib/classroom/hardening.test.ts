@@ -22,11 +22,11 @@ afterEach(() => {
 });
 
 describe("progress uploads are stored bounded", () => {
-  it("drops unknown fields and clamps the counts", () => {
-    const hosted = hostSession(null);
+  it("drops unknown fields and clamps the counts", async () => {
+    const hosted = await hostSession(null);
     if ("error" in hosted) return unreachable();
-    expect(joinSession(hosted.code, "abcd1234abcd", "Ada").ok).toBe(true);
-    const posted = recordProgress(hosted.code, "abcd1234abcd", {
+    expect((await joinSession(hosted.code, "abcd1234abcd", "Ada")).ok).toBe(true);
+    const posted = await recordProgress(hosted.code, "abcd1234abcd", {
       lessonId: "class-lesson",
       stepIdx: 1e9,
       done: true,
@@ -37,7 +37,7 @@ describe("progress uploads are stored bounded", () => {
       junk: "x".repeat(1000),
     });
     expect(posted.ok).toBe(true);
-    const state = teacherState(hosted.code, hosted.token);
+    const state = await teacherState(hosted.code, hosted.token);
     if (!state.ok) return unreachable();
     const entry = state.state.students[0]!.progress["class-lesson"]!;
     expect(entry).toEqual({
@@ -51,15 +51,19 @@ describe("progress uploads are stored bounded", () => {
     expect("junk" in entry).toBe(false);
 
     // …and a huge hint count lands on the ceiling, not on the roster.
-    expect(recordProgress(hosted.code, "abcd1234abcd", {
-      lessonId: "class-lesson",
-      stepIdx: 0,
-      done: false,
-      score: 0,
-      updatedAt: 1,
-      hintsUsed: 1e9,
-    }).ok).toBe(true);
-    const after = teacherState(hosted.code, hosted.token);
+    expect(
+      (
+        await recordProgress(hosted.code, "abcd1234abcd", {
+          lessonId: "class-lesson",
+          stepIdx: 0,
+          done: false,
+          score: 0,
+          updatedAt: 1,
+          hintsUsed: 1e9,
+        })
+      ).ok,
+    ).toBe(true);
+    const after = await teacherState(hosted.code, hosted.token);
     if (!after.ok) return unreachable();
     expect(after.state.students[0]!.progress["class-lesson"]!.hintsUsed).toBe(MAX_HINTS);
   });

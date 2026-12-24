@@ -12,7 +12,7 @@ export async function POST(req: Request): Promise<NextResponse> {
     return NextResponse.json({ error: parsed.error }, { status: parsed.status });
   }
   const b = parsed.value;
-  const result = closeSession(b.code, b.token);
+  const result = await closeSession(b.code, b.token);
   if (!result.ok) {
     return NextResponse.json(
       { error: result.error },
