@@ -252,6 +252,17 @@ describe("lesson template vars", () => {
     expect(isLessonCheck({ kind: "area-gt", min: "{{nope}}" }, new Set(["h"]))).toBe(false);
     expect(isLessonCheck({ kind: "area-gt", min: "~{{h}}" }, new Set(["h"]))).toBe(false);
   });
+
+  it.each(["__proto__", "constructor", "prototype", "toString"])(
+    "rejects prototype key %j in vars",
+    (key) => {
+      const crafted = mutate((draft) => {
+        draft.vars = JSON.parse(`{"${key}":{"min":1,"max":5,"step":1,"decimals":0}}`);
+        draft.steps[0]!.prompt = `Value is {{${key}}}`;
+      });
+      expect(isLesson(crafted)).toBe(false);
+    },
+  );
 });
 
 describe("solution scene ghosts", () => {

@@ -58,6 +58,17 @@ describe("rollVars", () => {
     const rolls2 = rollVars({ a: { min: 0, max: 100 } }, () => 0.9);
     expect(rolls1.a).not.toBe(rolls2.a);
   });
+
+  it("handles prototype keys safely without touching Object.prototype", () => {
+    const vars = JSON.parse(
+      '{"__proto__":{"min":1,"max":5,"step":1,"decimals":0},"toString":{"min":2,"max":2,"decimals":0}}',
+    );
+    const rolls = rollVars(vars, () => 0.5);
+    expect(Object.getPrototypeOf(rolls)).toBeNull();
+    expect(rolls["__proto__"]).toBe(3);
+    expect(rolls["toString"]).toBe(2);
+    expect(rolls["constructor"]).toBeUndefined();
+  });
 });
 
 describe("resolveNum", () => {
@@ -66,6 +77,12 @@ describe("resolveNum", () => {
     expect(resolveNum("{{h}}", { h: 4 })).toBe(4);
     expect(resolveNum("{{nope}}", { h: 4 })).toBeNaN();
     expect(resolveNum("~{{h}}", { h: 4 })).toBeNaN(); // not an exact ref
+  });
+
+  it("ignores inherited Object.prototype properties on plain roll maps", () => {
+    expect(resolveNum("{{__proto__}}", {})).toBeNaN();
+    expect(resolveNum("{{constructor}}", {})).toBeNaN();
+    expect(resolveNum("{{toString}}", {})).toBeNaN();
   });
 });
 
@@ -103,6 +120,38 @@ describe("instantiateLesson", () => {
     expect(inst.steps[0]!.prompt).toBe("Place a prism with height 3 m.");
     const numeric = inst.steps[0]!.checks[1] as { tolerance: number };
     expect(Number.isNaN(numeric.tolerance)).toBe(true);
+  });
+
+  it("never throws when given prototype keys or missing rolls", () => {
+    const protoLesson: Lesson = {
+      id: "proto-test",
+      title: "Test {{__proto__}} {{constructor}} {{toString}}",
+      level: "intro",
+      vars: JSON.parse('{"__proto__":{"min":1,"max":5,"step":1,"decimals":0}}'),
+      objectives: ["Check {{__proto__}}"],
+      steps: [
+        {
+          id: "s1",
+          title: "Step {{toString}}",
+          prompt: "Value is {{__proto__}} and {{prototype}}",
+          level: "intro",
+          checks: [{ kind: "area-gt", min: "{{__proto__}}" }],
+        },
+      ],
+    };
+
+    // With rolls produced by rollVars: __proto__ resolves to a rolled number, others stay literal.
+    const rolled = rollVars(protoLesson.vars!, () => 0.5);
+    const instRolled = instantiateLesson(protoLesson, rolled);
+    expect(instRolled.title).toBe("Test 3 {{constructor}} {{toString}}");
+    expect(instRolled.steps[0]!.prompt).toBe("Value is 3 and {{prototype}}");
+    expect(instRolled.steps[0]!.checks[0]).toEqual({ kind: "area-gt", min: 3 });
+
+    // With an empty plain object (e.g. from JSON.parse): prototype properties are ignored and never throw.
+    const instEmpty = instantiateLesson(protoLesson, {});
+    expect(instEmpty.title).toBe("Test {{__proto__}} {{constructor}} {{toString}}");
+    expect(instEmpty.steps[0]!.prompt).toBe("Value is {{__proto__}} and {{prototype}}");
+    expect(Number.isNaN((instEmpty.steps[0]!.checks[0] as { min: number }).min)).toBe(true);
   });
 });
 
@@ -157,5 +206,17 @@ describe("roll persistence", () => {
     const plain: Lesson = { ...template, vars: undefined };
     expect(ensureRolls(plain)).toEqual({});
     expect(rerollLesson(plain)).toEqual({});
+  });
+
+  it("handles prototype keys in lesson.id safely", () => {
+    for (const id of ["__proto__", "constructor", "toString"]) {
+      const protoIdLesson: Lesson = { ...template, id };
+      const first = ensureRolls(protoIdLesson);
+      expect(Object.keys(first).sort()).toEqual(["h", "tol"]);
+      expect(ensureRolls(protoIdLesson)).toEqual(first);
+
+      const fresh = rerollLesson(protoIdLesson);
+      expect(ensureRolls(protoIdLesson)).toEqual(fresh);
+    }
   });
 });
