@@ -4,9 +4,12 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   closeSession,
+  computeStateEtag,
+  etagMatches,
   hostSession,
   isValidCode,
   joinSession,
+  loadSession,
   newCode,
   pruneExpired,
   recordProgress,
@@ -162,9 +165,9 @@ describe("host → join → progress → close roundtrip", () => {
       updatedAt: 2000,
       hintsUsed: 3,
     }).ok).toBe(true);
-    const state = teacherState(hosted.code, hosted.token);
-    if (!state.ok) return unreachable();
-    const entry = state.state.students[0]!.progress["dogfood-vol"]!;
+    const session = loadSession(hosted.code);
+    expect(session).not.toBeNull();
+    const entry = session!.students["abcd1234abcd"]!.progress["dogfood-vol"]!;
     // updatedAt is server-stamped: the client's 2000 must not win.
     expect(entry.updatedAt).toBeGreaterThanOrEqual(beforeHint);
     expect(entry).toMatchObject({
@@ -174,6 +177,111 @@ describe("host → join → progress → close roundtrip", () => {
       score: 1,
       hintsUsed: 3,
     });
+  });
+
+  it("projects teacherState progress to only the assigned lesson while keeping full history on disk", () => {
+    const hosted = hostSession(minimalLesson);
+    if ("error" in hosted) return unreachable();
+    expect(joinSession(hosted.code, "abcd1234abcd", "Ada").ok).toBe(true);
+    expect(joinSession(hosted.code, "efgh5678efgh", "Grace").ok).toBe(true);
+
+    // Record progress for the assigned lesson and 10 other historical lessons for Ada.
+    for (let i = 0; i < 10; i++) {
+      expect(
+        recordProgress(hosted.code, "abcd1234abcd", {
+          lessonId: `other-lesson-${i}`,
+          stepIdx: 1,
+          done: true,
+          score: 0.9,
+          updatedAt: Date.now(),
+        }).ok,
+      ).toBe(true);
+    }
+    expect(
+      recordProgress(hosted.code, "abcd1234abcd", {
+        lessonId: minimalLesson.id,
+        stepIdx: 2,
+        done: true,
+        score: 1,
+        updatedAt: Date.now(),
+        hintsUsed: 1,
+      }).ok,
+    ).toBe(true);
+    // Grace only has progress for an unrelated lesson.
+    expect(
+      recordProgress(hosted.code, "efgh5678efgh", {
+        lessonId: "unrelated-lesson",
+        stepIdx: 1,
+        done: false,
+        score: 0.5,
+        updatedAt: Date.now(),
+      }).ok,
+    ).toBe(true);
+
+    // Full history remains on disk.
+    const onDisk = loadSession(hosted.code);
+    expect(Object.keys(onDisk!.students["abcd1234abcd"]!.progress)).toHaveLength(11);
+    expect(Object.keys(onDisk!.students["efgh5678efgh"]!.progress)).toHaveLength(1);
+
+    // teacherState projects each student's progress to at most the assigned lesson.
+    const state = teacherState(hosted.code, hosted.token);
+    expect(state.ok).toBe(true);
+    if (!state.ok) return unreachable();
+    const ada = state.state.students.find((s) => s.id === "abcd1234abcd")!;
+    const grace = state.state.students.find((s) => s.id === "efgh5678efgh")!;
+    expect(Object.keys(ada.progress)).toEqual([minimalLesson.id]);
+    expect(ada.progress[minimalLesson.id]).toMatchObject({
+      lessonId: minimalLesson.id,
+      stepIdx: 2,
+      done: true,
+      score: 1,
+      hintsUsed: 1,
+    });
+    expect(grace.progress).toEqual({});
+  });
+
+  it("projects teacherState progress to empty objects when session.lesson is null", () => {
+    const hosted = hostSession(null);
+    if ("error" in hosted) return unreachable();
+    expect(joinSession(hosted.code, "abcd1234abcd", "Ada").ok).toBe(true);
+    expect(
+      recordProgress(hosted.code, "abcd1234abcd", {
+        lessonId: "any-lesson",
+        stepIdx: 1,
+        done: true,
+        score: 1,
+        updatedAt: Date.now(),
+      }).ok,
+    ).toBe(true);
+
+    const state = teacherState(hosted.code, hosted.token);
+    expect(state.ok).toBe(true);
+    if (!state.ok) return unreachable();
+    expect(state.state.students[0]!.progress).toEqual({});
+    // Disk still retains the record.
+    expect(loadSession(hosted.code)!.students["abcd1234abcd"]!.progress["any-lesson"]).toBeDefined();
+  });
+});
+
+describe("ETag helpers", () => {
+  it("computes deterministic quoted strong ETags", () => {
+    const a = computeStateEtag('{"code":"ABCDE"}');
+    const b = computeStateEtag('{"code":"ABCDE"}');
+    const c = computeStateEtag('{"code":"ABCDF"}');
+    expect(a).toMatch(/^"[0-9a-f]{32}"$/);
+    expect(a).toBe(b);
+    expect(a).not.toBe(c);
+  });
+
+  it("matches exact, weak, comma-separated, and wildcard If-None-Match headers", () => {
+    const etag = '"abc123"';
+    expect(etagMatches('"abc123"', etag)).toBe(true);
+    expect(etagMatches('W/"abc123"', etag)).toBe(true);
+    expect(etagMatches('"other", W/"abc123", "third"', etag)).toBe(true);
+    expect(etagMatches("*", etag)).toBe(true);
+    expect(etagMatches('"different"', etag)).toBe(false);
+    expect(etagMatches(null, etag)).toBe(false);
+    expect(etagMatches("", etag)).toBe(false);
   });
 });
 
@@ -253,13 +361,15 @@ describe("storage failure and TTL", () => {
       });
       expect(result.ok).toBe(true);
     }
+    const onDisk = loadSession(hosted.code);
+    expect(onDisk).not.toBeNull();
+    const student = onDisk!.students["abcd1234abcd"]!;
+    expect(Object.keys(student.progress).length).toBe(MAX_PROGRESS_ENTRIES);
+    // And teacherState projects null-lesson progress to {}.
     const state = teacherState(hosted.code, hosted.token);
     expect(state.ok).toBe(true);
     if (!state.ok) return unreachable();
-    const student = state.state.students[0];
-    expect(Object.keys(student.progress).length).toBeLessThanOrEqual(
-      MAX_PROGRESS_ENTRIES,
-    );
+    expect(state.state.students[0]!.progress).toEqual({});
   });
 
   it("leaves no temp files behind after writes", () => {

@@ -7,7 +7,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
 import { CODE_ALPHABET, CODE_LENGTH } from "./constants";
 import type { Lesson } from "../lessons/types";
@@ -417,6 +417,26 @@ export function recordProgress(
   return { ok: true, session };
 }
 
+/** Compute a deterministic strong ETag for a serialized ClassState JSON body. */
+export function computeStateEtag(serializedState: string): string {
+  const hash = createHash("sha256").update(serializedState).digest("hex").slice(0, 32);
+  return `"${hash}"`;
+}
+
+/** RFC 9110 §13.1.2 weak comparison for If-None-Match headers. */
+export function etagMatches(ifNoneMatch: string | null, etag: string): boolean {
+  if (!ifNoneMatch) return false;
+  const trimmed = ifNoneMatch.trim();
+  if (trimmed === "*") return true;
+  const target = etag.startsWith("W/") ? etag.slice(2) : etag;
+  for (const part of trimmed.split(",")) {
+    const candidate = part.trim();
+    const normalized = candidate.startsWith("W/") ? candidate.slice(2) : candidate;
+    if (normalized === target) return true;
+  }
+  return false;
+}
+
 export function teacherState(
   code: unknown,
   token: unknown,
@@ -428,6 +448,25 @@ export function teacherState(
   if (!session || !tokenMatches(session.token, token)) {
     return { ok: false, status: 404, error: "class not found" };
   }
+  const assignedLessonId = session.lesson?.id ?? null;
+  const students: ClassStudent[] = Object.values(session.students)
+    .map((student) => {
+      const progress: Record<string, ClassProgressEntry> = {};
+      if (
+        assignedLessonId !== null &&
+        Object.hasOwn(student.progress, assignedLessonId)
+      ) {
+        setOwn(progress, assignedLessonId, student.progress[assignedLessonId]);
+      }
+      return {
+        id: student.id,
+        name: student.name,
+        joinedAt: student.joinedAt,
+        updatedAt: student.updatedAt,
+        progress,
+      };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   return {
     ok: true,
     state: {
@@ -437,9 +476,7 @@ export function teacherState(
       lesson: session.lesson
         ? { id: session.lesson.id, title: session.lesson.title }
         : null,
-      students: Object.values(session.students).sort((a, b) =>
-        a.name.localeCompare(b.name),
-      ),
+      students,
     },
   };
 }

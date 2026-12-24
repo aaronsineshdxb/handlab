@@ -31,6 +31,42 @@ function relativeTime(ts: number): string {
   return `${Math.floor(s / 3600)}h ago`;
 }
 
+// Single shared lightweight tick so "Last seen" stays accurate during idle
+// 304 polls without re-rendering TeacherPage or forcing server payloads.
+const tickListeners = new Set<() => void>();
+let tickTimer: ReturnType<typeof setInterval> | null = null;
+
+function subscribeTimeTick(listener: () => void): () => void {
+  tickListeners.add(listener);
+  if (tickTimer === null) {
+    tickTimer = setInterval(() => {
+      for (const fn of tickListeners) fn();
+    }, 5000);
+  }
+  return () => {
+    tickListeners.delete(listener);
+    if (tickListeners.size === 0 && tickTimer !== null) {
+      clearInterval(tickTimer);
+      tickTimer = null;
+    }
+  };
+}
+
+function RelativeTime({ ts }: { ts: number }) {
+  const [label, setLabel] = useState(() => relativeTime(ts));
+
+  useEffect(() => {
+    const update = (): void => {
+      const next = relativeTime(ts);
+      setLabel((prev) => (prev === next ? prev : next));
+    };
+    update();
+    return subscribeTimeTick(update);
+  }, [ts]);
+
+  return <>{label}</>;
+}
+
 export default function TeacherPage() {
   const [hosting, setHosting] = useState<Hosting | null>(() => readHosting());
   const [state, setState] = useState<ClassState | null>(null);
@@ -45,6 +81,9 @@ export default function TeacherPage() {
   const { announce } = useStatusAnnouncer();
   const prevAssignedRef = useRef<string | null>(null);
   const prevEndedRef = useRef(false);
+  const etagRef = useRef<string | null>(null);
+  const errorRef = useRef<string | null>(null);
+  errorRef.current = error;
 
   const code = hosting?.code ?? "";
   // "localhost" resolves to each student's own device: a teacher who opened
@@ -61,15 +100,18 @@ export default function TeacherPage() {
   useEffect(() => {
     if (!hosting || ended) return;
     let cancelled = false;
+    etagRef.current = null;
     const poll = (): void => {
-      fetchClassState(hosting.code, hosting.token)
-        .then((s) => {
+      fetchClassState(hosting.code, hosting.token, etagRef.current)
+        .then((res) => {
           if (cancelled) return;
-          setState(s);
+          if (res.etag) etagRef.current = res.etag;
           // A poll that succeeds again clears an earlier failure: one Wi-Fi
           // blip used to leave its error on screen for the rest of the class.
-          setError(null);
-          if (s.closed) setEnded(true);
+          if (errorRef.current !== null) setError(null);
+          if (!res.modified) return;
+          setState(res.state);
+          if (res.state.closed) setEnded(true);
         })
         .catch((err: unknown) => {
           if (cancelled) return;
@@ -319,7 +361,7 @@ export default function TeacherPage() {
                       <td>{p ? p.stepIdx + 1 : "—"}</td>
                       <td>{p ? `${Math.round(p.score * 100)}%` : "—"}</td>
                       <td>{p?.hintsUsed ?? 0}</td>
-                      <td>{relativeTime(st.updatedAt)}</td>
+                      <td><RelativeTime ts={st.updatedAt} /></td>
                     </tr>
                   );
                 })}
@@ -351,6 +393,7 @@ export default function TeacherPage() {
                 } catch {
                   /* nothing persisted to remove */
                 }
+                etagRef.current = null;
                 setHosting(null);
                 setState(null);
                 setEnded(false);
