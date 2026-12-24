@@ -52,7 +52,7 @@ export {
 
 const INFER_W = 192;
 const MIN_INTERVAL_MS = 120; // ~8.3fps cap on fast WebGPU; 0ms idle gap on slower WASM
-const IDLE_RETRY_MS = 120; // retry cadence while paused or waiting for video frames
+const IDLE_RETRY_MS = 120; // retry cadence while waiting for video frames or after transient errors
 // Consecutive failed inferences tolerated before depth reports "error". A
 // persistent failure used to retry at IDLE_RETRY_MS forever behind a "live"
 // status, so a worker whose every inference threw looked healthy.
@@ -110,7 +110,7 @@ export class DepthAnythingV2Provider implements DepthProvider {
   }
 
   private scheduleNext(delayMs: number): void {
-    if (!this.running) return;
+    if (!this.running || this.paused) return;
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(this.loop, Math.max(0, delayMs));
   }
@@ -203,7 +203,9 @@ export class DepthAnythingV2Provider implements DepthProvider {
     const m = e.data as DepthWorkerOutMsg;
     if (m.type === "inferError") {
       this.inFlight = false;
-      if (this.onInferFailed(new Error(m.msg))) this.scheduleNext(IDLE_RETRY_MS);
+      if (this.onInferFailed(new Error(m.msg)) && !this.paused) {
+        this.scheduleNext(IDLE_RETRY_MS);
+      }
       return;
     }
     if (m.type !== "map") return;
@@ -222,8 +224,10 @@ export class DepthAnythingV2Provider implements DepthProvider {
     if (this.infers % 8 === 1) this.fpsT0 = now;
     else if (this.infers % 8 === 0 && this.fpsT0 > 0)
       this.fps = 8000 / Math.max(1, now - this.fpsT0);
-    const elapsed = now - this.lastInferStart;
-    this.scheduleNext(Math.max(0, MIN_INTERVAL_MS - elapsed));
+    if (!this.paused) {
+      const elapsed = now - this.lastInferStart;
+      this.scheduleNext(Math.max(0, MIN_INTERVAL_MS - elapsed));
+    }
   }
 
   async start(video: HTMLVideoElement): Promise<void> {
@@ -249,7 +253,7 @@ export class DepthAnythingV2Provider implements DepthProvider {
         return;
       }
       this.setStatus("live", "depth v2 live");
-      void this.loop();
+      if (!this.paused) void this.loop();
       return;
     }
     if (!this.running) return;
@@ -270,7 +274,7 @@ export class DepthAnythingV2Provider implements DepthProvider {
       if (!this.running) return;
       this.estimator = est;
       this.setStatus("live", "depth v2 live");
-      void this.loop();
+      if (!this.paused) void this.loop();
     } catch (err) {
       this.running = false;
       const msg = err instanceof Error ? err.message : String(err);
@@ -279,11 +283,8 @@ export class DepthAnythingV2Provider implements DepthProvider {
   }
 
   private loop = async (): Promise<void> => {
-    if (!this.running) return;
-    if (this.paused || this.inFlight) {
-      this.scheduleNext(IDLE_RETRY_MS);
-      return;
-    }
+    this.timer = undefined;
+    if (!this.running || this.paused || this.inFlight) return;
     let dispatchedToWorker = false;
     try {
       dispatchedToWorker = await this.inferOnce();
@@ -291,7 +292,7 @@ export class DepthAnythingV2Provider implements DepthProvider {
       this.inFlight = false;
       if (!this.onInferFailed(err)) return;
     }
-    if (!this.running) return;
+    if (!this.running || this.paused) return;
     if (!dispatchedToWorker) {
       const elapsed = performance.now() - this.lastInferStart;
       this.scheduleNext(
@@ -303,7 +304,24 @@ export class DepthAnythingV2Provider implements DepthProvider {
   };
 
   setPaused(paused: boolean): void {
+    const wasPaused = this.paused;
     this.paused = paused;
+    if (paused) {
+      if (this.timer) {
+        clearTimeout(this.timer);
+        this.timer = undefined;
+      }
+      return;
+    }
+    if (
+      wasPaused &&
+      this.running &&
+      this.status === "live" &&
+      !this.inFlight &&
+      !this.timer
+    ) {
+      this.scheduleNext(0);
+    }
   }
 
   private drawToScratch(
@@ -350,7 +368,7 @@ export class DepthAnythingV2Provider implements DepthProvider {
             resizeQuality: "low",
           });
         } catch {
-          if (!this.worker || !this.running) {
+          if (!this.worker || !this.running || this.paused) {
             this.inFlight = false;
             return false;
           }
@@ -372,7 +390,7 @@ export class DepthAnythingV2Provider implements DepthProvider {
         }
         bmp = await createImageBitmap(scratch);
       }
-      if (!this.worker || !this.running) {
+      if (!this.worker || !this.running || this.paused) {
         bmp.close();
         this.inFlight = false;
         return false;

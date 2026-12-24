@@ -866,12 +866,20 @@ export class HandLabEngine {
           this.mono.setPaused(document.hidden);
         };
         document.addEventListener("visibilitychange", this.onVisibility);
+        this.mono.setPaused(document.hidden);
         this.opts.onCamLive?.();
         // Start Depth AI once the camera is live.
         if (!this.disposed && this.pipeline.isLive) {
           this.attachDepthListener();
           void this.mono.start(this.opts.video);
         }
+      },
+      onCamLost: () => {
+        if (this.onVisibility) {
+          document.removeEventListener("visibilitychange", this.onVisibility);
+          this.onVisibility = null;
+        }
+        this.mono.stop();
       },
     });
 
