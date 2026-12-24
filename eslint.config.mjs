@@ -16,7 +16,7 @@ const eslintConfig = [
     files: ["**/*.{ts,tsx,mts,mjs}"],
     rules: {
       "@typescript-eslint/no-unused-vars": [
-        "warn",
+        "error",
         {
           args: "after-used",
           argsIgnorePattern: "^_",
