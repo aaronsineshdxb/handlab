@@ -1,17 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import Link from "next/link";
 import "./teacher.css";
-import { LESSONS } from "../../lib/lessons/lessons.geometry";
-import { isLesson } from "../../lib/lessons/validation";
+import { LESSON_META } from "../../lib/lessons/lessons.meta";
 import type { Lesson } from "../../lib/lessons/types";
 import {
   closeClass,
   fetchClassState,
   hostClass,
 } from "../../lib/classroom/client";
-import { rosterCsv } from "../../lib/classroom/csv";
 import type { ClassState } from "../../lib/classroom/types";
 import { useStatusAnnouncer } from "../../components/LiveAnnouncer";
 
@@ -36,7 +33,7 @@ export default function TeacherPage() {
   const [state, setState] = useState<ClassState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [lessonChoice, setLessonChoice] = useState<string>(LESSONS[0]?.id ?? "");
+  const [lessonChoice, setLessonChoice] = useState<string>(LESSON_META[0]?.id ?? "");
   const [importedLesson, setImportedLesson] = useState<Lesson | null>(null);
   const [joinUrl, setJoinUrl] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
@@ -88,10 +85,11 @@ export default function TeacherPage() {
     setBusy(true);
     setError(null);
     try {
-      const lesson =
-        importedLesson ??
-        LESSONS.find(({ id }) => id === lessonChoice) ??
-        null;
+      let lesson: Lesson | null = importedLesson;
+      if (!lesson) {
+        const { LESSONS } = await import("../../lib/lessons/lessons.geometry");
+        lesson = LESSONS.find(({ id }) => id === lessonChoice) ?? null;
+      }
       const res = await hostClass(lesson);
       try {
         localStorage.setItem(HOSTING_KEY, JSON.stringify(res));
@@ -121,16 +119,23 @@ export default function TeacherPage() {
   }, [hosting]);
 
   const onImportLesson = async (f: File): Promise<void> => {
+    let parsed: unknown;
     try {
-      const parsed: unknown = JSON.parse(await f.text());
+      parsed = JSON.parse(await f.text());
+    } catch {
+      setError("not valid JSON");
+      return;
+    }
+    try {
+      const { isLesson } = await import("../../lib/lessons/validation");
       if (!isLesson(parsed)) {
         setError("lesson JSON failed validation");
         return;
       }
       setImportedLesson(parsed);
       setError(null);
-    } catch {
-      setError("not valid JSON");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "could not validate lesson");
     }
   };
 
@@ -145,22 +150,27 @@ export default function TeacherPage() {
     }
   };
 
-  const downloadCsv = (): void => {
+  const downloadCsv = async (): Promise<void> => {
     if (!state) return;
-    const blob = new Blob([rosterCsv(state)], { type: "text/csv" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `handlab-class-${state.code}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    try {
+      const { rosterCsv } = await import("../../lib/classroom/csv");
+      const blob = new Blob([rosterCsv(state)], { type: "text/csv" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `handlab-class-${state.code}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "could not export CSV");
+    }
   };
 
   const assignedTitle =
     importedLesson?.title ??
-    LESSONS.find(({ id }) => id === lessonChoice)?.title ??
+    LESSON_META.find(({ id }) => id === lessonChoice)?.title ??
     "—";
 
   const assignedLabel = `${assignedTitle}${importedLesson ? " (imported)" : ""}`;
@@ -193,9 +203,10 @@ export default function TeacherPage() {
           Host a class, share the code, watch progress live. Runs on this
           app&apos;s own server — keep the app running during class.
         </p>
-        <Link className="teacher-back" href="/">
+        {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- plain anchor avoids pulling next/link chunk into /teacher */}
+        <a className="teacher-back" href="/">
           ← back to the lab
-        </Link>
+        </a>
       </header>
 
       {!hosting && (
@@ -209,7 +220,7 @@ export default function TeacherPage() {
               aria-label="Lesson to assign"
               disabled={!!importedLesson}
             >
-              {LESSONS.map((l) => (
+              {LESSON_META.map((l) => (
                 <option key={l.id} value={l.id}>
                   {l.title} · {l.level}
                 </option>
@@ -333,7 +344,7 @@ export default function TeacherPage() {
           </div>
 
           <div className="teacher-actions">
-            <button type="button" className="btn ghost" onClick={downloadCsv} disabled={!state}>
+            <button type="button" className="btn ghost" onClick={() => void downloadCsv()} disabled={!state}>
               Export CSV
             </button>
             {!ended && (

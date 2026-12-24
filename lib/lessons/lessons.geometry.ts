@@ -1,10 +1,9 @@
 import type { Lesson } from "./types";
+import { LESSON_META } from "./lessons.meta";
 
 export const LESSONS: Lesson[] = [
   {
-    id: "shapes-101",
-    title: "Shapes 101",
-    level: "intro",
+    ...LESSON_META[0],
     domain: "geometry",
     topic: "shapes",
     objectives: ["Identify cube/sphere/cone"],
@@ -33,9 +32,7 @@ export const LESSONS: Lesson[] = [
     ],
   },
   {
-    id: "measure-lines",
-    title: "Measure & Close",
-    level: "intro",
+    ...LESSON_META[1],
     domain: "geometry",
     topic: "measurement",
     objectives: ["Close a loop, read area"],
@@ -51,9 +48,7 @@ export const LESSONS: Lesson[] = [
     ],
   },
   {
-    id: "volume-adv",
-    title: "Volume Thinking",
-    level: "advanced",
+    ...LESSON_META[2],
     domain: "geometry",
     topic: "volume",
     objectives: ["Estimate volume"],
@@ -75,9 +70,7 @@ export const LESSONS: Lesson[] = [
     ],
   },
   {
-    id: "angles-adv",
-    title: "Angle Hunt",
-    level: "advanced",
+    ...LESSON_META[3],
     domain: "geometry",
     topic: "angles",
     objectives: [
@@ -126,9 +119,7 @@ export const LESSONS: Lesson[] = [
     ],
   },
   {
-    id: "estimate-1",
-    title: "Estimate Then Verify",
-    level: "advanced",
+    ...LESSON_META[4],
     domain: "geometry",
     topic: "estimation",
     objectives: ["Estimate before measuring", "Judge your own error"],

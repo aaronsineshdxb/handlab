@@ -21,6 +21,7 @@ import { describe, expect, it } from "vitest";
 const BUDGET_GZ: Record<string, number> = {
   "/page": 108 * 1024,
   "/vr/page": 108 * 1024,
+  "/teacher/page": 108 * 1024,
 };
 
 const manifestPath = join(process.cwd(), ".next/app-build-manifest.json");

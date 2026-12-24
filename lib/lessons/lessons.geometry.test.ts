@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { LESSONS } from "./lessons.geometry";
+import { LESSON_META } from "./lessons.meta";
 
 describe("LESSONS", () => {
+  it("matches LESSON_META for id, title, and level", () => {
+    expect(LESSON_META).toEqual(
+      LESSONS.map(({ id, title, level }) => ({ id, title, level })),
+    );
+  });
+
   it("contains the geometry seed lessons and their checks", () => {
     expect(LESSONS.map((lesson) => lesson.id)).toEqual([
       "shapes-101",

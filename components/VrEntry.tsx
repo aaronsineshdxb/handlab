@@ -1,7 +1,6 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import Link from "next/link";
 import { useEffect, useState } from "react";
 import Boot from "./Boot";
 import { isIPadOS } from "../lib/caps";
@@ -32,9 +31,10 @@ export default function VrEntry() {
           </h1>
           <p>VR needs a headset browser — this iPad gets the full touch lab instead.</p>
           <p>
-            <Link className="btn" href="/">
+            {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- plain anchor avoids pulling next/link chunk into /vr */}
+            <a className="btn" href="/">
               Back to the lab
-            </Link>
+            </a>
           </p>
         </div>
       </main>
