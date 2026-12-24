@@ -203,7 +203,13 @@ if (part === "all" || part === "lessons") {
     ],
   };
   const hosted = await (await fetch(ORIGIN + "/api/class/host", {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ lesson }),
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      origin: ORIGIN,
+      "x-host-secret": process.env.HANDLAB_HOST_SECRET ?? "",
+    },
+    body: JSON.stringify({ lesson }),
   })).json();
   const roster = async () => {
     const s = await (await fetch(`${ORIGIN}/api/class/state?code=${hosted.code}`, { headers: { "x-host-token": hosted.token } })).json();
