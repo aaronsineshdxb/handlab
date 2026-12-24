@@ -80,10 +80,14 @@ export function clearJoinState(): void {
   }
 }
 
-async function postJson<T>(url: string, body: unknown): Promise<T> {
+async function postJson<T>(
+  url: string,
+  body: unknown,
+  extraHeaders?: Record<string, string>,
+): Promise<T> {
   const res = await fetch(url, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...extraHeaders },
     body: JSON.stringify(body),
   });
   const data: unknown = await res.json().catch(() => null);
@@ -99,8 +103,15 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
   return data as T;
 }
 
-export async function hostClass(lesson: Lesson | null): Promise<HostResponse> {
-  return postJson<HostResponse>("/api/class/host", { lesson });
+export async function hostClass(
+  lesson: Lesson | null,
+  hostSecret: string,
+): Promise<HostResponse> {
+  return postJson<HostResponse>(
+    "/api/class/host",
+    { lesson },
+    { "x-host-secret": hostSecret.trim() },
+  );
 }
 
 export async function joinClass(
@@ -122,18 +133,34 @@ export function postProgress(
   studentId: string,
   entry: ClassProgressEntry,
 ): void {
-  void postJson("/api/class/progress", { code, studentId, entry }).catch(() => {});
+  void postJson("/api/class/progress", { code, studentId, entry }).catch(
+    () => {},
+  );
 }
+
+export type ClassStateFetchResult =
+  | { modified: true; state: ClassState; etag: string | null }
+  | { modified: false; etag: string | null };
 
 export async function fetchClassState(
   code: string,
   token: string,
-): Promise<ClassState> {
-  const res = await fetch(`/api/class/state?code=${encodeURIComponent(code)}`, {
+  etag?: string | null,
+): Promise<ClassStateFetchResult> {
+  const headers: Record<string, string> = {
     // The token rides in a header: a query string would land in server
     // access logs, browser history and the Referer header.
-    headers: { "x-host-token": token },
+    "x-host-token": token,
+  };
+  if (etag) headers["if-none-match"] = etag;
+  const res = await fetch(`/api/class/state?code=${encodeURIComponent(code)}`, {
+    headers,
+    cache: "no-store",
   });
+  const responseEtag = res.headers.get("etag");
+  if (res.status === 304) {
+    return { modified: false, etag: responseEtag ?? etag ?? null };
+  }
   const data: unknown = await res.json().catch(() => null);
   if (!res.ok) {
     const message =
@@ -142,7 +169,7 @@ export async function fetchClassState(
         : `request failed (${res.status})`;
     throw Object.assign(new Error(message), { status: res.status });
   }
-  return data as ClassState;
+  return { modified: true, state: data as ClassState, etag: responseEtag };
 }
 
 export async function closeClass(code: string, token: string): Promise<void> {

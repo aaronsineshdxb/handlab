@@ -17,7 +17,9 @@ export interface SceneChrome {
 
 export interface MaterialCache {
   get(color: string): THREE.MeshStandardMaterial;
-  forEach(fn: (material: THREE.MeshStandardMaterial, color: string) => void): void;
+  forEach(
+    fn: (material: THREE.MeshStandardMaterial, color: string) => void,
+  ): void;
   dispose(): void;
 }
 
@@ -78,7 +80,7 @@ export function createSceneChrome(
 
   const hoverRingGeo = new THREE.TorusGeometry(0.55, 0.025, 10, 40);
   const hoverRingMat = new THREE.MeshBasicMaterial({
-    color: 0xB26A00,
+    color: 0xb26a00,
     transparent: true,
     opacity: 0.9,
     depthTest: false,

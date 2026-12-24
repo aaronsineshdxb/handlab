@@ -6,7 +6,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import QuizCard, { QuizSuccessToast } from "./QuizCard";
 import { LiveAnnouncerProvider } from "./LiveAnnouncer";
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+(
+  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
 
 let root: Root | null = null;
 let container: HTMLElement | null = null;
@@ -54,7 +56,9 @@ describe("QuizCard focus and aria-disabled behavior", () => {
       );
     });
 
-    const buttons = [...container.querySelectorAll(".quiz-card__option")] as HTMLButtonElement[];
+    const buttons = [
+      ...container.querySelectorAll(".quiz-card__option"),
+    ] as HTMLButtonElement[];
     const correctBtn = buttons[1]!;
     correctBtn.focus();
     expect(document.activeElement).toBe(correctBtn);
@@ -108,8 +112,11 @@ describe("QuizCard accessibility", () => {
       );
     });
 
-    const buttons = container.querySelectorAll<HTMLButtonElement>(".quiz-card__option");
-    const assertive = container.querySelector('[data-live-announcer="assertive"]')!;
+    const buttons =
+      container.querySelectorAll<HTMLButtonElement>(".quiz-card__option");
+    const assertive = container.querySelector(
+      '[data-live-announcer="assertive"]',
+    )!;
     const polite = container.querySelector('[data-live-announcer="polite"]')!;
 
     // First wrong click
@@ -123,7 +130,9 @@ describe("QuizCard accessibility", () => {
     act(() => {
       vi.advanceTimersByTime(40);
     });
-    expect(assertive.textContent).toBe("Not quite. Try again. Hint: Count on your fingers.");
+    expect(assertive.textContent).toBe(
+      "Not quite. Try again. Hint: Count on your fingers.",
+    );
 
     // Second identical wrong click clears first, then re-queues
     act(() => {
@@ -133,7 +142,9 @@ describe("QuizCard accessibility", () => {
     act(() => {
       vi.advanceTimersByTime(40);
     });
-    expect(assertive.textContent).toBe("Not quite. Try again. Hint: Count on your fingers.");
+    expect(assertive.textContent).toBe(
+      "Not quite. Try again. Hint: Count on your fingers.",
+    );
 
     // Correct click shows CheckIcon and announces politely
     act(() => {

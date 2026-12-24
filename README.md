@@ -1,8 +1,8 @@
 # HANDLAB — 3D Hand Cursor
 
-site that turns your webcam into a floating 3D pointer. Move your index finger to 
+site that turns your webcam into a floating 3D pointer. Move your index finger to
 fly a cursor through 3D space,
-pinch to click, grab, and place objects 
+pinch to click, grab, and place objects
 
 ```Demo online
 https://handlab.runs-on.dev/
@@ -24,6 +24,40 @@ render resolution and hand-tracking rate to hold frame rate on modest hardware.
 The app starts in a lightweight mouse-first workspace. Use `gestures` to open
 the help drawer and `camera` to show the tracking preview when you need it;
 the preview opens automatically after webcam permission succeeds.
+
+## Verification
+
+Run the CI verification sequence locally (build before `npm test` so
+`lib/perf-budget.test.ts` checks `.next/app-build-manifest.json`):
+
+```bash
+npm run lint
+npm run typecheck
+npm run build
+npm test
+```
+
+Additional local checks:
+
+```bash
+npm run format:check   # check Prettier formatting (use `npm run format` to fix)
+npm run e2e            # Playwright smoke suite
+npm run build:wasm     # rebuild public/wasm/handlab_sw3d.wasm from rust/sw3d
+```
+
+For Rust changes under `rust/sw3d` (toolchain components `rustfmt` and `clippy`
+are pinned in `rust/sw3d/rust-toolchain.toml`):
+
+```bash
+cd rust/sw3d
+cargo fmt --check
+cargo clippy -- -D warnings
+cargo test
+```
+
+`npm install` activates Husky pre-commit hooks automatically, running
+`lint-staged` (Prettier + ESLint) on staged source files and `cargo fmt --check`
+and `cargo clippy -- -D warnings` whenever files under `rust/sw3d/` are staged.
 
 ## Teaching mode
 
@@ -83,21 +117,24 @@ the code is the join capability, the host token (kept in the teacher browser)
 gates roster/close endpoints, and sessions expire after 12 h. On serverless
 hosts (e.g. Vercel) hosting reports that it needs a persistent machine;
 the rest of the app is unaffected.
-The host endpoint is the only unauthenticated write, so it is same-origin
-only (`Sec-Fetch-Site` / `Origin` check): a page the teacher visits cannot
-create classes behind their back. The host token travels in the
-`x-host-token` header rather than the query string, so it never lands in
-server access logs, browser history or the `Referer` header.
+Hosting requires a teacher host secret: set `HANDLAB_HOST_SECRET` on the server
+(required for multi-worker deployments so every worker shares the same secret) or
+copy the per-process startup secret printed in the server log when it is unset.
+The teacher desk sends it in the `x-host-secret` header, and the host endpoint is
+also same-origin only (`Sec-Fetch-Site` / `Origin` check) and rate-limited per
+client IP, so a page the teacher visits cannot create classes behind their back.
+The host token travels in the `x-host-token` header rather than the query string,
+so it never lands in server access logs, browser history or the `Referer` header.
 
 ## Structure
 
-| Path | What |
-|---|---|
-| `app/page.tsx` | Route entry, renders `LabEntry` |
-| `app/layout.tsx` | Metadata, fonts, favicon |
-| `components/LabEntry.tsx` | Dynamic entry — lazy-loads `ShowcaseLab` (ssr: false) |
-| `components/ShowcaseLab.tsx` | Live lab: rail + drawers, engine lifecycle, lessons |
-| `lib/engine.ts` | `HandLabEngine`: Three.js scene, gestures, MediaPipe tracking, measurement |
+| Path                         | What                                                                       |
+| ---------------------------- | -------------------------------------------------------------------------- |
+| `app/page.tsx`               | Route entry, renders `LabEntry`                                            |
+| `app/layout.tsx`             | Metadata, fonts, favicon                                                   |
+| `components/LabEntry.tsx`    | Dynamic entry — lazy-loads `ShowcaseLab` (ssr: false)                      |
+| `components/ShowcaseLab.tsx` | Live lab: rail + drawers, engine lifecycle, lessons                        |
+| `lib/engine.ts`              | `HandLabEngine`: Three.js scene, gestures, MediaPipe tracking, measurement |
 
 The 3D engine is imperative and lives in `HandLabEngine` (created in a
 `useEffect`, destroyed on unmount). React owns the HUD state; the engine pushes
@@ -110,24 +147,24 @@ preview; the preview opens automatically after webcam permission succeeds.
 
 ## Controls
 
-| Input | Action |
-|---|---|
-| Move index finger | Cursor follows your view (screen right / up) |
-| Push hand in / out | Cursor depth (into / out of the screen) |
-| Left hand height | Depth slider along the view axis |
-| Pinch tap | Click / place object / drop line point |
-| Pinch hold | Grab + drag objects or line vertices in 3D |
-| Fist (hold 0.6s) | Delete hovered object |
-| Two-hand pinch + spread/close | Pinch both hands, spread to enlarge / close to shrink shape |
-| Mouse move / wheel | Move on view plane / scroll zooms the camera (drag orbits) |
-| `1–0` | Select shape (first 10 shapes) |
-| `⇧Shift`+`1–5` | Select shapes 11–15 (prism, pyramid, dome, hexPrism, triPrism) |
-| `L` | Line mode |
-| `P` | Place current shape (works in line mode) |
-| `Shift+click` | Place current shape (works in line mode, mouse) |
-| `R` | Recenter hand control |
-| `Esc` / `Enter` | Finish line chain / exit line mode |
-| `Delete` | Delete hovered object |
+| Input                         | Action                                                         |
+| ----------------------------- | -------------------------------------------------------------- |
+| Move index finger             | Cursor follows your view (screen right / up)                   |
+| Push hand in / out            | Cursor depth (into / out of the screen)                        |
+| Left hand height              | Depth slider along the view axis                               |
+| Pinch tap                     | Click / place object / drop line point                         |
+| Pinch hold                    | Grab + drag objects or line vertices in 3D                     |
+| Fist (hold 0.6s)              | Delete hovered object                                          |
+| Two-hand pinch + spread/close | Pinch both hands, spread to enlarge / close to shrink shape    |
+| Mouse move / wheel            | Move on view plane / scroll zooms the camera (drag orbits)     |
+| `1–0`                         | Select shape (first 10 shapes)                                 |
+| `⇧Shift`+`1–5`                | Select shapes 11–15 (prism, pyramid, dome, hexPrism, triPrism) |
+| `L`                           | Line mode                                                      |
+| `P`                           | Place current shape (works in line mode)                       |
+| `Shift+click`                 | Place current shape (works in line mode, mouse)                |
+| `R`                           | Recenter hand control                                          |
+| `Esc` / `Enter`               | Finish line chain / exit line mode                             |
+| `Delete`                      | Delete hovered object                                          |
 
 The bottom controls stay clear of the shape palette, and the workspace adapts
 to smaller screens with a compact scrollable toolbar. When no hand is
@@ -253,7 +290,6 @@ The toolbar's SCENE section:
   full scene export each time, was the single largest source of drag jank.
 
 ## VR (`/vr` route)
-
 
 - `Enter VR` requests an `immersive-vr` session (`local-floor` + `hand-tracking`
   optional features) via `lib/xr/session.ts`. Requires HTTPS (Vercel OK) and a

@@ -51,15 +51,40 @@ function makeHandlers() {
 
 describe("isEditableTarget", () => {
   it("returns true for INPUT, TEXTAREA, and contentEditable elements", () => {
-    expect(isEditableTarget({ tagName: "INPUT", isContentEditable: false } as unknown as EventTarget)).toBe(true);
-    expect(isEditableTarget({ tagName: "TEXTAREA", isContentEditable: false } as unknown as EventTarget)).toBe(true);
-    expect(isEditableTarget({ tagName: "DIV", isContentEditable: true } as unknown as EventTarget)).toBe(true);
+    expect(
+      isEditableTarget({
+        tagName: "INPUT",
+        isContentEditable: false,
+      } as unknown as EventTarget),
+    ).toBe(true);
+    expect(
+      isEditableTarget({
+        tagName: "TEXTAREA",
+        isContentEditable: false,
+      } as unknown as EventTarget),
+    ).toBe(true);
+    expect(
+      isEditableTarget({
+        tagName: "DIV",
+        isContentEditable: true,
+      } as unknown as EventTarget),
+    ).toBe(true);
   });
 
   it("returns false for null or non-editable elements", () => {
     expect(isEditableTarget(null)).toBe(false);
-    expect(isEditableTarget({ tagName: "DIV", isContentEditable: false } as unknown as EventTarget)).toBe(false);
-    expect(isEditableTarget({ tagName: "BUTTON", isContentEditable: false } as unknown as EventTarget)).toBe(false);
+    expect(
+      isEditableTarget({
+        tagName: "DIV",
+        isContentEditable: false,
+      } as unknown as EventTarget),
+    ).toBe(false);
+    expect(
+      isEditableTarget({
+        tagName: "BUTTON",
+        isContentEditable: false,
+      } as unknown as EventTarget),
+    ).toBe(false);
   });
 });
 
@@ -78,8 +103,13 @@ describe("handleSharedLabShortcut", () => {
 
   it("suppresses events targeting editable elements", () => {
     const h = makeHandlers();
-    const input = { tagName: "INPUT", isContentEditable: false } as unknown as EventTarget;
-    expect(handleSharedLabShortcut(makeKeyEvent({ key: "1", target: input }), h)).toBe(true);
+    const input = {
+      tagName: "INPUT",
+      isContentEditable: false,
+    } as unknown as EventTarget;
+    expect(
+      handleSharedLabShortcut(makeKeyEvent({ key: "1", target: input }), h),
+    ).toBe(true);
     expect(h.setShape).not.toHaveBeenCalled();
   });
 

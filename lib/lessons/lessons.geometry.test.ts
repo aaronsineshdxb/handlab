@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { LESSONS } from "./lessons.geometry";
+import { LESSON_META } from "./lessons.meta";
 
 describe("LESSONS", () => {
+  it("matches LESSON_META for id, title, and level", () => {
+    expect(LESSON_META).toEqual(
+      LESSONS.map(({ id, title, level }) => ({ id, title, level })),
+    );
+  });
+
   it("contains the geometry seed lessons and their checks", () => {
     expect(LESSONS.map((lesson) => lesson.id)).toEqual([
       "shapes-101",
@@ -35,8 +42,10 @@ describe("LESSONS", () => {
 
   it("estimate-then-verify lesson stores the numeric reveal", () => {
     const lesson = LESSONS.find(({ id }) => id === "estimate-1");
-    expect(lesson!.steps.some(({ checks }) =>
-      checks.some((check) => check.kind === "numeric"),
-    )).toBe(true);
+    expect(
+      lesson!.steps.some(({ checks }) =>
+        checks.some((check) => check.kind === "numeric"),
+      ),
+    ).toBe(true);
   });
 });

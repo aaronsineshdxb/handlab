@@ -1,12 +1,12 @@
 "use client";
 
+import { memo, useEffect, useRef, type ReactNode } from "react";
 import {
-  memo,
-  useEffect,
-  useRef,
-  type ReactNode,
-} from "react";
-import { motion, useMotionValue, useReducedMotion, useSpring } from "motion/react";
+  motion,
+  useMotionValue,
+  useReducedMotion,
+  useSpring,
+} from "motion/react";
 import { useFinePointer } from "../../lib/useFinePointer";
 
 /** React Bits Magnet pattern, tokenized. Pulls the child toward the cursor

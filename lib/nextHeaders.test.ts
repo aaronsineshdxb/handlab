@@ -45,7 +45,9 @@ describe("static asset cache headers", () => {
     for (const src of ["/wasm/:path*", "/models/:path*", "/ort/:path*"]) {
       const rule = all.find((r) => r.source === src);
       expect(rule, `missing ${src} rule`).toBeDefined();
-      expect(rule!.headers.find((h) => h.key === "Content-Encoding")).toBeUndefined();
+      expect(
+        rule!.headers.find((h) => h.key === "Content-Encoding"),
+      ).toBeUndefined();
     }
   });
 
@@ -72,8 +74,9 @@ describe("static asset cache headers", () => {
   it("locks connect-src to same-origin now that depth weights are vendored", async () => {
     const all = await rules();
     const rule = all.find((r) => r.source === "/(.*)");
-    const csp = rule!.headers.find((h) => h.key === "Content-Security-Policy")!
-      .value;
+    const csp = rule!.headers.find(
+      (h) => h.key === "Content-Security-Policy",
+    )!.value;
     const connectSrc = csp
       .split(";")
       .map((d) => d.trim())
@@ -106,8 +109,9 @@ describe("static asset cache headers", () => {
   it("does not weaken the CSP when adding cache rules", async () => {
     const all = await rules();
     const rule = all.find((r) => r.source === "/(.*)");
-    const csp = rule!.headers.find((h) => h.key === "Content-Security-Policy")!
-      .value;
+    const csp = rule!.headers.find(
+      (h) => h.key === "Content-Security-Policy",
+    )!.value;
     expect(csp).toContain("frame-ancestors 'self'");
     expect(csp).toContain("object-src 'none'");
     expect(csp).toContain("default-src 'self'");
@@ -116,8 +120,9 @@ describe("static asset cache headers", () => {
   it("keeps font-src and style-src free of external Google Fonts hosts for self-hosted fonts", async () => {
     const all = await rules();
     const rule = all.find((r) => r.source === "/(.*)");
-    const csp = rule!.headers.find((h) => h.key === "Content-Security-Policy")!
-      .value;
+    const csp = rule!.headers.find(
+      (h) => h.key === "Content-Security-Policy",
+    )!.value;
     expect(csp).toContain("font-src 'self'");
     expect(csp).not.toContain("fonts.gstatic.com");
     expect(csp).not.toContain("fonts.googleapis.com");

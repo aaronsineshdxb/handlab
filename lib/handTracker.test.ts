@@ -32,7 +32,13 @@ const postable = (msg: ResultMsg, transfer: Transferable[]): void => {
 describe("hand tracker result transfer list", () => {
   it("hands with a detected hand post cleanly (buffers, not views)", () => {
     const hands = [packedHand(1), packedHand(2)];
-    const msg: ResultMsg = { type: "result", ts: 123, detectMs: 45, hands, handed: ["Left", "Right"] };
+    const msg: ResultMsg = {
+      type: "result",
+      ts: 123,
+      detectMs: 45,
+      hands,
+      handed: ["Left", "Right"],
+    };
     const transfer = resultTransfer(hands);
     expect(transfer).toHaveLength(2);
     for (const t of transfer) expect(t).toBeInstanceOf(ArrayBuffer);
@@ -40,7 +46,13 @@ describe("hand tracker result transfer list", () => {
   });
 
   it("empty hands post cleanly", () => {
-    const msg: ResultMsg = { type: "result", ts: 1, detectMs: 2, hands: [], handed: [] };
+    const msg: ResultMsg = {
+      type: "result",
+      ts: 1,
+      detectMs: 2,
+      hands: [],
+      handed: [],
+    };
     expect(() => postable(msg, resultTransfer(msg.hands))).not.toThrow();
   });
 
@@ -48,7 +60,13 @@ describe("hand tracker result transfer list", () => {
     const hands = [packedHand(7)];
     const transfer = resultTransfer(hands);
     const clone = structuredClone(
-      { type: "result", ts: 1, detectMs: 1, hands, handed: ["Right"] } satisfies ResultMsg,
+      {
+        type: "result",
+        ts: 1,
+        detectMs: 1,
+        hands,
+        handed: ["Right"],
+      } satisfies ResultMsg,
       { transfer },
     ) as ResultMsg;
     expect(clone.hands).toHaveLength(1);
@@ -61,7 +79,13 @@ describe("hand tracker result transfer list", () => {
 
   it("the old bug — posting the views — really throws (negative control)", () => {
     const hands = [packedHand(3)];
-    const msg: ResultMsg = { type: "result", ts: 1, detectMs: 1, hands, handed: ["Right"] };
+    const msg: ResultMsg = {
+      type: "result",
+      ts: 1,
+      detectMs: 1,
+      hands,
+      handed: ["Right"],
+    };
     // Chromium words it "…does not have a transferable type."; Node's
     // structuredClone says "Found invalid value in transferList." — either
     // way the views-form must throw.
@@ -102,12 +126,15 @@ describe("hand tracker worker error paths", () => {
   });
 
   const make = () => {
-    (globalThis as { Worker?: unknown }).Worker = FakeWorker as unknown as typeof Worker;
-    const tracker = createWorkerTracker() as unknown as import("./handTracker").HandTracker & {
-      onResult: (cb: (r: unknown) => void) => void;
-      onError: (cb: () => void) => void;
-    };
-    if (!tracker || !FakeWorker.last) throw new Error("worker tracker unavailable");
+    (globalThis as { Worker?: unknown }).Worker =
+      FakeWorker as unknown as typeof Worker;
+    const tracker =
+      createWorkerTracker() as unknown as import("./handTracker").HandTracker & {
+        onResult: (cb: (r: unknown) => void) => void;
+        onError: (cb: () => void) => void;
+      };
+    if (!tracker || !FakeWorker.last)
+      throw new Error("worker tracker unavailable");
     return { tracker, worker: FakeWorker.last };
   };
 
@@ -116,7 +143,9 @@ describe("hand tracker worker error paths", () => {
     let errCb = 0;
     tracker.onError(() => errCb++);
     const start = tracker.start("/wasm", "/models/hand_landmarker.task");
-    const rejection = expect(start).rejects.toThrow("worker script failed to load");
+    const rejection = expect(start).rejects.toThrow(
+      "worker script failed to load",
+    );
     worker.onerror?.();
     await rejection;
     expect(errCb).toBe(0);

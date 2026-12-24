@@ -40,14 +40,9 @@ import {
   loadSceneFromStorage,
   saveSceneToStorage,
 } from "./sceneStorage";
-import {
-  SCALE_MAX,
-  SCALE_MIN,
-  TwoHandScaleController,
-} from "./twoHandScale";
+import { SCALE_MAX, SCALE_MIN, TwoHandScaleController } from "./twoHandScale";
 import { handleSharedLabShortcut } from "./labShortcuts";
 import {
-  sceneThemeNow,
   ACCENTS,
   SCENE_THEMES,
   currentTheme,
@@ -165,7 +160,6 @@ export class HandLabFallbackEngine {
   private dragging: Obj2D | null = null;
   private downPos = { x: 0, y: 0 };
   private pinchHeld = false;
-
 
   private hudCache = {} as Record<keyof HudNodes, string>;
   // Perf: canvas is position:fixed inset:0 with style w/h synced to the
@@ -474,9 +468,7 @@ export class HandLabFallbackEngine {
 
   /** Check-only snapshot without color/rotation fields (API parity with the
    *  WebGL engine's exportCheckSnap so HandLab calls one method on either). */
-  exportCheckSnap(
-    quizAnswers: Record<string, number> = {},
-  ): SceneSnap {
+  exportCheckSnap(quizAnswers: Record<string, number> = {}): SceneSnap {
     return {
       objects: this.objs.map((o) => ({ s: o.s })),
       chains: this.chains.map((L) =>
@@ -508,7 +500,10 @@ export class HandLabFallbackEngine {
         y: o.p[1],
         z: Math.max(-4, Math.min(4, o.p[2] ?? 0)),
         rot: o.r[2] ?? 0,
-        k: o.k?.[0] && Number.isFinite(o.k[0]) ? Math.min(SCALE_MAX, Math.max(SCALE_MIN, o.k[0])) : 1,
+        k:
+          o.k?.[0] && Number.isFinite(o.k[0])
+            ? Math.min(SCALE_MAX, Math.max(SCALE_MIN, o.k[0]))
+            : 1,
       });
     }
     for (const ch of data.chains) {
@@ -631,9 +626,7 @@ export class HandLabFallbackEngine {
   }
 
   private measure(L: Chain2D, i: number): Measurement {
-    const pts = L.pts.map(
-      (p) => [p.x, p.y, 0] as [number, number, number],
-    );
+    const pts = L.pts.map((p) => [p.x, p.y, 0] as [number, number, number]);
     const n = pts.length;
     const segs = Math.max(0, n - 1 + (L.closed && n > 2 ? 1 : 0));
     const total = chainLength(pts, L.closed);
@@ -664,8 +657,7 @@ export class HandLabFallbackEngine {
     const angles = interiorAnglesDeg(pts, L.closed);
     // Mirrors lib/engine.ts getMeasurements: sum of interior angles for
     // closed loops, Pythagoras triple data for open 3-point chains.
-    const angleSum =
-      L.closed && angles.length > 0 ? sumDegrees(angles) : null;
+    const angleSum = L.closed && angles.length > 0 ? sumDegrees(angles) : null;
     const pythag = !L.closed ? pythagorasOf(pts) : null;
     return {
       id: L.id || i,
@@ -695,26 +687,32 @@ export class HandLabFallbackEngine {
 
   /** Wireframe overlay for placed solids (Rust/WASM 3D Studio). */
   setWireframe(on: boolean): void {
+    if (on === this.wireframe) return;
     this.wireframe = on;
     this.syncSw3dFlags();
   }
 
   /** Material shading mode (standard / clay / flat) in Rust/WASM 3D. */
   setMaterialMode(mode: StudioMaterial): void {
+    if (mode === this.matMode) return;
     this.matMode = mode;
     this.syncSw3dFlags();
   }
 
   /** Tessellation level 0-2 in Rust/WASM 3D. */
   setDetail(level: number): void {
-    this.detail = Math.min(2, Math.max(0, Math.round(level)));
+    const next = Math.min(2, Math.max(0, Math.round(level)));
+    if (next === this.detail) return;
+    this.detail = next;
     this.syncSw3dFlags();
   }
 
   /** Cross-section slicing plane in Rust/WASM 3D. */
   setClip(axis: ClipAxis, pos: number): void {
+    const nextPos = Number.isFinite(pos) ? Math.min(3, Math.max(-3, pos)) : 0;
+    if (axis === this.clipAxis && nextPos === this.clipPos) return;
     this.clipAxis = axis;
-    this.clipPos = Number.isFinite(pos) ? Math.min(3, Math.max(-3, pos)) : 0;
+    this.clipPos = nextPos;
     this.syncSw3dFlags();
   }
 
@@ -765,8 +763,10 @@ export class HandLabFallbackEngine {
   }
 
   nudgeSelectedOrCursor(dx: number, dy: number, dz: number): void {
-    const clampX = (v: number) => Math.max(-WORLD_W / 2, Math.min(WORLD_W / 2, v));
-    const clampY = (v: number) => Math.max(-WORLD_H / 2, Math.min(WORLD_H / 2, v));
+    const clampX = (v: number) =>
+      Math.max(-WORLD_W / 2, Math.min(WORLD_W / 2, v));
+    const clampY = (v: number) =>
+      Math.max(-WORLD_H / 2, Math.min(WORLD_H / 2, v));
     const clampZ = (v: number) => Math.max(-3.9, Math.min(3.9, v));
     if (this.selected && this.objs.includes(this.selected)) {
       this.selected.x = clampX(this.selected.x + dx);
@@ -882,7 +882,9 @@ export class HandLabFallbackEngine {
           ? ACCENTS.teal.dark.scene
           : ACCENTS.teal.light.scene;
     } else {
-      accentNum = dark ? ACCENTS[scheme].dark.scene : ACCENTS[scheme].light.scene;
+      accentNum = dark
+        ? ACCENTS[scheme].dark.scene
+        : ACCENTS[scheme].light.scene;
     }
     const accentCss = `#${accentNum.toString(16).padStart(6, "0")}`;
     const ar = (accentNum >> 16) & 255;
@@ -964,8 +966,12 @@ export class HandLabFallbackEngine {
     seg: number;
   } | null {
     if (!this.snapOn) return null;
-    let best: { x: number; y: number; chain: Chain2D | null; seg: number } | null =
-      null;
+    let best: {
+      x: number;
+      y: number;
+      chain: Chain2D | null;
+      seg: number;
+    } | null = null;
     let bd = HandLabFallbackEngine.SNAP_R;
     // pass 1: existing vertices (preferred — chains share the exact point)
     for (const L of this.chains) {
@@ -1032,7 +1038,10 @@ export class HandLabFallbackEngine {
 
   private onPointerMove = (e: PointerEvent): void => {
     if (this.pendingOrbit && this.sw3d && !this.orbiting) {
-      if (Math.hypot(e.clientX - this.orbitStartX, e.clientY - this.orbitStartY) > 4) {
+      if (
+        Math.hypot(e.clientX - this.orbitStartX, e.clientY - this.orbitStartY) >
+        4
+      ) {
         this.orbiting = true;
         this.pinchHeld = false;
         document.body.style.cursor = "grabbing";
@@ -1044,7 +1053,10 @@ export class HandLabFallbackEngine {
       this.orbitLastX = e.clientX;
       this.orbitLastY = e.clientY;
       this.camYaw -= dx * 0.008;
-      this.camPitch = Math.max(-1.25, Math.min(1.25, this.camPitch + dy * 0.008));
+      this.camPitch = Math.max(
+        -1.25,
+        Math.min(1.25, this.camPitch + dy * 0.008),
+      );
       this.sw3d.setCamera(this.camYaw, this.camPitch, this.camDist);
       return;
     }
@@ -1060,7 +1072,11 @@ export class HandLabFallbackEngine {
       this.dragging.y = p.y;
     } else {
       this.hovered = this.nearestObj(p.x, p.y, 0.5);
-      document.body.style.cursor = this.hovered ? "pointer" : this.sw3d ? "grab" : "default";
+      document.body.style.cursor = this.hovered
+        ? "pointer"
+        : this.sw3d
+          ? "grab"
+          : "default";
     }
   };
 
@@ -1124,7 +1140,11 @@ export class HandLabFallbackEngine {
     this.orbiting = false;
     this.pinchHeld = false;
     this.dragging = null;
-    document.body.style.cursor = this.hovered ? "pointer" : this.sw3d ? "grab" : "default";
+    document.body.style.cursor = this.hovered
+      ? "pointer"
+      : this.sw3d
+        ? "grab"
+        : "default";
   };
 
   /** Shared shape spawn (mouse Shift+click, keyboard P, toolbar place).
@@ -1147,7 +1167,6 @@ export class HandLabFallbackEngine {
   }
 
   // Zoom disabled: view scale stays fixed — wheel does nothing.
-
 
   // `repeat` is excluded too: holding L flipped line mode once per repeat
   // and holding P placed a solid each time. No shortcut here steps by holding.
@@ -1273,7 +1292,7 @@ export class HandLabFallbackEngine {
         e.preventDefault();
       }
     }
-  };
+  }
 
   private placeLinePoint(raw: { x: number; y: number }): void {
     const s = this.findSnap(raw);
@@ -1323,7 +1342,6 @@ export class HandLabFallbackEngine {
     this.drive(hands);
   }
 
-
   private drive(hands: NormalizedLandmark[][]): void {
     const lm = hands[0];
     const other = hands[1] as NormalizedLandmark[] | undefined;
@@ -1339,10 +1357,16 @@ export class HandLabFallbackEngine {
     }
     const a = this.anchor;
     const gain = 6;
-    this.cursor.x = a.bx + ((1 - tip.x) - a.hx) * gain;
+    this.cursor.x = a.bx + (1 - tip.x - a.hx) * gain;
     this.cursor.y = a.by - (tip.y - a.hy) * gain;
-    this.cursor.x = Math.max(-WORLD_W / 2, Math.min(WORLD_W / 2, this.cursor.x));
-    this.cursor.y = Math.max(-WORLD_H / 2, Math.min(WORLD_H / 2, this.cursor.y));
+    this.cursor.x = Math.max(
+      -WORLD_W / 2,
+      Math.min(WORLD_W / 2, this.cursor.x),
+    );
+    this.cursor.y = Math.max(
+      -WORLD_H / 2,
+      Math.min(WORLD_H / 2, this.cursor.y),
+    );
 
     // Depth inputs (same semantics as lib/engine.ts drive): pushing the hand
     // toward the camera grows the palm in frame → smoothZ toward the viewer;
@@ -1375,10 +1399,7 @@ export class HandLabFallbackEngine {
     const d = Math.hypot(thumb.x - tip.x, thumb.y - tip.y);
     // second-hand pinch (same absolute thresholds as the 2D main latch)
     if (other) {
-      const od = Math.hypot(
-        other[4].x - other[8].x,
-        other[4].y - other[8].y,
-      );
+      const od = Math.hypot(other[4].x - other[8].x, other[4].y - other[8].y);
       if (!this.pinchState2 && od < 0.045) this.pinchState2 = true;
       else if (this.pinchState2 && od > 0.065) this.pinchState2 = false;
     } else {
@@ -1507,11 +1528,11 @@ export class HandLabFallbackEngine {
       g.strokeStyle = C.gridFaint;
       g.lineWidth = 1;
       g.beginPath();
-      for (let x = w / 2 % step; x < w; x += step) {
+      for (let x = (w / 2) % step; x < w; x += step) {
         g.moveTo(x, 0);
         g.lineTo(x, h);
       }
-      for (let y = h / 2 % step; y < h; y += step) {
+      for (let y = (h / 2) % step; y < h; y += step) {
         g.moveTo(0, y);
         g.lineTo(w, y);
       }
@@ -1521,7 +1542,7 @@ export class HandLabFallbackEngine {
     // bounds
     const tl = this.toScreen(-WORLD_W / 2, WORLD_H / 2);
     const br = this.toScreen(WORLD_W / 2, -WORLD_H / 2);
-      g.strokeStyle = C.grid;
+    g.strokeStyle = C.grid;
     g.lineWidth = 1.5;
     g.strokeRect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
 
@@ -1670,10 +1691,7 @@ export class HandLabFallbackEngine {
       sig = Math.imul(sig ^ (o === this.selected ? 2 : 0), 0x01000193);
     }
     for (const L of this.chains) {
-      sig = Math.imul(
-        sig ^ ((L.closed ? 1 : 0) ^ L.pts.length),
-        0x01000193,
-      );
+      sig = Math.imul(sig ^ ((L.closed ? 1 : 0) ^ L.pts.length), 0x01000193);
       for (const p of L.pts) {
         q(p.x);
         q(p.y);
@@ -1813,8 +1831,21 @@ export class HandLabFallbackEngine {
         break;
       case "capsule":
         g.beginPath();
-        if (typeof (g as CanvasRenderingContext2D & { roundRect?: unknown }).roundRect === "function")
-          (g as CanvasRenderingContext2D & { roundRect: (x: number, y: number, w: number, h: number, r: number) => void }).roundRect(-r * 0.6, -r, r * 1.2, r * 2, r * 0.6);
+        if (
+          typeof (g as CanvasRenderingContext2D & { roundRect?: unknown })
+            .roundRect === "function"
+        )
+          (
+            g as CanvasRenderingContext2D & {
+              roundRect: (
+                x: number,
+                y: number,
+                w: number,
+                h: number,
+                r: number,
+              ) => void;
+            }
+          ).roundRect(-r * 0.6, -r, r * 1.2, r * 2, r * 0.6);
         else g.rect(-r * 0.6, -r, r * 1.2, r * 2);
         g.fill();
         g.stroke();

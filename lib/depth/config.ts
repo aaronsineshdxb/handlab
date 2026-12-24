@@ -9,6 +9,15 @@ export const DEPTH_BYTES: Record<DepthDtype, string> = {
 
 export const DEPTH_LOCAL_MODEL_PATH = "/models/";
 
+/**
+ * Precompressed Depth Anything V2 model tree (scripts/compress-assets.mjs).
+ * next.config.ts serves /models/gz/* with Content-Encoding: gzip so the
+ * browser decodes transparently while keeping connect-src 'self'.
+ */
+export const DEPTH_LOCAL_MODEL_GZ_PATH = "/models/gz/";
+
+export const DEPTH_MODEL_GZ_PROBE_URL = `${DEPTH_LOCAL_MODEL_GZ_PATH}${DA_V2_MODEL_ID}/config.json`;
+
 export const DEPTH_ENV_OVERRIDES = {
   allowLocalModels: true,
   allowRemoteModels: false,

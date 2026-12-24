@@ -1,13 +1,16 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Lesson, Progress } from "../lib/lessons/types";
+import * as checks from "../lib/lessons/checks";
 import type { SceneSnap } from "../lib/lessons/checks";
 import LessonPanel, { getVisibleStepIndexes } from "./LessonPanel";
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+(
+  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
 
 const emptySnap: SceneSnap = { objects: [], chains: [], quizAnswers: {} };
 
@@ -57,7 +60,14 @@ const numericLesson: Lesson = {
       title: "Type the volume",
       prompt: "Type the prism's volume.",
       level: "intro",
-      checks: [{ kind: "numeric", question: "Volume in m³?", answer: 12, tolerance: 0.5 }],
+      checks: [
+        {
+          kind: "numeric",
+          question: "Volume in m³?",
+          answer: 12,
+          tolerance: 0.5,
+        },
+      ],
     },
     {
       id: "type-2",
@@ -111,7 +121,9 @@ describe("LessonPanel rendering", () => {
     );
 
     expect(markup).toContain("Objectives");
-    expect(markup).toContain("No steps are available for this lesson at the selected level.");
+    expect(markup).toContain(
+      "No steps are available for this lesson at the selected level.",
+    );
     expect(markup).not.toContain("Step 1");
     expect(markup.match(/<button[^>]*disabled=""/g)).toHaveLength(2);
   });
@@ -126,11 +138,15 @@ describe("LessonPanel rendering", () => {
         onNext={() => {}}
         onBack={() => {}}
         view="courses"
-        playlists={[{ id: "pl-1", title: "Foundations Course", lessonIds: [lesson.id] }]}
+        playlists={[
+          { id: "pl-1", title: "Foundations Course", lessonIds: [lesson.id] },
+        ]}
       />,
     );
 
-    expect(markup).toContain('<h3 class="solid-math__h lesson-playlist__title">Foundations Course</h3>');
+    expect(markup).toContain(
+      '<h3 class="solid-math__h lesson-playlist__title">Foundations Course</h3>',
+    );
     expect(markup).not.toContain("<h4");
   });
 });
@@ -263,7 +279,13 @@ describe("LessonPanel hint ladder", () => {
           solution: {
             version: 1,
             objects: [],
-            chains: [[[0, 0, 0], [1, 0, 0], [1, 1, 0]]],
+            chains: [
+              [
+                [0, 0, 0],
+                [1, 0, 0],
+                [1, 1, 0],
+              ],
+            ],
           },
         },
       ],
@@ -306,7 +328,13 @@ describe("LessonPanel hint ladder", () => {
             solution: {
               version: 1,
               objects: [],
-              chains: [[[0, 0, 0], [1, 0, 0], [1, 1, 0]]],
+              chains: [
+                [
+                  [0, 0, 0],
+                  [1, 0, 0],
+                  [1, 1, 0],
+                ],
+              ],
             },
           },
         ],
@@ -360,11 +388,76 @@ describe("LessonPanel hint ladder", () => {
       });
 
       expect(onShowSolution).toHaveBeenCalledTimes(1);
-      const ghostBanner = container.querySelector('p[role="status"]') as HTMLParagraphElement;
+      const ghostBanner = container.querySelector(
+        'p[role="status"]',
+      ) as HTMLParagraphElement;
       expect(ghostBanner).not.toBeNull();
       expect(ghostBanner.textContent).toContain("Solution ghost showing");
       expect(ghostBanner.getAttribute("tabindex")).toBe("-1");
       expect(document.activeElement).toBe(ghostBanner);
+    });
+  });
+
+  describe("memoization", () => {
+    it("skips re-rendering and evalCheck on unrelated parent updates when callbacks are stable", () => {
+      const sceneLesson: Lesson = {
+        ...lesson,
+        id: "scene-check-lesson",
+        steps: [
+          {
+            id: "step-place",
+            title: "Place a cube",
+            prompt: "Place at least one cube.",
+            level: "intro",
+            checks: [{ kind: "place-count", shape: "cube", count: 1 }],
+          },
+        ],
+      };
+      let host: HTMLDivElement | null = document.createElement("div");
+      document.body.appendChild(host);
+      const root = createRoot(host);
+      const stableLessons = [sceneLesson];
+      const onSelect = vi.fn();
+      const evalSpy = vi.spyOn(checks, "evalCheck");
+      let bumpParent: (() => void) | null = null;
+
+      function Harness() {
+        const [tick, setTick] = useState(0);
+        const [stepIdx, setStepIdx] = useState(0);
+        bumpParent = () => setTick((t) => t + 1);
+        return (
+          <div data-tick={tick}>
+            <LessonPanel
+              lessons={stableLessons}
+              active={sceneLesson.id}
+              stepIdx={stepIdx}
+              onSelect={onSelect}
+              onNext={setStepIdx}
+              onBack={setStepIdx}
+              snap={emptySnap}
+            />
+          </div>
+        );
+      }
+
+      try {
+        act(() => {
+          root.render(<Harness />);
+        });
+        expect(evalSpy).toHaveBeenCalledTimes(1);
+
+        for (let i = 0; i < 5; i++) {
+          act(() => {
+            bumpParent?.();
+          });
+        }
+        expect(evalSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        evalSpy.mockRestore();
+        act(() => root.unmount());
+        host.remove();
+        host = null;
+      }
     });
   });
 });

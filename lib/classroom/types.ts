@@ -21,16 +21,27 @@ export interface ClassProgressEntry {
   hintsUsed?: number;
 }
 
-/** A hosted class. Lives as one JSON file on the server hosting the app;
+/** Lightweight lesson summary stored inside `<code>.json` so hot-path
+ *  session reads and writes never touch the full immutable Lesson JSON. */
+export interface ClassLessonMeta {
+  id: string;
+  title: string;
+}
+
+/** A hosted class. Mutable roster state lives in `<code>.json`; when a
+ *  lesson is assigned, its immutable JSON lives in `<code>.lesson.json`.
  *  `code` is the join capability, `token` gates teacher-only operations. */
 export interface ClassSession {
   code: string;
   token: string;
   createdAt: number;
   closed: boolean;
-  /** The lesson the teacher assigned. Students receive this JSON on join,
-   *  so custom imported lessons work without students importing anything. */
-  lesson: Lesson | null;
+  /** Summary of the assigned lesson persisted in `<code>.json`. Optional
+   *  only so legacy single-file records with inline `lesson` stay assignable. */
+  lessonMeta?: ClassLessonMeta | null;
+  /** Legacy inline lesson payload (read-only backward compatibility for
+   *  pre-split `<code>.json` files, or hydrated on joinSession return). */
+  lesson?: Lesson | null;
   students: Record<string, ClassStudent>;
 }
 
@@ -52,7 +63,7 @@ export interface ClassState {
   code: string;
   closed: boolean;
   createdAt: number;
-  lesson: { id: string; title: string } | null;
+  lesson: ClassLessonMeta | null;
   students: ClassStudent[];
 }
 

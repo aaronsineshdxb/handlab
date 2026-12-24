@@ -21,7 +21,10 @@
  * engines (lib/landmarker.ts).
  */
 
-import type { HandLandmarker, NormalizedLandmark } from "@mediapipe/tasks-vision";
+import type {
+  HandLandmarker,
+  NormalizedLandmark,
+} from "@mediapipe/tasks-vision";
 import { createLandmarker } from "../lib/landmarker";
 import { isSoftwareGLRenderer } from "../lib/softwareGl";
 import { resultTransfer } from "../lib/handTracker";
@@ -103,9 +106,7 @@ async function init(msg: InitMsg): Promise<void> {
   ctx.postMessage({ type: "ready", usedCpu: res.usedCpu });
 }
 
-function pack(
-  lm: NormalizedLandmark[],
-): Float32Array {
+function pack(lm: NormalizedLandmark[]): Float32Array {
   const f = new Float32Array(lm.length * 3);
   for (let i = 0; i < lm.length; i++) {
     f[i * 3] = lm[i].x;
@@ -149,7 +150,10 @@ function detect(msg: DetectMsg): void {
     hands.push(pack(lms[h]));
     handed.push(res.handednesses?.[h]?.[0]?.categoryName ?? "");
   }
-  ctx.postMessage({ type: "result", ts: msg.ts, detectMs, hands, handed }, resultTransfer(hands));
+  ctx.postMessage(
+    { type: "result", ts: msg.ts, detectMs, hands, handed },
+    resultTransfer(hands),
+  );
 }
 
 ctx.onmessage = (e) => {

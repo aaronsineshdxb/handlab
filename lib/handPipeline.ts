@@ -23,11 +23,7 @@ import {
   gzAssetsAvailable,
 } from "./handAssets";
 import { shouldDetect } from "./handRate";
-import type {
-  HandTracker,
-  TrackerFactory,
-  TrackerResult,
-} from "./handTracker";
+import type { HandTracker, TrackerFactory, TrackerResult } from "./handTracker";
 import { createLandmarker, withTimeout } from "./landmarker";
 import { perf } from "./perf/recorder";
 
@@ -81,6 +77,8 @@ export interface HandCameraPipelineOpts {
   onHandLost: () => void;
   /** Optional post-live hook (used by WebGL engine for visibilitychange + Depth AI). */
   onCamLive?: () => void;
+  /** Optional camera-lost hook (used by WebGL engine to stop Depth AI). */
+  onCamLost?: () => void;
   /** Optional test/dependency overrides (production defaults used when omitted). */
   acquireCameraFn?: typeof acquireCamera;
   gzAssetsAvailableFn?: typeof gzAssetsAvailable;
@@ -369,6 +367,7 @@ export class HandCameraPipeline {
     this.releaseResources();
     this._camLive = false;
     this.opts.onHandLost();
+    this.opts.onCamLost?.();
     this.opts.setHudText("t-model", "camera unavailable — mouse fallback");
     this.opts.emitCam("idle");
   }
@@ -447,7 +446,8 @@ export class HandCameraPipeline {
       this.bmpInFlight = true;
       let bmp: ImageBitmap | null = null;
       const makeBitmap =
-        this.opts.createBitmapFn ?? ((v: HTMLVideoElement) => createImageBitmap(v));
+        this.opts.createBitmapFn ??
+        ((v: HTMLVideoElement) => createImageBitmap(v));
       void makeBitmap(video)
         .then((b) => {
           bmp = b;
@@ -479,7 +479,10 @@ export class HandCameraPipeline {
     };
     const inferT0 = performance.now();
     try {
-      res = this.landmarker!.detectForVideo(video, now) as unknown as typeof res;
+      res = this.landmarker!.detectForVideo(
+        video,
+        now,
+      ) as unknown as typeof res;
     } catch {
       return;
     }

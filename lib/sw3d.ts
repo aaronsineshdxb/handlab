@@ -263,7 +263,11 @@ export class Sw3dRenderer {
    * `pts` items may omit z.
    */
   pushLine(
-    pts: readonly { readonly x: number; readonly y: number; readonly z?: number }[],
+    pts: readonly {
+      readonly x: number;
+      readonly y: number;
+      readonly z?: number;
+    }[],
     closed: boolean,
     rgb: number,
   ): void {
@@ -333,7 +337,11 @@ export class Sw3dRenderer {
     ctx.putImageData(this.imgData, 0, 0);
   }
 
-  project(x: number, y: number, z: number): { x: number; y: number; z: number } | null {
+  project(
+    x: number,
+    y: number,
+    z: number,
+  ): { x: number; y: number; z: number } | null {
     if (this.ex.sw3d_project(x, y, z) === 0) return null;
     return {
       x: this.ex.sw3d_proj_x(),

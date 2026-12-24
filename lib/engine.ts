@@ -252,25 +252,23 @@ export interface EngineOpts {
 
 /* ---------- module-level helpers (no DOM access at import time) ---------- */
 
-const dist = (
-  a: NormalizedLandmark,
-  b: NormalizedLandmark,
-): number => Math.hypot(a.x - b.x, a.y - b.y, (a.z - b.z) * 0.6);
+const dist = (a: NormalizedLandmark, b: NormalizedLandmark): number =>
+  Math.hypot(a.x - b.x, a.y - b.y, (a.z - b.z) * 0.6);
 const D = (a: NormalizedLandmark, b: NormalizedLandmark): number =>
   Math.hypot(a.x - b.x, a.y - b.y);
-function extended(
-  lm: NormalizedLandmark[],
-  tip: number,
-  pip: number,
-): boolean {
+function extended(lm: NormalizedLandmark[], tip: number, pip: number): boolean {
   return D(lm[tip], lm[0]) > D(lm[pip], lm[0]) * 1.15;
 }
 
 type LabelSprite = THREE.Sprite & {
-  userData: { set(t: string): void; last?: string };
+  userData: {
+    set(t: string, color?: string): void;
+    last?: string;
+    lastColor?: string;
+  };
 };
 
-const LABEL_FONT = '600 44px ui-monospace, SFMono-Regular, Menlo, monospace';
+const LABEL_FONT = "600 44px ui-monospace, SFMono-Regular, Menlo, monospace";
 
 function makeLabel(color = "#fde68a"): LabelSprite {
   const cv = document.createElement("canvas");
@@ -282,9 +280,10 @@ function makeLabel(color = "#fde68a"): LabelSprite {
   ) as LabelSprite;
   sp.scale.set(1.3, 0.46, 1);
   sp.renderOrder = 999;
-  sp.userData.set = (t: string) => {
-    if (sp.userData.last === t) return;
+  sp.userData.set = (t: string, nextColor = color) => {
+    if (sp.userData.last === t && sp.userData.lastColor === nextColor) return;
     sp.userData.last = t; // skip canvas redraws
+    sp.userData.lastColor = nextColor;
     const g = cv.getContext("2d");
     if (!g) return;
     g.clearRect(0, 0, 320, 112);
@@ -308,11 +307,17 @@ function makeLabel(color = "#fde68a"): LabelSprite {
     g.stroke();
     g.textAlign = "center";
     g.textBaseline = "middle";
-    g.fillStyle = color;
+    g.fillStyle = nextColor;
     g.fillText(t, 160, 57);
     tex.needsUpdate = true;
   };
   return sp;
+}
+
+function disposeLabelSprite(sp: LabelSprite): void {
+  const m = sp.material as THREE.SpriteMaterial;
+  m.map?.dispose();
+  m.dispose();
 }
 
 function disposeGroup(gr: THREE.Group): void {
@@ -343,19 +348,46 @@ interface Polyline {
   handles: THREE.Mesh[];
   lenLabels: LabelSprite[];
   angLabels: { sp: LabelSprite; i: number }[];
-  labels: LabelSprite[];
   sumLabel: LabelSprite | null;
 }
 
 /* Closed-loop threshold: first/last points within this distance count as closed. */
 const CLOSE_R = 0.35;
 
+/* Spatial hash parameters for multi-polyline junction detection (0.06-unit radius). */
+const JUNCTION_RADIUS = 0.06;
+const JUNCTION_RADIUS_SQ = JUNCTION_RADIUS * JUNCTION_RADIUS;
+const INV_JUNCTION_CELL = 1 / JUNCTION_RADIUS;
+const JUNCTION_CELL_BIAS = 65536;
+const JUNCTION_CELL_STRIDE = 131072; // 2^17; 3*17 = 51 bits < 53-bit safe int
+
+function junctionCellKey(cx: number, cy: number, cz: number): number | string {
+  const ux = cx + JUNCTION_CELL_BIAS;
+  const uy = cy + JUNCTION_CELL_BIAS;
+  const uz = cz + JUNCTION_CELL_BIAS;
+  if (
+    ux >= 0 &&
+    ux < JUNCTION_CELL_STRIDE &&
+    uy >= 0 &&
+    uy < JUNCTION_CELL_STRIDE &&
+    uz >= 0 &&
+    uz < JUNCTION_CELL_STRIDE
+  ) {
+    return (ux * JUNCTION_CELL_STRIDE + uy) * JUNCTION_CELL_STRIDE + uz;
+  }
+  return `${cx},${cy},${cz}`;
+}
+
 /* 3D polygon area via Newell's method — works for non-axis-aligned loops. */
-function newellArea(pts: THREE.Vector3[]): { area: number; normal: THREE.Vector3 } {
-  const n = new THREE.Vector3();
-  for (let i = 0; i < pts.length; i++) {
+function newellArea(
+  pts: THREE.Vector3[],
+  count = pts.length,
+  outNormal = new THREE.Vector3(),
+): { area: number; normal: THREE.Vector3 } {
+  const n = outNormal.set(0, 0, 0);
+  for (let i = 0; i < count; i++) {
     const p = pts[i];
-    const q = pts[(i + 1) % pts.length];
+    const q = pts[(i + 1) % count];
     n.x += (p.y - q.y) * (p.z + q.z);
     n.y += (p.z - q.z) * (p.x + q.x);
     n.z += (p.x - q.x) * (p.y + q.y);
@@ -370,11 +402,14 @@ function polyTotal(pts: THREE.Vector3[], closed: boolean): number {
   return L;
 }
 
-function centroidOf(pts: THREE.Vector3[]): THREE.Vector3 {
-  const c = new THREE.Vector3();
-  pts.forEach((p) => c.add(p));
-  if (pts.length) c.divideScalar(pts.length);
-  return c;
+function centroidOf(
+  pts: THREE.Vector3[],
+  out = new THREE.Vector3(),
+): THREE.Vector3 {
+  out.set(0, 0, 0);
+  for (let i = 0; i < pts.length; i++) out.add(pts[i]);
+  if (pts.length) out.divideScalar(pts.length);
+  return out;
 }
 
 interface GrabbedHandle {
@@ -439,8 +474,8 @@ export class HandLabEngine {
   private lastFrameMs = 0;
   private elapsedSec = 0;
   private cursorRest = SCENE_THEMES.light.cursor;
-  private cursorPinch = 0x2E7D46;
-  private cursorLine = 0xB26A00;
+  private cursorPinch = 0x2e7d46;
+  private cursorLine = 0xb26a00;
   private themeOff: (() => void) | null = null;
   private motionOff: (() => void) | null = null;
 
@@ -463,6 +498,7 @@ export class HandLabEngine {
   // scratch temps: never allocate per-frame vectors in hot paths
   private _v1 = new THREE.Vector3();
   private _v2 = new THREE.Vector3();
+  private _scratchPts: Pt[] = [];
   private _v3 = new THREE.Vector3();
   private _camR = new THREE.Vector3();
   private _camU = new THREE.Vector3();
@@ -553,6 +589,7 @@ export class HandLabEngine {
   private handleOffset = new THREE.Vector3();
   private polylines: Polyline[] = [];
   private junctionGroup = new THREE.Group();
+  private junctionPool: LabelSprite[] = [];
   /* ---------- ghost scene overlay (hint ladder / target diff) ----------
    * A separate group rendered on top of the workspace: translucent target
    * objects + chain outlines the student can match. Contents never enter
@@ -801,7 +838,7 @@ export class HandLabEngine {
     this.scene.add(this.rulerGroup);
     this.snapMarker = new THREE.Mesh(
       new THREE.TorusGeometry(0.2, 0.03, 10, 32),
-      new THREE.MeshBasicMaterial({ color: 0x2E7D46 }),
+      new THREE.MeshBasicMaterial({ color: 0x2e7d46 }),
     );
     this.snapMarker.visible = false;
     this.scene.add(this.snapMarker);
@@ -811,7 +848,7 @@ export class HandLabEngine {
         new THREE.Vector3(),
       ]),
       new THREE.LineDashedMaterial({
-        color: 0xB26A00,
+        color: 0xb26a00,
         dashSize: 0.12,
         gapSize: 0.08,
       }),
@@ -866,12 +903,20 @@ export class HandLabEngine {
           this.mono.setPaused(document.hidden);
         };
         document.addEventListener("visibilitychange", this.onVisibility);
+        this.mono.setPaused(document.hidden);
         this.opts.onCamLive?.();
         // Start Depth AI once the camera is live.
         if (!this.disposed && this.pipeline.isLive) {
           this.attachDepthListener();
           void this.mono.start(this.opts.video);
         }
+      },
+      onCamLost: () => {
+        if (this.onVisibility) {
+          document.removeEventListener("visibilitychange", this.onVisibility);
+          this.onVisibility = null;
+        }
+        this.mono.stop();
       },
     });
 
@@ -929,7 +974,9 @@ export class HandLabEngine {
     if (this.zAxis)
       (this.zAxis.material as THREE.MeshBasicMaterial).color.setHex(p.cursor);
     if (this.dropLine)
-      (this.dropLine.material as THREE.LineBasicMaterial).color.setHex(p.cursor);
+      (this.dropLine.material as THREE.LineBasicMaterial).color.setHex(
+        p.cursor,
+      );
     // state tints stay readable on both canvases: deep pair on cream, bright pair on near-black
     const dark = name === "dark";
     this.cursorPinch = dark ? 0x3ddc84 : 0x2e7d46;
@@ -975,7 +1022,7 @@ export class HandLabEngine {
     }
     this.polylines.length = 0;
     this.activeLine = null;
-    disposeGroup(this.junctionGroup);
+    this.disposeJunctionPool();
     this.scene.remove(this.junctionGroup);
     disposeGroup(this.rulerGroup);
     this.scene.remove(this.rulerGroup);
@@ -986,7 +1033,8 @@ export class HandLabEngine {
     const disposeObj = (o: THREE.Object3D): void => {
       const mesh = o as THREE.Mesh;
       mesh.geometry?.dispose?.();
-      const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
+      const mat = mesh.material as
+        THREE.Material | THREE.Material[] | undefined;
       if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
       else if (mat) {
         const sm = mat as THREE.SpriteMaterial;
@@ -1107,8 +1155,7 @@ export class HandLabEngine {
     }
     const cur = this.selected ? this.spawnables.indexOf(this.selected) : -1;
     const step = delta >= 0 ? 1 : -1;
-    const next =
-      cur === -1 ? (step > 0 ? 0 : n - 1) : (cur + step + n) % n;
+    const next = cur === -1 ? (step > 0 ? 0 : n - 1) : (cur + step + n) % n;
     this.selectObjectByIndex(next);
   }
 
@@ -1170,7 +1217,10 @@ export class HandLabEngine {
     if (this._v1.lengthSq() < 1e-6) this._v1.set(0, 0.3, this.defaultCamDist);
     this._sph.setFromVector3(this._v1);
     this._sph.theta += dAzimuth;
-    this._sph.phi = Math.max(0.15, Math.min(Math.PI - 0.15, this._sph.phi + dPolar));
+    this._sph.phi = Math.max(
+      0.15,
+      Math.min(Math.PI - 0.15, this._sph.phi + dPolar),
+    );
     this._v1.setFromSpherical(this._sph);
     this.camera.position.copy(this.controls.target).add(this._v1);
     this.controls.update();
@@ -1258,7 +1308,7 @@ export class HandLabEngine {
     });
     this.polylines.length = 0;
     this.activeLine = null;
-    this.rebuildJunctions();
+    this.disposeJunctionPool();
     this.shadowsDirty = true;
     this.toast("lines cleared");
     this.emitMath();
@@ -1308,9 +1358,7 @@ export class HandLabEngine {
    * (O(1) via userData, set in placeAt) and chain points directly, so a
    * 10Hz scene sync never touches getHexString or builds SceneData.
    */
-  exportCheckSnap(
-    quizAnswers: Record<string, number> = {},
-  ): SceneSnap {
+  exportCheckSnap(quizAnswers: Record<string, number> = {}): SceneSnap {
     return {
       // Fast path first: placeAt caches the shape in userData, so the common
       // case never even calls shapeOf (which falls back to a geometry scan
@@ -1427,7 +1475,8 @@ export class HandLabEngine {
       m.userData.shape = o.s;
       m.position.set(o.p[0], o.p[1], o.p[2]);
       m.rotation.set(o.r[0], o.r[1], o.r[2]);
-      if (o.k) m.scale.set(clampScale(o.k[0]), clampScale(o.k[1]), clampScale(o.k[2]));
+      if (o.k)
+        m.scale.set(clampScale(o.k[0]), clampScale(o.k[1]), clampScale(o.k[2]));
       m.renderOrder = 5;
       this.ghostGroup.add(m);
     }
@@ -1562,7 +1611,12 @@ export class HandLabEngine {
     if (hit) return hit;
     // detail scales tessellation: 0 = coarse, 1 = legacy, 2 = fine.
     const seg = (base: number): number =>
-      Math.max(3, Math.round(base * (this.detail === 0 ? 0.5 : this.detail === 2 ? 1.9 : 1)));
+      Math.max(
+        3,
+        Math.round(
+          base * (this.detail === 0 ? 0.5 : this.detail === 2 ? 1.9 : 1),
+        ),
+      );
     const poly = (base: number): number =>
       this.detail === 0 ? 0 : this.detail === 2 ? Math.max(base, 1) : base;
     let g: THREE.BufferGeometry;
@@ -1571,13 +1625,22 @@ export class HandLabEngine {
         g = new THREE.BoxGeometry(0.62, 0.62, 0.62);
         break;
       case "sphere":
-        g = new THREE.SphereGeometry(0.4, seg(32), Math.max(8, Math.round(seg(32) / 2)));
+        g = new THREE.SphereGeometry(
+          0.4,
+          seg(32),
+          Math.max(8, Math.round(seg(32) / 2)),
+        );
         break;
       case "cone":
         g = new THREE.ConeGeometry(0.4, 0.8, seg(28));
         break;
       case "torus":
-        g = new THREE.TorusGeometry(0.34, 0.13, Math.max(6, Math.round(seg(18) / 2)), seg(40));
+        g = new THREE.TorusGeometry(
+          0.34,
+          0.13,
+          Math.max(6, Math.round(seg(18) / 2)),
+          seg(40),
+        );
         break;
       case "cylinder":
         g = new THREE.CylinderGeometry(0.34, 0.34, 0.7, seg(28));
@@ -1586,7 +1649,12 @@ export class HandLabEngine {
         g = new THREE.IcosahedronGeometry(0.46, poly(0));
         break;
       case "knot":
-        g = new THREE.TorusKnotGeometry(0.34, 0.11, seg(90), Math.max(6, Math.round(seg(12) / 2)));
+        g = new THREE.TorusKnotGeometry(
+          0.34,
+          0.11,
+          seg(90),
+          Math.max(6, Math.round(seg(12) / 2)),
+        );
         break;
       case "tetra":
         g = new THREE.TetrahedronGeometry(0.58, poly(0));
@@ -1595,7 +1663,12 @@ export class HandLabEngine {
         g = new THREE.OctahedronGeometry(0.52, poly(0));
         break;
       case "capsule":
-        g = new THREE.CapsuleGeometry(0.28, 0.5, Math.max(2, Math.round(seg(6) / 2)), seg(14));
+        g = new THREE.CapsuleGeometry(
+          0.28,
+          0.5,
+          Math.max(2, Math.round(seg(6) / 2)),
+          seg(14),
+        );
         break;
       case "prism":
         g = new THREE.BoxGeometry(0.55, 0.6, 0.5);
@@ -1607,7 +1680,15 @@ export class HandLabEngine {
         break;
       }
       case "dome":
-        g = new THREE.SphereGeometry(0.4, seg(24), 12, 0, Math.PI * 2, 0, Math.PI / 2);
+        g = new THREE.SphereGeometry(
+          0.4,
+          seg(24),
+          12,
+          0,
+          Math.PI * 2,
+          0,
+          Math.PI / 2,
+        );
         break;
       case "hexPrism":
         g = new THREE.CylinderGeometry(0.36, 0.36, 0.6, 6);
@@ -1652,6 +1733,7 @@ export class HandLabEngine {
 
   /** Wireframe overlay for every placed solid (Studio). */
   setWireframe(on: boolean): void {
+    if (on === this.wireframe) return;
     this.wireframe = on;
     this.matCache.forEach((m) => {
       m.wireframe = on;
@@ -1660,6 +1742,7 @@ export class HandLabEngine {
 
   /** Lighting/material voice for placed solids (Studio). */
   setMaterialMode(mode: StudioMaterial): void {
+    if (mode === this.matMode) return;
     this.matMode = mode;
     this.matCache.forEach((m) => this.applyStudioProps(m));
   }
@@ -1807,8 +1890,12 @@ export class HandLabEngine {
     this.pinchStartT = performance.now();
     this.pinchStartPos.copy(this.cursor.position);
     this.pinchMoved = false;
-    (this.core.material as THREE.MeshBasicMaterial).color.setHex(this.cursorPinch);
-    (this.ring.material as THREE.MeshBasicMaterial).color.setHex(this.cursorPinch);
+    (this.core.material as THREE.MeshBasicMaterial).color.setHex(
+      this.cursorPinch,
+    );
+    (this.ring.material as THREE.MeshBasicMaterial).color.setHex(
+      this.cursorPinch,
+    );
     this.grabbedHandle = this.nearestHandle(this.cursor.position, 1.0);
     if (this.grabbedHandle) {
       this.handleOffset
@@ -1830,8 +1917,12 @@ export class HandLabEngine {
     const quick =
       performance.now() - this.pinchStartT < 380 && !this.pinchMoved;
     this.pinchHeld = false;
-    (this.core.material as THREE.MeshBasicMaterial).color.setHex(this.cursorRest);
-    (this.ring.material as THREE.MeshBasicMaterial).color.setHex(this.cursorRest);
+    (this.core.material as THREE.MeshBasicMaterial).color.setHex(
+      this.cursorRest,
+    );
+    (this.ring.material as THREE.MeshBasicMaterial).color.setHex(
+      this.cursorRest,
+    );
     if (this.grabbed && !quick) {
       this.grabbed = null;
     }
@@ -1899,8 +1990,10 @@ export class HandLabEngine {
         .copy(this.cursor.position)
         .add(this.handleOffset)
         .clamp(this.LIM_MIN, this.LIM_MAX);
-      this.grabbedHandle.L.pts[this.grabbedHandle.idx].copy(s ? s.pos : this._v1);
-      this.updateLine(this.grabbedHandle.L); // transforms only — junctions refresh on release
+      this.grabbedHandle.L.pts[this.grabbedHandle.idx].copy(
+        s ? s.pos : this._v1,
+      );
+      this.updateLine(this.grabbedHandle.L, this.grabbedHandle.idx); // incident transforms only — junctions refresh on release
       if (++this.mathTick % 6 === 0) this.emitMath();
     }
   }
@@ -1925,10 +2018,7 @@ export class HandLabEngine {
     this.ndc.set(aNdc.x, aNdc.y);
     this.ray.setFromCamera(this.ndc, this.camera);
     this.camera.getWorldDirection(this._v1);
-    this.camPlane.setFromNormalAndCoplanarPoint(
-      this._v1.negate(),
-      this.target,
-    );
+    this.camPlane.setFromNormalAndCoplanarPoint(this._v1.negate(), this.target);
     if (!this.ray.ray.intersectPlane(this.camPlane, this.rulerA)) {
       if (this.rulerLabel) this.rulerLabel.visible = false;
       return;
@@ -1966,9 +2056,7 @@ export class HandLabEngine {
 
   private onFistHold(): void {
     const v =
-      this.grabbed ||
-      this.hovered ||
-      this.nearestTo(this.cursor.position, 1.0);
+      this.grabbed || this.hovered || this.nearestTo(this.cursor.position, 1.0);
     if (v) {
       this.scene.remove(v);
       const idx = this.spawnables.indexOf(v);
@@ -2033,14 +2121,12 @@ export class HandLabEngine {
     );
     this.ray.setFromCamera(this.ndc, this.camera);
     this.camera.getWorldDirection(this._v1);
-    this.camPlane.setFromNormalAndCoplanarPoint(
-      this._v1.negate(),
-      this.target,
-    );
+    this.camPlane.setFromNormalAndCoplanarPoint(this._v1.negate(), this.target);
     if (this.ray.ray.intersectPlane(this.camPlane, this._v2)) {
       this.target.copy(this._v2).clamp(this.LIM_MIN, this.LIM_MAX);
     }
-    if (this.mouseDown && (this.grabbed || this.grabbedHandle)) this.onPinchMove();
+    if (this.mouseDown && (this.grabbed || this.grabbedHandle))
+      this.onPinchMove();
   };
 
   private onCanvasPointerDown = (e: PointerEvent): void => {
@@ -2073,35 +2159,43 @@ export class HandLabEngine {
     );
   }
 
-  private dirAt(L: Polyline, idx: number): THREE.Vector3 | null {
+  private dirAt(
+    L: Polyline,
+    idx: number,
+    out: THREE.Vector3,
+  ): THREE.Vector3 | null {
     const p = L.pts;
     if (p.length < 2) return null;
     if (idx < p.length - 1)
-      return new THREE.Vector3().subVectors(p[idx + 1], p[idx]).normalize();
-    return new THREE.Vector3().subVectors(p[idx], p[idx - 1]).normalize();
+      return out.subVectors(p[idx + 1], p[idx]).normalize();
+    return out.subVectors(p[idx], p[idx - 1]).normalize();
   }
 
-  private buildLineStructure(L: Polyline): void {
-    // structure changes only when points are added/removed
-    (L.labels || []).forEach((sp) => {
-      const m = sp.material as THREE.SpriteMaterial;
-      m.map?.dispose();
-      m.dispose();
-    });
-    if (L.sumLabel) {
-      const m = L.sumLabel.material as THREE.SpriteMaterial;
-      m.map?.dispose();
-      m.dispose();
-      L.sumLabel = null;
+  private fillScratchPts(
+    pts: readonly THREE.Vector3[],
+    count = pts.length,
+  ): Pt[] {
+    const out = this._scratchPts;
+    while (out.length < count) out.push([0, 0, 0]);
+    out.length = count;
+    for (let i = 0; i < count; i++) {
+      const p = pts[i];
+      const dst = out[i];
+      dst[0] = p.x;
+      dst[1] = p.y;
+      dst[2] = p.z;
     }
-    L.group.clear();
-    L.segs = [];
-    L.handles = [];
-    L.lenLabels = [];
-    L.angLabels = [];
-    L.labels = [];
+    return out;
+  }
+
+  private buildLineStructure(L: Polyline, changedIdx?: number): void {
+    // Grow or shrink segment/handle meshes and labels in place so point
+    // additions reuse existing GPU resources instead of rebuilding L.group.
     const n = L.pts.length;
-    for (let i = 0; i < n - 1; i++) {
+    const segCount = Math.max(0, n - 1);
+    const angCount = Math.max(0, n - 2);
+
+    while (L.segs.length < segCount) {
       const m = new THREE.Mesh(this.SEG_GEO, this.SEG_MAT);
       m.castShadow = true;
       m.userData.shared = true;
@@ -2110,87 +2204,129 @@ export class HandLabEngine {
       const lab = makeLabel();
       L.group.add(lab);
       L.lenLabels.push(lab);
-      L.labels.push(lab);
     }
-    L.pts.forEach(() => {
+    while (L.segs.length > segCount) {
+      const m = L.segs.pop()!;
+      L.group.remove(m);
+      const lab = L.lenLabels.pop()!;
+      L.group.remove(lab);
+      disposeLabelSprite(lab);
+    }
+
+    while (L.handles.length < n) {
       const h = new THREE.Mesh(this.HANDLE_GEO, this.HANDLE_MAT);
       h.castShadow = true;
       h.userData.shared = true;
       L.group.add(h);
       L.handles.push(h);
-    });
-    for (let i = 1; i < n - 1; i++) {
+    }
+    while (L.handles.length > n) {
+      const h = L.handles.pop()!;
+      L.group.remove(h);
+    }
+
+    while (L.angLabels.length < angCount) {
+      const i = L.angLabels.length + 1;
       const lab = makeLabel("#fcfcf9");
       L.group.add(lab);
       L.angLabels.push({ sp: lab, i });
-      L.labels.push(lab);
     }
-    this.updateLine(L);
+    while (L.angLabels.length > angCount) {
+      const entry = L.angLabels.pop()!;
+      L.group.remove(entry.sp);
+      disposeLabelSprite(entry.sp);
+    }
+
+    this.updateLine(L, changedIdx);
   }
 
-  private updateLine(L: Polyline): void {
+  private updateSegmentAt(L: Polyline, i: number): void {
+    const a = L.pts[i];
+    const b = L.pts[i + 1];
+    const m = L.segs[i];
+    this._sd.subVectors(b, a);
+    const len = Math.max(this._sd.length(), 1e-4);
+    m.position.copy(a).addScaledVector(this._sd, 0.5);
+    m.quaternion.setFromUnitVectors(this.UP_Y, this._sd.divideScalar(len));
+    m.scale.set(1, len, 1);
+    const lab = L.lenLabels[i];
+    lab.userData.set(len.toFixed(2));
+    lab.position.copy(a).lerp(b, 0.5);
+    lab.position.y += 0.28;
+  }
+
+  private updateAngleAt(L: Polyline, entryIdx: number): void {
+    const { sp, i } = L.angLabels[entryIdx];
+    sp.userData.set(
+      this.angleAt(L.pts[i - 1], L.pts[i], L.pts[i + 1]).toFixed(0) + "°",
+    );
+    sp.position.copy(L.pts[i]);
+    sp.position.y += 0.44;
+  }
+
+  private updateLine(L: Polyline, changedIdx?: number): void {
     // drag path: reposition/rescale only, zero allocation
-    for (let i = 0; i < L.segs.length; i++) {
-      const a = L.pts[i];
-      const b = L.pts[i + 1];
-      const m = L.segs[i];
-      this._sd.subVectors(b, a);
-      const len = Math.max(this._sd.length(), 1e-4);
-      m.position.copy(a).addScaledVector(this._sd, 0.5);
-      m.quaternion.setFromUnitVectors(this.UP_Y, this._sd.divideScalar(len));
-      m.scale.set(1, len, 1);
-      const lab = L.lenLabels[i];
-      lab.userData.set(len.toFixed(2));
-      lab.position.copy(a).lerp(b, 0.5);
-      lab.position.y += 0.28;
+    if (changedIdx === undefined) {
+      for (let i = 0; i < L.segs.length; i++) this.updateSegmentAt(L, i);
+      for (let i = 0; i < L.handles.length; i++)
+        L.handles[i].position.copy(L.pts[i]);
+      for (let k = 0; k < L.angLabels.length; k++) this.updateAngleAt(L, k);
+    } else {
+      if (changedIdx >= 0 && changedIdx < L.handles.length) {
+        L.handles[changedIdx].position.copy(L.pts[changedIdx]);
+      }
+      if (changedIdx - 1 >= 0 && changedIdx - 1 < L.segs.length) {
+        this.updateSegmentAt(L, changedIdx - 1);
+      }
+      if (changedIdx >= 0 && changedIdx < L.segs.length) {
+        this.updateSegmentAt(L, changedIdx);
+      }
+      const minAng = Math.max(1, changedIdx - 1);
+      const maxAng = Math.min(L.pts.length - 2, changedIdx + 1);
+      for (let i = minAng; i <= maxAng; i++) {
+        this.updateAngleAt(L, i - 1);
+      }
     }
-    L.handles.forEach((h, i) => h.position.copy(L.pts[i]));
-    L.angLabels.forEach(({ sp, i }) => {
-      sp.userData.set(
-        this.angleAt(L.pts[i - 1], L.pts[i], L.pts[i + 1]).toFixed(0) + "°",
-      );
-      sp.position.copy(L.pts[i]);
-      sp.position.y += 0.44;
-    });
+
     // summary label: total length always; + perimeter/area when closed
     const closed = this.isClosed(L);
     const total = polyTotal(L.pts, closed);
+    const sumColor = closed ? "#86efac" : "#fde68a";
     if (!L.sumLabel) {
-      L.sumLabel = makeLabel(closed ? "#86efac" : "#fde68a");
+      L.sumLabel = makeLabel(sumColor);
       L.sumLabel.scale.set(1.9, 0.95, 1);
       L.group.add(L.sumLabel);
     }
-    const c = centroidOf(L.pts);
+    const c = centroidOf(L.pts, this._v2);
     L.sumLabel.position.copy(c);
     L.sumLabel.position.y += 0.85;
     if (L.pts.length < 2) {
-      L.sumLabel.userData.set("tap to add pts");
+      L.sumLabel.userData.set("tap to add pts", sumColor);
     } else if (closed && L.pts.length >= 3) {
-      const loop =
-        L.pts.length > 2 &&
-        L.pts[0].distanceTo(L.pts[L.pts.length - 1]) < 0.001
-          ? L.pts.slice(0, -1)
-          : L.pts;
-      const { area } = newellArea(loop);
+      const loopLen =
+        L.pts.length > 2 && L.pts[0].distanceTo(L.pts[L.pts.length - 1]) < 0.001
+          ? L.pts.length - 1
+          : L.pts.length;
+      const { area } = newellArea(L.pts, loopLen, this._v2);
       let text = `L ${total.toFixed(2)}m · A ${area.toFixed(2)}m²`;
       // chip-toggled teaching extension: (n−2)·180° comparison on the
       // collapsed loop — interiorAnglesDeg covers the wrap-around vertices
-      // that angLabels can't. Allocates only while the chip is ON.
-      if (this.angleSumLabels && loop.length >= 3) {
+      // that angLabels can't. Reuses scratch coordinates while dragging.
+      if (this.angleSumLabels && loopLen >= 3) {
         const angles = interiorAnglesDeg(
-          loop.map((p) => [p.x, p.y, p.z] as Pt),
+          this.fillScratchPts(L.pts, loopLen),
           true,
         );
-        text += ` · ${angleSumText(sumDegrees(angles), loop.length)}`;
+        text += ` · ${angleSumText(sumDegrees(angles), loopLen)}`;
       }
-      L.sumLabel.userData.set(text);
+      L.sumLabel.userData.set(text, sumColor);
     } else {
       let text = `L ${total.toFixed(2)}m · ${L.pts.length - 1} seg`;
       if (this.pythagLabels && L.pts.length === 3) {
-        const triple = pythagorasOf(L.pts.map((p) => [p.x, p.y, p.z] as Pt));
+        const triple = pythagorasOf(this.fillScratchPts(L.pts));
         if (triple) text += ` · ${pythagText(triple)}`;
       }
-      L.sumLabel.userData.set(text);
+      L.sumLabel.userData.set(text, sumColor);
     }
   }
 
@@ -2223,8 +2359,7 @@ export class HandLabEngine {
       const angles = interiorAnglesDeg(anglePts, closed);
       // (n−2)·180° comparison basis for closed loops; pure triple data for
       // open 3-point chains. Both feed the React measure panel via onMath.
-      const angleSum =
-        closed && angles.length > 0 ? sumDegrees(angles) : null;
+      const angleSum = closed && angles.length > 0 ? sumDegrees(angles) : null;
       const pythag = !closed ? pythagorasOf(pts) : null;
       return {
         id,
@@ -2250,30 +2385,74 @@ export class HandLabEngine {
     this.opts.onScene?.();
   }
 
-  private rebuildJunctions(): void {
+  private disposeJunctionPool(): void {
     disposeGroup(this.junctionGroup);
-    const verts: { L: Polyline; idx: number; p: THREE.Vector3 }[] = [];
-    this.polylines.forEach((L) =>
-      L.pts.forEach((p, i) => verts.push({ L, idx: i, p })),
-    );
-    for (let a = 0; a < verts.length; a++)
-      for (let b = a + 1; b < verts.length; b++) {
-        const A = verts[a];
-        const B = verts[b];
-        if (A.L === B.L) continue;
-        if (A.p.distanceTo(B.p) > 0.06) continue;
-        const d1 = this.dirAt(A.L, A.idx);
-        const d2 = this.dirAt(B.L, B.idx);
-        if (!d1 || !d2) continue;
-        const deg = THREE.MathUtils.radToDeg(
-          Math.acos(THREE.MathUtils.clamp(d1.dot(d2), -1, 1)),
-        );
-        const lab = makeLabel("#fde68a");
-        lab.userData.set(deg.toFixed(0) + "°");
-        lab.position.copy(A.p).lerp(B.p, 0.5);
-        lab.position.y += 0.44;
-        this.junctionGroup.add(lab);
+    this.junctionPool.length = 0;
+  }
+
+  private rebuildJunctions(): void {
+    type VertRef = { L: Polyline; idx: number; p: THREE.Vector3 };
+    const grid = new Map<number | string, VertRef[]>();
+    let used = 0;
+
+    for (let li = 0; li < this.polylines.length; li++) {
+      const L = this.polylines[li];
+      const pts = L.pts;
+      for (let idx = 0; idx < pts.length; idx++) {
+        const p = pts[idx];
+        const cx = Math.floor(p.x * INV_JUNCTION_CELL);
+        const cy = Math.floor(p.y * INV_JUNCTION_CELL);
+        const cz = Math.floor(p.z * INV_JUNCTION_CELL);
+
+        // Query all 27 cells in the 3x3x3 neighborhood against previously
+        // inserted vertices so each unordered pair is visited once and pairs
+        // straddling a 0.06-unit cell boundary still match.
+        for (let dx = -1; dx <= 1; dx++) {
+          for (let dy = -1; dy <= 1; dy++) {
+            for (let dz = -1; dz <= 1; dz++) {
+              const bucket = grid.get(
+                junctionCellKey(cx + dx, cy + dy, cz + dz),
+              );
+              if (!bucket) continue;
+              for (let bi = 0; bi < bucket.length; bi++) {
+                const B = bucket[bi];
+                if (B.L === L) continue;
+                if (p.distanceToSquared(B.p) > JUNCTION_RADIUS_SQ) continue;
+                const d1 = this.dirAt(L, idx, this._aa);
+                const d2 = this.dirAt(B.L, B.idx, this._ab);
+                if (!d1 || !d2) continue;
+                const deg = THREE.MathUtils.radToDeg(
+                  Math.acos(THREE.MathUtils.clamp(d1.dot(d2), -1, 1)),
+                );
+                let lab = this.junctionPool[used];
+                if (!lab) {
+                  lab = makeLabel("#fde68a");
+                  this.junctionPool.push(lab);
+                  this.junctionGroup.add(lab);
+                }
+                used++;
+                lab.visible = true;
+                lab.userData.set(deg.toFixed(0) + "°");
+                lab.position.copy(p).lerp(B.p, 0.5);
+                lab.position.y += 0.44;
+              }
+            }
+          }
+        }
+
+        const key = junctionCellKey(cx, cy, cz);
+        let cell = grid.get(key);
+        if (!cell) {
+          cell = [];
+          grid.set(key, cell);
+        }
+        cell.push({ L, idx, p });
       }
+    }
+
+    for (let i = used; i < this.junctionPool.length; i++) {
+      this.junctionPool[i].visible = false;
+    }
   }
 
   private newLine(firstPt: THREE.Vector3): Polyline {
@@ -2284,7 +2463,6 @@ export class HandLabEngine {
       handles: [],
       lenLabels: [],
       angLabels: [],
-      labels: [],
       sumLabel: null,
     };
     this.scene.add(L.group);
@@ -2337,7 +2515,12 @@ export class HandLabEngine {
         const d2 = dx * dx + dy * dy + dz * dz;
         if (d2 < bd2) {
           bd2 = d2;
-          best = { pos: new THREE.Vector3(cx, cy, cz), L, idx: -1, segIndex: i };
+          best = {
+            pos: new THREE.Vector3(cx, cy, cz),
+            L,
+            idx: -1,
+            segIndex: i,
+          };
         }
       }
     });
@@ -2377,7 +2560,7 @@ export class HandLabEngine {
       // tap near the FIRST point with 3+ pts => close the loop explicitly
       if (L.pts.length >= 3 && pt.distanceTo(L.pts[0]) < CLOSE_R) {
         L.pts.push(L.pts[0].clone());
-        this.buildLineStructure(L);
+        this.buildLineStructure(L, L.pts.length - 1);
         this.rebuildJunctions();
         this.shadowsDirty = true;
         const m = this.getMeasurements().find(
@@ -2401,8 +2584,8 @@ export class HandLabEngine {
         return;
       }
       L.pts.push(pt);
+      this.buildLineStructure(L, L.pts.length - 1);
     }
-    if (this.activeLine) this.buildLineStructure(this.activeLine);
     this.rebuildJunctions();
     this.shadowsDirty = true;
     this.toast(
@@ -2550,7 +2733,7 @@ export class HandLabEngine {
         e.preventDefault();
       }
     }
-  };
+  }
 
   private onResize = (): void => {
     this.camera.aspect = window.innerWidth / window.innerHeight;
@@ -2723,7 +2906,11 @@ export class HandLabEngine {
     // ±9 clamp), so retuning the gains changes how far the cursor travels,
     // not how fast it gets there.
     const dzStep = DEPTH_RANGE * 0.122;
-    const dzDelta = THREE.MathUtils.clamp(dzRaw - this.smoothZ, -dzStep, dzStep);
+    const dzDelta = THREE.MathUtils.clamp(
+      dzRaw - this.smoothZ,
+      -dzStep,
+      dzStep,
+    );
     this.smoothZ += dzDelta * 0.52;
     this.target
       .copy(this.anchor.base)
@@ -2842,10 +3029,7 @@ export class HandLabEngine {
       // z-axis pulse below are skipped instead.
       this.cursor.position.copy(this.target);
     } else {
-      this.cursor.position.lerp(
-        this.target,
-        1 - Math.pow(0.0015, dt),
-      ); // smooth follow
+      this.cursor.position.lerp(this.target, 1 - Math.pow(0.0015, dt)); // smooth follow
     }
     // lookAt() rebuilds the quaternion, so the decorative spin must come
     // after it — otherwise lookAt overwrites the rotation every frame.
@@ -2865,7 +3049,8 @@ export class HandLabEngine {
       this.lastDropX = cx;
       this.lastDropY = cy;
       this.lastDropZ = cz;
-      const p = this.dropLine.geometry.attributes.position as THREE.BufferAttribute;
+      const p = this.dropLine.geometry.attributes
+        .position as THREE.BufferAttribute;
       p.setXYZ(0, cx, cy, cz);
       p.setXYZ(1, cx, -2.6, cz);
       p.needsUpdate = true;
@@ -2873,7 +3058,11 @@ export class HandLabEngine {
     }
 
     // cursor tint: green = pinching, amber = line mode, themed = normal
-    const cc = this.pinchHeld ? this.cursorPinch : this.lineMode ? this.cursorLine : this.cursorRest;
+    const cc = this.pinchHeld
+      ? this.cursorPinch
+      : this.lineMode
+        ? this.cursorLine
+        : this.cursorRest;
     if (cc !== this.lastCursorHex) {
       this.lastCursorHex = cc;
       (this.core.material as THREE.MeshBasicMaterial).color.setHex(cc);
@@ -2895,7 +3084,9 @@ export class HandLabEngine {
           ? this.findSnapTarget(this.cursor.position, null, this.activeLine)
           : null;
       this.setHover(
-        this.pinchHeld ? this.hovered : this.nearestTo(this.cursor.position, 0.8),
+        this.pinchHeld
+          ? this.hovered
+          : this.nearestTo(this.cursor.position, 0.8),
       );
     }
     const s = this.cachedSnap;
@@ -2982,7 +3173,7 @@ export class HandLabEngine {
     this.emaDt = this.emaDt * 0.95 + dt * 1000 * 0.05;
     if (++this.prTick >= (this.isIPad ? 60 : 120)) {
       this.prTick = 0;
-            const next = nextPixelRatio(this.prNow, this.emaDt, this.PR_MAX);
+      const next = nextPixelRatio(this.prNow, this.emaDt, this.PR_MAX);
       if (next !== this.prNow) {
         this.prNow = next;
         this.renderer.setPixelRatio(next);

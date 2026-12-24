@@ -1,19 +1,17 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import Link from "next/link";
 import "./teacher.css";
-import { LESSONS } from "../../lib/lessons/lessons.geometry";
-import { isLesson } from "../../lib/lessons/validation";
+import { LESSON_META } from "../../lib/lessons/lessons.meta";
 import type { Lesson } from "../../lib/lessons/types";
 import {
   closeClass,
   fetchClassState,
   hostClass,
 } from "../../lib/classroom/client";
-import { rosterCsv } from "../../lib/classroom/csv";
 import type { ClassState } from "../../lib/classroom/types";
 import { useStatusAnnouncer } from "../../components/LiveAnnouncer";
+import PageShell from "../../components/bits/PageShell";
 
 /**
  * Teacher desk: host a class (picking the lesson students receive on join),
@@ -31,13 +29,52 @@ function relativeTime(ts: number): string {
   return `${Math.floor(s / 3600)}h ago`;
 }
 
+// Single shared lightweight tick so "Last seen" stays accurate during idle
+// 304 polls without re-rendering TeacherPage or forcing server payloads.
+const tickListeners = new Set<() => void>();
+let tickTimer: ReturnType<typeof setInterval> | null = null;
+
+function subscribeTimeTick(listener: () => void): () => void {
+  tickListeners.add(listener);
+  if (tickTimer === null) {
+    tickTimer = setInterval(() => {
+      for (const fn of tickListeners) fn();
+    }, 5000);
+  }
+  return () => {
+    tickListeners.delete(listener);
+    if (tickListeners.size === 0 && tickTimer !== null) {
+      clearInterval(tickTimer);
+      tickTimer = null;
+    }
+  };
+}
+
+function RelativeTime({ ts }: { ts: number }) {
+  const [label, setLabel] = useState(() => relativeTime(ts));
+
+  useEffect(() => {
+    const update = (): void => {
+      const next = relativeTime(ts);
+      setLabel((prev) => (prev === next ? prev : next));
+    };
+    update();
+    return subscribeTimeTick(update);
+  }, [ts]);
+
+  return <>{label}</>;
+}
+
 export default function TeacherPage() {
   const [hosting, setHosting] = useState<Hosting | null>(() => readHosting());
   const [state, setState] = useState<ClassState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [lessonChoice, setLessonChoice] = useState<string>(LESSONS[0]?.id ?? "");
+  const [lessonChoice, setLessonChoice] = useState<string>(
+    LESSON_META[0]?.id ?? "",
+  );
   const [importedLesson, setImportedLesson] = useState<Lesson | null>(null);
+  const [hostSecret, setHostSecret] = useState("");
   const [joinUrl, setJoinUrl] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
   const [copied, setCopied] = useState(false);
@@ -45,11 +82,19 @@ export default function TeacherPage() {
   const { announce } = useStatusAnnouncer();
   const prevAssignedRef = useRef<string | null>(null);
   const prevEndedRef = useRef(false);
+  const etagRef = useRef<string | null>(null);
+  const errorRef = useRef<string | null>(null);
+  errorRef.current = error;
 
   const code = hosting?.code ?? "";
   // "localhost" resolves to each student's own device: a teacher who opened
   // the desk through it would copy an address nobody else can reach.
-  const loopbackUrl = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?\/?$/.test(joinUrl);
+  const loopbackUrl =
+    /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?\/?$/.test(joinUrl);
+
+  useEffect(() => {
+    setHostSecret(readHostSecret());
+  }, []);
 
   // The desk can bind from localStorage after a reload (mid-class refresh),
   // so the join URL is derived here rather than only when Host is pressed.
@@ -61,19 +106,24 @@ export default function TeacherPage() {
   useEffect(() => {
     if (!hosting || ended) return;
     let cancelled = false;
+    etagRef.current = null;
     const poll = (): void => {
-      fetchClassState(hosting.code, hosting.token)
-        .then((s) => {
+      fetchClassState(hosting.code, hosting.token, etagRef.current)
+        .then((res) => {
           if (cancelled) return;
-          setState(s);
+          if (res.etag) etagRef.current = res.etag;
           // A poll that succeeds again clears an earlier failure: one Wi-Fi
           // blip used to leave its error on screen for the rest of the class.
-          setError(null);
-          if (s.closed) setEnded(true);
+          if (errorRef.current !== null) setError(null);
+          if (!res.modified) return;
+          setState(res.state);
+          if (res.state.closed) setEnded(true);
         })
         .catch((err: unknown) => {
           if (cancelled) return;
-          setError(err instanceof Error ? err.message : "roster refresh failed");
+          setError(
+            err instanceof Error ? err.message : "roster refresh failed",
+          );
         });
     };
     poll();
@@ -85,14 +135,22 @@ export default function TeacherPage() {
   }, [hosting, ended]);
 
   const host = useCallback(async (): Promise<void> => {
+    const trimmedSecret = hostSecret.trim();
+    if (!trimmedSecret) {
+      setError(
+        "Enter the host passcode from the server terminal or HANDLAB_HOST_SECRET.",
+      );
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
-      const lesson =
-        importedLesson ??
-        LESSONS.find(({ id }) => id === lessonChoice) ??
-        null;
-      const res = await hostClass(lesson);
+      let lesson: Lesson | null = importedLesson;
+      if (!lesson) {
+        const { LESSONS } = await import("../../lib/lessons/lessons.geometry");
+        lesson = LESSONS.find(({ id }) => id === lessonChoice) ?? null;
+      }
+      const res = await hostClass(lesson, trimmedSecret);
       try {
         localStorage.setItem(HOSTING_KEY, JSON.stringify(res));
       } catch {
@@ -105,7 +163,7 @@ export default function TeacherPage() {
     } finally {
       setBusy(false);
     }
-  }, [importedLesson, lessonChoice]);
+  }, [hostSecret, importedLesson, lessonChoice]);
 
   const close = useCallback(async (): Promise<void> => {
     if (!hosting) return;
@@ -121,16 +179,26 @@ export default function TeacherPage() {
   }, [hosting]);
 
   const onImportLesson = async (f: File): Promise<void> => {
+    let parsed: unknown;
     try {
-      const parsed: unknown = JSON.parse(await f.text());
-      if (!isLesson(parsed)) {
+      parsed = JSON.parse(await f.text());
+    } catch {
+      setError("not valid JSON");
+      return;
+    }
+    try {
+      const { sanitizeLesson } = await import("../../lib/lessons/validation");
+      const sanitized = sanitizeLesson(parsed);
+      if (!sanitized) {
         setError("lesson JSON failed validation");
         return;
       }
-      setImportedLesson(parsed);
+      setImportedLesson(sanitized);
       setError(null);
-    } catch {
-      setError("not valid JSON");
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "could not validate lesson",
+      );
     }
   };
 
@@ -145,22 +213,27 @@ export default function TeacherPage() {
     }
   };
 
-  const downloadCsv = (): void => {
+  const downloadCsv = async (): Promise<void> => {
     if (!state) return;
-    const blob = new Blob([rosterCsv(state)], { type: "text/csv" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `handlab-class-${state.code}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    try {
+      const { rosterCsv } = await import("../../lib/classroom/csv");
+      const blob = new Blob([rosterCsv(state)], { type: "text/csv" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `handlab-class-${state.code}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "could not export CSV");
+    }
   };
 
   const assignedTitle =
     importedLesson?.title ??
-    LESSONS.find(({ id }) => id === lessonChoice)?.title ??
+    LESSON_META.find(({ id }) => id === lessonChoice)?.title ??
     "—";
 
   const assignedLabel = `${assignedTitle}${importedLesson ? " (imported)" : ""}`;
@@ -184,20 +257,25 @@ export default function TeacherPage() {
   }, [announce, ended]);
 
   return (
-    <main id="main-content" tabIndex={-1} className="teacher-root">
-      <header className="teacher-head">
-        <h1>
-          hand<span>lab</span> · teacher
-        </h1>
-        <p className="teacher-sub">
-          Host a class, share the code, watch progress live. Runs on this
-          app&apos;s own server — keep the app running during class.
-        </p>
-        <Link className="teacher-back" href="/">
-          ← back to the lab
-        </Link>
-      </header>
-
+    <PageShell
+      rootClassName="teacher-root"
+      mainClassName="teacher-main"
+      banner={
+        <header className="teacher-head">
+          <h1>
+            hand<span>lab</span> · teacher
+          </h1>
+          <p className="teacher-sub">
+            Host a class, share the code, watch progress live. Runs on this
+            app&apos;s own server — keep the app running during class.
+          </p>
+          {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- plain anchor avoids pulling next/link chunk into /teacher */}
+          <a className="teacher-back" href="/">
+            ← back to the lab
+          </a>
+        </header>
+      }
+    >
       {!hosting && (
         <section className="teacher-card" aria-label="Host a class">
           <h2 className="teacher-card__label">1 · Assign a lesson</h2>
@@ -209,7 +287,7 @@ export default function TeacherPage() {
               aria-label="Lesson to assign"
               disabled={!!importedLesson}
             >
-              {LESSONS.map((l) => (
+              {LESSON_META.map((l) => (
                 <option key={l.id} value={l.id}>
                   {l.title} · {l.level}
                 </option>
@@ -249,14 +327,37 @@ export default function TeacherPage() {
           </p>
 
           <h2 className="teacher-card__label">2 · Host</h2>
-          <button
-            type="button"
-            className="btn teacher-host-btn"
-            disabled={busy}
-            onClick={() => void host()}
+          <form
+            className="teacher-host-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void host();
+            }}
           >
-            Host a class
-          </button>
+            <label className="teacher-field">
+              <span className="teacher-card__label">Host passcode</span>
+              <input
+                type="password"
+                className="teacher-input"
+                value={hostSecret}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setHostSecret(next);
+                  saveHostSecret(next);
+                }}
+                placeholder="From server terminal or HANDLAB_HOST_SECRET"
+                autoComplete="off"
+                spellCheck={false}
+              />
+            </label>
+            <button
+              type="submit"
+              className="btn teacher-host-btn"
+              disabled={busy}
+            >
+              Host a class
+            </button>
+          </form>
           {error && (
             <p className="teacher-error" role="alert">
               {error}
@@ -276,14 +377,18 @@ export default function TeacherPage() {
               <span className="teacher-card__label">Students join here</span>
               {loopbackUrl ? (
                 <p className="teacher-note">
-                  Students can&apos;t reach a localhost address. Open this desk at
-                  this computer&apos;s network address instead
+                  Students can&apos;t reach a localhost address. Open this desk
+                  at this computer&apos;s network address instead
                   (http://192.168.x.x:3000) and copy that link.
                 </p>
               ) : (
                 <>
                   <code className="teacher-url">{joinUrl}</code>
-                  <button type="button" className="btn ghost" onClick={() => void copyJoinLink()}>
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    onClick={() => void copyJoinLink()}
+                  >
                     {copied ? "Copied" : "Copy link"}
                   </button>
                 </>
@@ -292,11 +397,17 @@ export default function TeacherPage() {
           </div>
           <p className="teacher-note">
             Students open this address, open the Lessons drawer, and enter the
-            code. Assigned lesson: <b>{state?.lesson?.title ?? assignedTitle}</b>.
+            code. Assigned lesson:{" "}
+            <b>{state?.lesson?.title ?? assignedTitle}</b>.
             {ended && <b> Class ended — students can no longer join.</b>}
           </p>
 
-          <div className="teacher-table-wrap">
+          <div
+            className="teacher-table-wrap"
+            tabIndex={0}
+            role="region"
+            aria-label="Student roster"
+          >
             <table className="teacher-table">
               <caption className="sr-only">Student progress roster</caption>
               <thead>
@@ -310,16 +421,19 @@ export default function TeacherPage() {
               </thead>
               <tbody>
                 {(state?.students ?? []).map((st) => {
-                  const p = state?.lesson
-                    ? st.progress[state.lesson.id]
-                    : undefined;
+                  const p =
+                    state?.lesson && Object.hasOwn(st.progress, state.lesson.id)
+                      ? st.progress[state.lesson.id]
+                      : undefined;
                   return (
                     <tr key={st.id}>
                       <th scope="row">{st.name}</th>
                       <td>{p ? p.stepIdx + 1 : "—"}</td>
                       <td>{p ? `${Math.round(p.score * 100)}%` : "—"}</td>
                       <td>{p?.hintsUsed ?? 0}</td>
-                      <td>{relativeTime(st.updatedAt)}</td>
+                      <td>
+                        <RelativeTime ts={st.updatedAt} />
+                      </td>
                     </tr>
                   );
                 })}
@@ -333,11 +447,21 @@ export default function TeacherPage() {
           </div>
 
           <div className="teacher-actions">
-            <button type="button" className="btn ghost" onClick={downloadCsv} disabled={!state}>
+            <button
+              type="button"
+              className="btn ghost"
+              onClick={() => void downloadCsv()}
+              disabled={!state}
+            >
               Export CSV
             </button>
             {!ended && (
-              <button type="button" className="btn ghost" disabled={busy} onClick={() => void close()}>
+              <button
+                type="button"
+                className="btn ghost"
+                disabled={busy}
+                onClick={() => void close()}
+              >
                 Close class
               </button>
             )}
@@ -351,6 +475,7 @@ export default function TeacherPage() {
                 } catch {
                   /* nothing persisted to remove */
                 }
+                etagRef.current = null;
                 setHosting(null);
                 setState(null);
                 setEnded(false);
@@ -366,11 +491,29 @@ export default function TeacherPage() {
           )}
         </section>
       )}
-    </main>
+    </PageShell>
   );
 }
 
 const HOSTING_KEY = "handlab.teacher.v1";
+const HOST_SECRET_KEY = "handlab.hostSecret.v1";
+
+function readHostSecret(): string {
+  try {
+    return sessionStorage.getItem(HOST_SECRET_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function saveHostSecret(value: string): void {
+  try {
+    if (value) sessionStorage.setItem(HOST_SECRET_KEY, value);
+    else sessionStorage.removeItem(HOST_SECRET_KEY);
+  } catch {
+    /* private mode */
+  }
+}
 
 function readHosting(): Hosting | null {
   try {

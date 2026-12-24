@@ -1,14 +1,9 @@
-import {
-  MONO_GAIN,
-  clampDepth,
-  freshness,
-  sampleTip,
-  tipZ,
-} from "./fusion";
+import { MONO_GAIN, clampDepth, freshness, sampleTip, tipZ } from "./fusion";
 import {
   DA_V2_MODEL_ID,
   DEPTH_BYTES,
   DEPTH_ENV_OVERRIDES,
+  DEPTH_LOCAL_MODEL_GZ_PATH,
   DEPTH_LOCAL_MODEL_PATH,
   ORT_WASM_GZ_PATHS,
   ORT_WASM_PATHS,
@@ -26,11 +21,13 @@ import {
   isConstrainedDevice,
   pickDepthDtype,
   readDeviceSignals,
+  type DepthDtype,
 } from "../caps";
 
 export {
   DA_V2_MODEL_ID,
   DEPTH_ENV_OVERRIDES,
+  DEPTH_LOCAL_MODEL_GZ_PATH,
   DEPTH_LOCAL_MODEL_PATH,
   ORT_WASM_GZ_PATHS,
   ORT_WASM_PATHS,
@@ -52,7 +49,7 @@ export {
 
 const INFER_W = 192;
 const MIN_INTERVAL_MS = 120; // ~8.3fps cap on fast WebGPU; 0ms idle gap on slower WASM
-const IDLE_RETRY_MS = 120; // retry cadence while paused or waiting for video frames
+const IDLE_RETRY_MS = 120; // retry cadence while waiting for video frames or after transient errors
 // Consecutive failed inferences tolerated before depth reports "error". A
 // persistent failure used to retry at IDLE_RETRY_MS forever behind a "live"
 // status, so a worker whose every inference threw looked healthy.
@@ -91,6 +88,7 @@ export class DepthAnythingV2Provider implements DepthProvider {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private scratch: HTMLCanvasElement | null = null;
   private scratchCtx: CanvasRenderingContext2D | null = null;
+  private directBitmapResize = true;
   private infers = 0;
   private inferErrors = 0;
   private fpsT0 = 0;
@@ -109,13 +107,13 @@ export class DepthAnythingV2Provider implements DepthProvider {
   }
 
   private scheduleNext(delayMs: number): void {
-    if (!this.running) return;
+    if (!this.running || this.paused) return;
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(this.loop, Math.max(0, delayMs));
   }
 
   /** Spawn the worker and wait for pipeline load. false → inline fallback. */
-  private tryWorker(): Promise<boolean> {
+  private tryWorker(webgpu: boolean, dtype: DepthDtype): Promise<boolean> {
     return new Promise<boolean>((resolve) => {
       let w: Worker;
       try {
@@ -174,7 +172,7 @@ export class DepthAnythingV2Provider implements DepthProvider {
         w.terminate();
         done(false);
       };
-      w.postMessage({ type: "init" });
+      w.postMessage({ type: "init", webgpu, dtype });
     });
   }
 
@@ -202,7 +200,9 @@ export class DepthAnythingV2Provider implements DepthProvider {
     const m = e.data as DepthWorkerOutMsg;
     if (m.type === "inferError") {
       this.inFlight = false;
-      if (this.onInferFailed(new Error(m.msg))) this.scheduleNext(IDLE_RETRY_MS);
+      if (this.onInferFailed(new Error(m.msg)) && !this.paused) {
+        this.scheduleNext(IDLE_RETRY_MS);
+      }
       return;
     }
     if (m.type !== "map") return;
@@ -221,8 +221,10 @@ export class DepthAnythingV2Provider implements DepthProvider {
     if (this.infers % 8 === 1) this.fpsT0 = now;
     else if (this.infers % 8 === 0 && this.fpsT0 > 0)
       this.fps = 8000 / Math.max(1, now - this.fpsT0);
-    const elapsed = now - this.lastInferStart;
-    this.scheduleNext(Math.max(0, MIN_INTERVAL_MS - elapsed));
+    if (!this.paused) {
+      const elapsed = now - this.lastInferStart;
+      this.scheduleNext(Math.max(0, MIN_INTERVAL_MS - elapsed));
+    }
   }
 
   async start(video: HTMLVideoElement): Promise<void> {
@@ -241,14 +243,14 @@ export class DepthAnythingV2Provider implements DepthProvider {
       constrained: isConstrainedDevice(readDeviceSignals()),
     });
     this.setStatus("loading", `loading depth model (${DEPTH_BYTES[dtype]})…`);
-    if (await this.tryWorker()) {
+    if (await this.tryWorker(webgpu, dtype)) {
       if (!this.running) {
         this.worker?.terminate();
         this.worker = null;
         return;
       }
       this.setStatus("live", "depth v2 live");
-      void this.loop();
+      if (!this.paused) void this.loop();
       return;
     }
     if (!this.running) return;
@@ -256,7 +258,6 @@ export class DepthAnythingV2Provider implements DepthProvider {
       const { estimator: est } = await loadDepthEstimator({
         webgpu,
         dtype,
-        wasmPaths: ORT_WASM_PATHS,
         onFallbackToWasm: () => {
           if (this.running) {
             this.setStatus(
@@ -269,7 +270,7 @@ export class DepthAnythingV2Provider implements DepthProvider {
       if (!this.running) return;
       this.estimator = est;
       this.setStatus("live", "depth v2 live");
-      void this.loop();
+      if (!this.paused) void this.loop();
     } catch (err) {
       this.running = false;
       const msg = err instanceof Error ? err.message : String(err);
@@ -278,11 +279,8 @@ export class DepthAnythingV2Provider implements DepthProvider {
   }
 
   private loop = async (): Promise<void> => {
-    if (!this.running) return;
-    if (this.paused || this.inFlight) {
-      this.scheduleNext(IDLE_RETRY_MS);
-      return;
-    }
+    this.timer = undefined;
+    if (!this.running || this.paused || this.inFlight) return;
     let dispatchedToWorker = false;
     try {
       dispatchedToWorker = await this.inferOnce();
@@ -290,7 +288,7 @@ export class DepthAnythingV2Provider implements DepthProvider {
       this.inFlight = false;
       if (!this.onInferFailed(err)) return;
     }
-    if (!this.running) return;
+    if (!this.running || this.paused) return;
     if (!dispatchedToWorker) {
       const elapsed = performance.now() - this.lastInferStart;
       this.scheduleNext(
@@ -302,35 +300,93 @@ export class DepthAnythingV2Provider implements DepthProvider {
   };
 
   setPaused(paused: boolean): void {
+    const wasPaused = this.paused;
     this.paused = paused;
+    if (paused) {
+      if (this.timer) {
+        clearTimeout(this.timer);
+        this.timer = undefined;
+      }
+      return;
+    }
+    if (
+      wasPaused &&
+      this.running &&
+      this.status === "live" &&
+      !this.inFlight &&
+      !this.timer
+    ) {
+      this.scheduleNext(0);
+    }
+  }
+
+  private drawToScratch(
+    video: HTMLVideoElement,
+    w: number,
+    h: number,
+  ): HTMLCanvasElement | null {
+    if (!this.scratch) {
+      this.scratch = document.createElement("canvas");
+      this.scratchCtx = this.scratch.getContext("2d", {
+        willReadFrequently: true,
+      });
+      if (!this.scratchCtx) {
+        this.scratch = null;
+        return null;
+      }
+    }
+    if (this.scratch.width !== w || this.scratch.height !== h) {
+      this.scratch.width = w;
+      this.scratch.height = h;
+    }
+    const g = this.scratchCtx;
+    if (!g) return null;
+    g.drawImage(video, 0, 0, w, h);
+    return this.scratch;
   }
 
   /** Returns true when a frame was posted to the worker (reply reschedules). */
   private async inferOnce(): Promise<boolean> {
     const video = this.video;
     if (!video || video.readyState < 2 || video.videoWidth === 0) return false;
-    if (!this.scratch) {
-      this.scratch = document.createElement("canvas");
-      this.scratchCtx = this.scratch.getContext("2d", {
-        willReadFrequently: true,
-      });
-      if (!this.scratchCtx) return false;
-    }
     const scale = INFER_W / video.videoWidth;
     const w = INFER_W;
     const h = Math.max(16, Math.round(video.videoHeight * scale));
-    if (this.scratch.width !== w || this.scratch.height !== h) {
-      this.scratch.width = w;
-      this.scratch.height = h;
-    }
-    const g = this.scratchCtx;
-    if (!g) return false;
-    g.drawImage(video, 0, 0, w, h);
     this.lastInferStart = performance.now();
     if (this.worker) {
       this.inFlight = true;
-      const bmp = await createImageBitmap(this.scratch);
-      if (!this.worker || !this.running) {
+      let bmp: ImageBitmap;
+      if (this.directBitmapResize) {
+        try {
+          bmp = await createImageBitmap(video, {
+            resizeWidth: w,
+            resizeHeight: h,
+            resizeQuality: "low",
+          });
+        } catch {
+          if (!this.worker || !this.running || this.paused) {
+            this.inFlight = false;
+            return false;
+          }
+          // Older browsers may reject resize options; fall back to scratch
+          // canvas for the remainder of the session.
+          this.directBitmapResize = false;
+          const scratch = this.drawToScratch(video, w, h);
+          if (!scratch) {
+            this.inFlight = false;
+            return false;
+          }
+          bmp = await createImageBitmap(scratch);
+        }
+      } else {
+        const scratch = this.drawToScratch(video, w, h);
+        if (!scratch) {
+          this.inFlight = false;
+          return false;
+        }
+        bmp = await createImageBitmap(scratch);
+      }
+      if (!this.worker || !this.running || this.paused) {
         bmp.close();
         this.inFlight = false;
         return false;
@@ -340,9 +396,11 @@ export class DepthAnythingV2Provider implements DepthProvider {
     }
     const est = this.estimator;
     if (!est) return false;
+    const scratch = this.drawToScratch(video, w, h);
+    if (!scratch) return false;
     this.inFlight = true;
     try {
-      this.map = { ...packDepth(await est(this.scratch)), t: performance.now() };
+      this.map = { ...packDepth(await est(scratch)), t: performance.now() };
       this.inferErrors = 0;
       this.infers++;
       if (this.infers % 8 === 1) this.fpsT0 = this.map.t;
@@ -405,6 +463,7 @@ export class DepthAnythingV2Provider implements DepthProvider {
     this.video = null;
     this.scratch = null;
     this.scratchCtx = null;
+    this.directBitmapResize = true;
     this.setStatus("off", "");
   }
 }

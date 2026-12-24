@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
 // Next.js mandates `"jsx": "preserve"` in tsconfig.json (it runs its own
@@ -6,6 +7,11 @@ import { defineConfig } from "vitest/config";
 // transforms via oxc by default, so pin the automatic JSX runtime there to
 // keep `npm test` green independent of the Next-managed tsconfig.
 export default defineConfig({
+  resolve: {
+    alias: {
+      "@": fileURLToPath(new URL(".", import.meta.url)),
+    },
+  },
   oxc: {
     jsx: { runtime: "automatic" },
   },

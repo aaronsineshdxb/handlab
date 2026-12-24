@@ -42,7 +42,11 @@ export default function SegmentedControl<T extends string>({
               />
             )}
             {pressed && reduce && (
-              <span className="seg__thumb" style={{ left: 0, right: 0 }} aria-hidden="true" />
+              <span
+                className="seg__thumb"
+                style={{ left: 0, right: 0 }}
+                aria-hidden="true"
+              />
             )}
             <span style={{ position: "relative", zIndex: 1 }}>{text}</span>
           </button>

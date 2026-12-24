@@ -37,7 +37,10 @@ function ThemeToggle() {
         {isDark ? <MoonIcon size={15} /> : <SunIcon size={15} />}
       </span>
       <span className="theme-toggle__label">Dark mode</span>
-      <span className={"theme-toggle__track" + (isDark ? " is-dark" : "")} aria-hidden="true">
+      <span
+        className={"theme-toggle__track" + (isDark ? " is-dark" : "")}
+        aria-hidden="true"
+      >
         <span className="theme-toggle__thumb" />
       </span>
     </button>

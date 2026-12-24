@@ -21,6 +21,7 @@ import { describe, expect, it } from "vitest";
 const BUDGET_GZ: Record<string, number> = {
   "/page": 108 * 1024,
   "/vr/page": 108 * 1024,
+  "/teacher/page": 108 * 1024,
 };
 
 const manifestPath = join(process.cwd(), ".next/app-build-manifest.json");
@@ -30,45 +31,51 @@ const hasBuild = existsSync(manifestPath);
 
 if (hasBuild) {
   describe("bundle budget", () => {
-  const { pages } = JSON.parse(readFileSync(manifestPath, "utf8")) as {
-    pages: Record<string, string[]>;
-  };
+    const { pages } = JSON.parse(readFileSync(manifestPath, "utf8")) as {
+      pages: Record<string, string[]>;
+    };
 
-  const gzipOf = (files: string[]): number =>
-    files
-      .filter((f) => f.endsWith(".js"))
-      .reduce(
-        (sum, f) =>
-          sum + gzipSync(readFileSync(join(process.cwd(), ".next", f))).length,
-        0,
-      );
+    const gzipOf = (files: string[]): number =>
+      files
+        .filter((f) => f.endsWith(".js"))
+        .reduce(
+          (sum, f) =>
+            sum +
+            gzipSync(readFileSync(join(process.cwd(), ".next", f))).length,
+          0,
+        );
 
-  for (const [route, budget] of Object.entries(BUDGET_GZ)) {
-    it(`${route} stays under ${(budget / 1024).toFixed(0)}KB gzip`, () => {
-      const files = pages[route];
-      expect(files, `route ${route} missing from build manifest`).toBeDefined();
-      const gz = gzipOf(files);
+    for (const [route, budget] of Object.entries(BUDGET_GZ)) {
+      it(`${route} stays under ${(budget / 1024).toFixed(0)}KB gzip`, () => {
+        const files = pages[route];
+        expect(
+          files,
+          `route ${route} missing from build manifest`,
+        ).toBeDefined();
+        const gz = gzipOf(files);
+        expect(
+          gz,
+          `${route} is ${(gz / 1024).toFixed(1)}KB gzip, budget ${(budget / 1024).toFixed(0)}KB`,
+        ).toBeLessThanOrEqual(budget);
+      });
+    }
+
+    it("keeps three.js out of the / route's eager chunks", () => {
+      // Phase 4 splits the lab out, so the renderer loads after first paint.
+      // This is the single biggest bundle win, so it gets its own assertion
+      // rather than relying on the gzip ceiling alone.
+      const heavy = pages["/page"].filter((f) => {
+        if (!f.endsWith(".js")) return false;
+        const src = readFileSync(join(process.cwd(), ".next", f), "utf8");
+        return (
+          src.includes("WebGLRenderer") || src.includes("PerspectiveCamera")
+        );
+      });
       expect(
-        gz,
-        `${route} is ${(gz / 1024).toFixed(1)}KB gzip, budget ${(budget / 1024).toFixed(0)}KB`,
-      ).toBeLessThanOrEqual(budget);
+        heavy,
+        `three.js found in eager chunks: ${heavy.join(", ")}`,
+      ).toHaveLength(0);
     });
-  }
-
-  it("keeps three.js out of the / route's eager chunks", () => {
-    // Phase 4 splits the lab out, so the renderer loads after first paint.
-    // This is the single biggest bundle win, so it gets its own assertion
-    // rather than relying on the gzip ceiling alone.
-    const heavy = pages["/page"].filter((f) => {
-      if (!f.endsWith(".js")) return false;
-      const src = readFileSync(join(process.cwd(), ".next", f), "utf8");
-      return src.includes("WebGLRenderer") || src.includes("PerspectiveCamera");
-    });
-    expect(
-      heavy,
-      `three.js found in eager chunks: ${heavy.join(", ")}`,
-    ).toHaveLength(0);
-  });
   });
 } else {
   describe.skip("bundle budget (requires a production build)", () => {
