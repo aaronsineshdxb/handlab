@@ -1,7 +1,20 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DA_V2_MODEL_ID, DEPTH_ENV_OVERRIDES } from "./config";
+import {
+  DA_V2_MODEL_ID,
+  DEPTH_ENV_OVERRIDES,
+  DEPTH_LOCAL_MODEL_GZ_PATH,
+  DEPTH_LOCAL_MODEL_PATH,
+  DEPTH_MODEL_GZ_PROBE_URL,
+  ORT_WASM_GZ_PATHS,
+  ORT_WASM_PATHS,
+} from "./config";
 import type { DepthEstimator } from "./inferFrame";
-import { hasWebGPU, loadDepthEstimator } from "./runtime";
+import {
+  hasWebGPU,
+  loadDepthEstimator,
+  resolveDepthModelPath,
+  resolveOrtWasmPaths,
+} from "./runtime";
 
 type MockEnv = {
   backends: {
@@ -187,5 +200,134 @@ describe("loadDepthEstimator", () => {
 
     expect(onFallbackToWasm).not.toHaveBeenCalled();
     expect(pipelineMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses precompressed ORT and /models/gz/ when both HEAD probes return 200", async () => {
+    const fakeEstimator = vi.fn() as unknown as DepthEstimator;
+    const pipelineMock = vi.fn().mockResolvedValue(fakeEstimator);
+    const { env } = mockTransformers(pipelineMock);
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 });
+
+    await loadDepthEstimator({
+      webgpu: false,
+      dtype: "q8",
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(ORT_WASM_GZ_PATHS.wasm, {
+      method: "HEAD",
+    });
+    expect(fetchMock).toHaveBeenCalledWith(DEPTH_MODEL_GZ_PROBE_URL, {
+      method: "HEAD",
+    });
+    expect(env.backends.onnx.wasm.wasmPaths).toEqual(ORT_WASM_GZ_PATHS);
+    expect(env.localModelPath).toBe(DEPTH_LOCAL_MODEL_GZ_PATH);
+    expect(env.allowRemoteModels).toBe(false);
+    expect(env.allowLocalModels).toBe(true);
+  });
+
+  it("falls back to uncompressed ORT and /models/ when HEAD probes return 404 or reject", async () => {
+    const fakeEstimator = vi.fn() as unknown as DepthEstimator;
+    const pipelineMock = vi.fn().mockResolvedValue(fakeEstimator);
+    const { env } = mockTransformers(pipelineMock);
+    const fetch404 = vi.fn().mockResolvedValue({ ok: false, status: 404 });
+
+    await loadDepthEstimator({
+      webgpu: false,
+      dtype: "q8",
+      fetchImpl: fetch404 as unknown as typeof fetch,
+    });
+    expect(env.backends.onnx.wasm.wasmPaths).toEqual(ORT_WASM_PATHS);
+    expect(env.localModelPath).toBe(DEPTH_LOCAL_MODEL_PATH);
+
+    const fetchErr = vi.fn().mockRejectedValue(new Error("offline"));
+    await loadDepthEstimator({
+      webgpu: false,
+      dtype: "q8",
+      fetchImpl: fetchErr as unknown as typeof fetch,
+    });
+    expect(env.backends.onnx.wasm.wasmPaths).toEqual(ORT_WASM_PATHS);
+    expect(env.localModelPath).toEqual(DEPTH_LOCAL_MODEL_PATH);
+  });
+
+  it("runs transformers import and both gzip HEAD probes concurrently", async () => {
+    const fakeEstimator = vi.fn() as unknown as DepthEstimator;
+    const pipelineMock = vi.fn().mockResolvedValue(fakeEstimator);
+    const { env } = mockTransformers(pipelineMock);
+
+    let resolveOrt!: (res: { ok: boolean }) => void;
+    let resolveModel!: (res: { ok: boolean }) => void;
+    const started: string[] = [];
+
+    const fetchMock = vi.fn((url: string) => {
+      started.push(url);
+      if (url === ORT_WASM_GZ_PATHS.wasm) {
+        return new Promise<{ ok: boolean }>((r) => {
+          resolveOrt = r;
+        });
+      }
+      if (url === DEPTH_MODEL_GZ_PROBE_URL) {
+        return new Promise<{ ok: boolean }>((r) => {
+          resolveModel = r;
+        });
+      }
+      return Promise.resolve({ ok: false });
+    });
+
+    const pending = loadDepthEstimator({
+      webgpu: false,
+      dtype: "q8",
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    // Both HEAD probes must have started immediately before either resolves.
+    expect(started).toEqual([ORT_WASM_GZ_PATHS.wasm, DEPTH_MODEL_GZ_PROBE_URL]);
+    expect(pipelineMock).not.toHaveBeenCalled();
+
+    resolveModel({ ok: true });
+    resolveOrt({ ok: true });
+    await pending;
+
+    expect(env.backends.onnx.wasm.wasmPaths).toEqual(ORT_WASM_GZ_PATHS);
+    expect(env.localModelPath).toBe(DEPTH_LOCAL_MODEL_GZ_PATH);
+    expect(pipelineMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("gzip asset HEAD probes", () => {
+  it("resolveOrtWasmPaths returns gz paths on 200 and plain paths on 404 or error", async () => {
+    expect(
+      await resolveOrtWasmPaths(
+        vi.fn().mockResolvedValue({ ok: true }) as unknown as typeof fetch,
+      ),
+    ).toEqual(ORT_WASM_GZ_PATHS);
+    expect(
+      await resolveOrtWasmPaths(
+        vi.fn().mockResolvedValue({ ok: false, status: 404 }) as unknown as typeof fetch,
+      ),
+    ).toEqual(ORT_WASM_PATHS);
+    expect(
+      await resolveOrtWasmPaths(
+        vi.fn().mockRejectedValue(new Error("net")) as unknown as typeof fetch,
+      ),
+    ).toEqual(ORT_WASM_PATHS);
+  });
+
+  it("resolveDepthModelPath returns /models/gz/ on 200 and /models/ on 404 or error", async () => {
+    expect(
+      await resolveDepthModelPath(
+        vi.fn().mockResolvedValue({ ok: true }) as unknown as typeof fetch,
+      ),
+    ).toBe(DEPTH_LOCAL_MODEL_GZ_PATH);
+    expect(
+      await resolveDepthModelPath(
+        vi.fn().mockResolvedValue({ ok: false, status: 404 }) as unknown as typeof fetch,
+      ),
+    ).toBe(DEPTH_LOCAL_MODEL_PATH);
+    expect(
+      await resolveDepthModelPath(
+        vi.fn().mockRejectedValue(new Error("net")) as unknown as typeof fetch,
+      ),
+    ).toBe(DEPTH_LOCAL_MODEL_PATH);
   });
 });

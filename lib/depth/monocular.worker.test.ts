@@ -1,5 +1,12 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { DepthAnythingV2Provider, supportsWasmSimd } from "./monocular";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  DEPTH_LOCAL_MODEL_GZ_PATH,
+  DEPTH_LOCAL_MODEL_PATH,
+  DepthAnythingV2Provider,
+  ORT_WASM_GZ_PATHS,
+  ORT_WASM_PATHS,
+  supportsWasmSimd,
+} from "./monocular";
 import type { DepthStatus } from "./monocular";
 
 /**
@@ -31,10 +38,30 @@ class FakeWorker {
 const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 
 const prevWorker = (globalThis as { Worker?: unknown }).Worker;
+const origNavigatorDesc = Object.getOwnPropertyDescriptor(
+  globalThis,
+  "navigator",
+);
+
+function stubNavigator(value: unknown): void {
+  Object.defineProperty(globalThis, "navigator", {
+    value,
+    configurable: true,
+    writable: true,
+  });
+}
 
 afterEach(() => {
   (globalThis as { Worker?: unknown }).Worker = prevWorker;
+  if (origNavigatorDesc) {
+    Object.defineProperty(globalThis, "navigator", origNavigatorDesc);
+  } else {
+    delete (globalThis as { navigator?: unknown }).navigator;
+  }
   FakeWorker.last = null;
+  vi.doUnmock("@huggingface/transformers");
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe("DepthAnythingV2Provider worker backend", () => {
@@ -53,7 +80,7 @@ describe("DepthAnythingV2Provider worker backend", () => {
     await flush();
     const w = FakeWorker.last;
     expect(w, "worker spawned").toBeTruthy();
-    expect(w!.posted[0]).toEqual({ type: "init" });
+    expect(w!.posted[0]).toEqual({ type: "init", webgpu: false, dtype: "q8" });
     expect(p.status).toBe("loading");
     w!.onmessage?.({
       data: { type: "ready", device: "wasm", dtype: "q8" },
@@ -160,5 +187,71 @@ describe("DepthAnythingV2Provider worker backend", () => {
     fail();
     expect(p.status).toBe("live");
     p.stop();
+  });
+
+  it("probes WebGPU once on the main thread and forwards { webgpu, dtype } in worker init", async () => {
+    const requestAdapter = vi.fn().mockResolvedValue({ name: "mock-gpu" });
+    stubNavigator({ gpu: { requestAdapter } });
+    (globalThis as { Worker?: unknown }).Worker = FakeWorker;
+
+    const p = new DepthAnythingV2Provider();
+    void p.start({ readyState: 0 } as unknown as HTMLVideoElement);
+    await flush();
+
+    expect(requestAdapter).toHaveBeenCalledTimes(1);
+    const w = FakeWorker.last!;
+    expect(w.posted[0]).toEqual({
+      type: "init",
+      webgpu: true,
+      dtype: "fp16",
+    });
+
+    w.onmessage?.({ data: { type: "ready", device: "webgpu", dtype: "fp16" } });
+    await flush();
+    expect(p.status).toBe("live");
+    expect(requestAdapter).toHaveBeenCalledTimes(1);
+    p.stop();
+  });
+
+  it("uses shared gzip asset resolution on inline fallback when worker startup fails", async () => {
+    (globalThis as { Worker?: unknown }).Worker = class ThrowingWorker {
+      constructor() {
+        throw new Error("workers unavailable");
+      }
+    };
+
+    const env: {
+      backends: { onnx: { wasm: { wasmPaths?: unknown; numThreads?: number } } };
+      localModelPath?: string;
+    } = {
+      backends: { onnx: { wasm: {} } },
+    };
+    const fakeEstimator = vi.fn();
+    vi.doMock("@huggingface/transformers", () => ({
+      pipeline: vi.fn().mockResolvedValue(fakeEstimator),
+      env,
+    }));
+
+    // 1. When HEAD probes return 200, inline fallback uses gz paths.
+    const fetchOk = vi.fn().mockResolvedValue({ ok: true, status: 200 });
+    vi.stubGlobal("fetch", fetchOk);
+
+    const p1 = new DepthAnythingV2Provider();
+    await p1.start({ readyState: 0 } as unknown as HTMLVideoElement);
+    expect(p1.status).toBe("live");
+    expect(env.backends.onnx.wasm.wasmPaths).toEqual(ORT_WASM_GZ_PATHS);
+    expect(env.localModelPath).toBe(DEPTH_LOCAL_MODEL_GZ_PATH);
+    p1.stop();
+
+    // 2. When HEAD probes return 404, inline fallback falls back to plain paths.
+    const fetch404 = vi.fn().mockResolvedValue({ ok: false, status: 404 });
+    vi.stubGlobal("fetch", fetch404);
+
+    const p2 = new DepthAnythingV2Provider();
+    await p2.start({ readyState: 0 } as unknown as HTMLVideoElement);
+    expect(p2.status).toBe("live");
+    expect(env.backends.onnx.wasm.wasmPaths).toEqual(ORT_WASM_PATHS);
+    expect(env.localModelPath).toBe(DEPTH_LOCAL_MODEL_PATH);
+    p2.stop();
   });
 });
