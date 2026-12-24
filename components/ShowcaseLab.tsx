@@ -74,6 +74,7 @@ import {
   type JoinState,
 } from "../lib/classroom/client";
 import ClassCard from "./ClassCard";
+import { useStatusAnnouncer } from "./LiveAnnouncer";
 import { createSceneSync } from "../lib/sceneSync";
 import { loadShortcutsEnabled, saveShortcutsEnabled } from "../lib/shortcuts";
 
@@ -113,6 +114,9 @@ function isNarrowViewport(): boolean {
 }
 
 function UnifiedLab() {
+  const { announce } = useStatusAnnouncer();
+  const announceRef = useRef(announce);
+  announceRef.current = announce;
   const reduceMotion = useReducedMotion();
   const [narrow, setNarrow] = useState(() => isNarrowViewport());
   const [ui, setUi] = useState<UiState>(initialUiState);
@@ -244,6 +248,9 @@ function UnifiedLab() {
         if (lessonIdRef.current || drawerRef.current === "controls") {
           sceneSync();
         }
+      },
+      onAnnounce: (msg: string, politeness?: "polite" | "assertive") => {
+        announceRef.current(msg, politeness);
       },
       // Worker-backed MediaPipe: inference off the main thread. The engines
       // fall back to inline detection when the worker path is unavailable.
@@ -875,7 +882,7 @@ function UnifiedLab() {
         </header>
 
         <div className="sc-status-wrap" role="region" aria-label="Hand status">
-          <div className="sc-status" role="status" aria-label="Hand status">
+          <div className="sc-status">
             <span id="d-hand" className="dot off" ref={dHandRef}></span>
             <span id="t-hand" ref={tHandRef}>none</span>
             <span aria-hidden="true">·</span>

@@ -68,4 +68,23 @@ describe("ShowcaseLab rail accessible names", () => {
       expect(byVisible.get(key)?.toLowerCase().startsWith(key)).toBe(true);
     }
   });
+
+  it("renders one Hand status region landmark with no role=status or aria-live on .sc-status or #t-pinch", () => {
+    const container = parseMarkup(renderToStaticMarkup(<ShowcaseLab />));
+    const handStatusRegions = container.querySelectorAll('[aria-label="Hand status"]');
+    expect(handStatusRegions).toHaveLength(1);
+    expect(handStatusRegions[0]?.getAttribute("role")).toBe("region");
+
+    const scStatus = container.querySelector(".sc-status");
+    expect(scStatus).not.toBeNull();
+    expect(scStatus?.getAttribute("role")).toBeNull();
+    expect(scStatus?.getAttribute("aria-live")).toBeNull();
+    expect(scStatus?.getAttribute("aria-label")).toBeNull();
+
+    const tPinch = container.querySelector("#t-pinch");
+    expect(tPinch).not.toBeNull();
+    expect(tPinch?.getAttribute("role")).toBeNull();
+    expect(tPinch?.getAttribute("aria-live")).toBeNull();
+    expect(tPinch?.closest('[role="status"], [aria-live]')).toBeNull();
+  });
 });

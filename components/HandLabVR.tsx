@@ -324,8 +324,6 @@ export default function HandLabVR() {
             type="button"
             className={"shape-btn shape-btn--full" + (ui.lineMode ? " active" : "")}
             aria-pressed={ui.lineMode}
-            aria-live="polite"
-            aria-atomic="true"
             onClick={() => eng()?.setLineMode(!ui.lineMode)}
           >
             <span className="g"><LineToolIcon size={18} /></span>
@@ -440,6 +438,7 @@ export default function HandLabVR() {
           <button
             type="button"
             className="mini mini--full"
+            aria-pressed={ui.grid}
             onClick={() => eng()?.toggleGrid()}
           >
             Grid: {ui.grid ? "On" : "Off"}

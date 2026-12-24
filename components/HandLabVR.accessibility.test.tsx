@@ -37,7 +37,12 @@ describe("HandLabVR accessibility", () => {
     expect(markup).toContain("<b>0</b>");
     expect(markup).not.toMatch(/<b aria-live="polite"[^>]*>0<\/b>/);
     expect(markup).toMatch(/Line mode: (On|Off)/);
-    expect(markup).toMatch(/<button[^>]*aria-live="polite"[^>]*aria-atomic="true"[^>]*>/);
+    const lineBtn = markup.match(/<button[^>]*>[\s\S]*?Line mode: (?:On|Off)[\s\S]*?<\/button>/)?.[0] ?? "";
+    expect(lineBtn).toContain('aria-pressed="false"');
+    expect(lineBtn).not.toContain("aria-live");
+    expect(lineBtn).not.toContain("aria-atomic");
+    const gridBtn = markup.match(/<button[^>]*>Grid: (?:On|Off)<\/button>/)?.[0] ?? "";
+    expect(gridBtn).toContain('aria-pressed="true"');
     expect(elementById(markup, "toast")).toContain('role="status"');
     expect(elementById(markup, "toast")).toContain('aria-live="polite"');
   });

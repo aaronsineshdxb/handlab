@@ -242,6 +242,8 @@ export interface EngineOpts {
   /** Fired whenever the set of objects or the line geometry changes, so
    *  lesson checks can re-evaluate against the live scene. */
   onScene?: () => void;
+  /** Optional status announcer callback for discrete accessibility transitions. */
+  onAnnounce?: (message: string, politeness?: "polite" | "assertive") => void;
   /** Optional factory for the worker-backed detector. When it returns a
    *  tracker, MediaPipe inference runs off the main thread; when the worker
    *  path fails at runtime the engine silently falls back to inline. */
@@ -564,9 +566,11 @@ export class HandLabEngine {
     },
     onStart: () => {
       this.toast("scaling — spread to enlarge, close to shrink");
+      this.opts.onAnnounce?.("Scaling started", "polite");
     },
     onEnd: (_t, factor) => {
       this.toast(`scaled x${factor.toFixed(2)}`);
+      this.opts.onAnnounce?.(`Scaled ${factor.toFixed(2)} times`, "polite");
       this.opts.onScene?.();
     },
   });
@@ -656,6 +660,7 @@ export class HandLabEngine {
   private lastCur2dVis = false;
   private lastHandOn: boolean | null = null;
   private lastHandCount = -1;
+  private lastCount = 0;
   private lastCursorHex = -1;
   private lastDropX = NaN;
   private lastDropY = NaN;
@@ -1602,7 +1607,15 @@ export class HandLabEngine {
   }
 
   private setCount(): void {
-    this.opts.hud["t-count"].textContent = String(this.spawnables.length);
+    const count = this.spawnables.length;
+    this.opts.hud["t-count"].textContent = String(count);
+    if (this.lastCount !== count) {
+      this.lastCount = count;
+      this.opts.onAnnounce?.(
+        `${count} ${count === 1 ? "object" : "objects"} placed`,
+        "polite",
+      );
+    }
     this.opts.onScene?.();
   }
 
@@ -2728,12 +2741,21 @@ export class HandLabEngine {
 
   private setHandUI(on: boolean, n = 0): void {
     if (this.lastHandOn !== on || (on && this.lastHandCount !== n)) {
+      const hadHand = this.lastHandOn === true;
       this.lastHandOn = on;
       this.lastHandCount = n;
       this.opts.hud["d-hand"].className = "dot " + (on ? "on" : "off");
       this.opts.hud["t-hand"].textContent = on
         ? `${n} hand${n > 1 ? "s" : ""}`
         : "none";
+      if (on) {
+        this.opts.onAnnounce?.(
+          `${n} ${n === 1 ? "hand" : "hands"} detected`,
+          "polite",
+        );
+      } else if (hadHand) {
+        this.opts.onAnnounce?.("Hand tracking lost", "polite");
+      }
     }
     if (!on) {
       // tracking lost: release all gesture state so nothing sticks,
@@ -2898,9 +2920,11 @@ export class HandLabEngine {
     if (!this.pinchState && farGate && ratio < 0.32) {
       this.pinchState = true;
       this.shiftAtDown = false; // hand taps never carry the mouse Shift modifier
+      this.opts.onAnnounce?.("Pinch", "polite");
       this.onPinchDown();
     } else if (this.pinchState && (ratio > 0.42 || !farGate)) {
       this.pinchState = false;
+      this.opts.onAnnounce?.("Pinch released", "polite");
       this.onPinchUp();
     }
     const bothPinched = !!(other && this.pinchState && this.pinchState2);
