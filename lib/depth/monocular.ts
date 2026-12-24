@@ -9,6 +9,7 @@ import {
   DA_V2_MODEL_ID,
   DEPTH_BYTES,
   DEPTH_ENV_OVERRIDES,
+  DEPTH_LOCAL_MODEL_GZ_PATH,
   DEPTH_LOCAL_MODEL_PATH,
   ORT_WASM_GZ_PATHS,
   ORT_WASM_PATHS,
@@ -26,11 +27,13 @@ import {
   isConstrainedDevice,
   pickDepthDtype,
   readDeviceSignals,
+  type DepthDtype,
 } from "../caps";
 
 export {
   DA_V2_MODEL_ID,
   DEPTH_ENV_OVERRIDES,
+  DEPTH_LOCAL_MODEL_GZ_PATH,
   DEPTH_LOCAL_MODEL_PATH,
   ORT_WASM_GZ_PATHS,
   ORT_WASM_PATHS,
@@ -116,7 +119,7 @@ export class DepthAnythingV2Provider implements DepthProvider {
   }
 
   /** Spawn the worker and wait for pipeline load. false → inline fallback. */
-  private tryWorker(): Promise<boolean> {
+  private tryWorker(webgpu: boolean, dtype: DepthDtype): Promise<boolean> {
     return new Promise<boolean>((resolve) => {
       let w: Worker;
       try {
@@ -175,7 +178,7 @@ export class DepthAnythingV2Provider implements DepthProvider {
         w.terminate();
         done(false);
       };
-      w.postMessage({ type: "init" });
+      w.postMessage({ type: "init", webgpu, dtype });
     });
   }
 
@@ -246,7 +249,7 @@ export class DepthAnythingV2Provider implements DepthProvider {
       constrained: isConstrainedDevice(readDeviceSignals()),
     });
     this.setStatus("loading", `loading depth model (${DEPTH_BYTES[dtype]})…`);
-    if (await this.tryWorker()) {
+    if (await this.tryWorker(webgpu, dtype)) {
       if (!this.running) {
         this.worker?.terminate();
         this.worker = null;
@@ -261,7 +264,6 @@ export class DepthAnythingV2Provider implements DepthProvider {
       const { estimator: est } = await loadDepthEstimator({
         webgpu,
         dtype,
-        wasmPaths: ORT_WASM_PATHS,
         onFallbackToWasm: () => {
           if (this.running) {
             this.setStatus(

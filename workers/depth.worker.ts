@@ -11,30 +11,23 @@
  *
  * Protocol (main-side client: DepthAnythingV2Provider in
  * lib/depth/monocular.ts):
- *   main → worker   { type: "init" }        { type: "infer", bitmap }
+ *   main → worker   { type: "init", webgpu, dtype }   { type: "infer", bitmap }
  *   worker → main   { type: "ready", device, dtype }
  *                   { type: "map", data, w, h, median, std, ms }
  *                   { type: "error", msg }  (init failure)
  *                   { type: "inferError", msg }  (one inference failed)
  *
- * Capability probing (WebGPU, wasm SIMD, dtype choice) happens in the worker
- * — navigator.gpu and WebAssembly exist in dedicated worker scope — so the
- * main thread pays nothing for depth until the user enables it.
+ * Capability probing (WebGPU, wasm SIMD, dtype choice) happens once on the
+ * main thread in DepthAnythingV2Provider.start and is forwarded in the init
+ * message so startup never pays for a second WebGPU adapter probe.
  */
 
-import { isConstrainedDevice, pickDepthDtype, readDeviceSignals } from "../lib/caps";
-import {
-  ORT_WASM_GZ_PATHS,
-  ORT_WASM_PATHS,
-  supportsWasmSimd,
-} from "../lib/depth/config";
 import { inferDepth, type DepthEstimator } from "../lib/depth/inferFrame";
 import {
-  DEPTH_UNSUPPORTED_ERROR,
-  hasWebGPU,
   loadDepthEstimator,
   type DepthWorkerInMsg,
   type DepthWorkerInferInMsg,
+  type DepthWorkerInitInMsg,
   type DepthWorkerOutMsg,
 } from "../lib/depth/runtime";
 
@@ -46,41 +39,10 @@ const ctx = self as unknown as {
 
 let estimator: DepthEstimator | null = null;
 
-/**
- * Prefer the precompressed ONNX Runtime (25MB -> ~6MB over the wire).
- *
- * next.config.ts serves /ort/gz/* with Content-Encoding: gzip, so the
- * browser decodes it transparently and ORT still receives the raw binary.
- * The generated sibling is missing on a checkout that never ran
- * scripts/compress-assets.mjs, so probe once and fall back to the plain file.
- */
-async function ortWasmPaths(): Promise<typeof ORT_WASM_PATHS> {
-  try {
-    const res = await fetch(ORT_WASM_GZ_PATHS.wasm, { method: "HEAD" });
-    if (res.ok) return ORT_WASM_GZ_PATHS;
-  } catch {
-    /* fall through to the plain runtime */
-  }
-  return ORT_WASM_PATHS;
-}
-
-async function init(): Promise<void> {
-  const webgpu = await hasWebGPU();
-  if (!webgpu && !supportsWasmSimd()) {
-    ctx.postMessage({
-      type: "error",
-      msg: DEPTH_UNSUPPORTED_ERROR,
-    });
-    return;
-  }
-  const dtype = pickDepthDtype({
-    hasWebGPU: webgpu,
-    constrained: isConstrainedDevice(readDeviceSignals()),
-  });
+async function init(msg: DepthWorkerInitInMsg): Promise<void> {
   const loaded = await loadDepthEstimator({
-    webgpu,
-    dtype,
-    wasmPaths: await ortWasmPaths(),
+    webgpu: msg.webgpu,
+    dtype: msg.dtype,
   });
   estimator = loaded.estimator;
   ctx.postMessage({
@@ -127,7 +89,7 @@ async function infer(msg: DepthWorkerInferInMsg): Promise<void> {
 ctx.onmessage = (e) => {
   const msg = e.data;
   if (msg.type === "init") {
-    init().catch((err) =>
+    init(msg).catch((err) =>
       ctx.postMessage({
         type: "error",
         msg: err instanceof Error ? err.message : String(err),
