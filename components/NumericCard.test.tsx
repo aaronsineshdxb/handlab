@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { LiveAnnouncerProvider } from "./LiveAnnouncer";
 import NumericCard, { type NumericCardProps } from "./NumericCard";
 
 describe("NumericCard", () => {
@@ -42,7 +43,7 @@ let rendered: ReturnType<typeof createRoot> | null = null;
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
-function mountNumericCard(answer: number) {
+function mountNumericCard(answer: number, hint?: string) {
   const onAnswer = vi.fn<(value: number) => void>();
   container = document.createElement("div");
   document.body.append(container);
@@ -51,14 +52,26 @@ function mountNumericCard(answer: number) {
     question: "Test numeric?",
     answer,
     tolerance: 0,
+    hint,
   };
   act(() => {
-    rendered?.render(<NumericCard {...cardProps} onAnswer={onAnswer} />);
+    rendered?.render(
+      <LiveAnnouncerProvider>
+        <NumericCard {...cardProps} onAnswer={onAnswer} />
+      </LiveAnnouncerProvider>,
+    );
   });
   return {
     onAnswer,
+    card: container.querySelector("section.numeric-card") as HTMLElement,
     input: container.querySelector("input") as HTMLInputElement,
     submit: container.querySelector("button") as HTMLButtonElement,
+    assertive: container.querySelector(
+      '[data-live-announcer="assertive"]',
+    ) as HTMLElement,
+    polite: container.querySelector(
+      '[data-live-announcer="polite"]',
+    ) as HTMLElement,
   };
 }
 
@@ -94,19 +107,24 @@ afterEach(() => {
   rendered = null;
   container?.remove();
   container = null;
+  vi.useRealTimers();
 });
 
 describe("NumericCard grading", () => {
   it("grades a blank submit as wrong — empty string must not parse as the answer 0", () => {
-    const { onAnswer, input, submit } = mountNumericCard(0);
+    vi.useFakeTimers();
+    const { onAnswer, card, input, submit, assertive } = mountNumericCard(0);
     expect(input.value).toBe("");
 
     fireClick(submit);
 
     expect(onAnswer).toHaveBeenCalledWith(Number.NaN);
-    const alert = container?.querySelector('[role="alert"]');
-    expect(alert?.textContent).toBe("Not quite — try again.");
-    expect(container?.textContent).not.toContain("Inside tolerance");
+    expect(card.querySelector('[role="alert"]')).toBeNull();
+    const err = card.querySelector(".form-field__error");
+    expect(err?.textContent).toBe("Not quite — try again.");
+    expect(card.textContent).not.toContain("Inside tolerance");
+    act(() => vi.advanceTimersByTime(40));
+    expect(assertive.textContent).toBe("Not quite — try again.");
     // Wrong state must not lock the card up like the correct state does;
     // upstream, onAnswer(NaN) leaves the step incomplete so Next stays blocked.
     expect(input.disabled).toBe(false);
@@ -114,38 +132,52 @@ describe("NumericCard grading", () => {
   });
 
   it("grades a whitespace-only submit as wrong", () => {
-    const { onAnswer, input, submit } = mountNumericCard(0);
+    vi.useFakeTimers();
+    const { onAnswer, card, input, submit, assertive } = mountNumericCard(0);
 
     fireInput(input, " ");
     fireInput(input, "   ");
     fireClick(submit);
 
     expect(onAnswer).toHaveBeenCalledWith(Number.NaN);
-    const alert = container?.querySelector('[role="alert"]');
-    expect(alert?.textContent).toBe("Not quite — try again.");
-    expect(container?.textContent).not.toContain("Inside tolerance");
+    expect(card.querySelector('[role="alert"]')).toBeNull();
+    const err = card.querySelector(".form-field__error");
+    expect(err?.textContent).toBe("Not quite — try again.");
+    expect(card.textContent).not.toContain("Inside tolerance");
+    act(() => vi.advanceTimersByTime(40));
+    expect(assertive.textContent).toBe("Not quite — try again.");
     expect(input.disabled).toBe(false);
     expect(submit.disabled).toBe(false);
   });
 
-  it("announces a wrong (but numeric) answer with an alert element linked to the input", () => {
-    const { onAnswer, input, submit } = mountNumericCard(0);
+  it("announces a wrong (but numeric) answer and hint through LiveAnnouncer with aria-describedby linkage and no local role=alert", () => {
+    vi.useFakeTimers();
+    const { onAnswer, card, input, submit, assertive } = mountNumericCard(
+      0,
+      "Check the scale.",
+    );
 
     fireInput(input, "7");
     fireClick(submit);
 
     expect(onAnswer).toHaveBeenCalledWith(7);
-    const alert = container?.querySelector('[role="alert"]');
-    expect(alert).not.toBeNull();
-    expect(alert?.textContent).toBe("Not quite — try again.");
-    expect(alert?.id).toBeTruthy();
+    expect(card.querySelector('[role="alert"]')).toBeNull();
+    const err = card.querySelector(".form-field__error");
+    expect(err).not.toBeNull();
+    expect(err?.textContent).toBe("Not quite — try again.");
+    expect(err?.id).toBeTruthy();
     expect(input.getAttribute("aria-invalid")).toBe("true");
-    expect(input.getAttribute("aria-describedby")).toBe(alert?.id);
-    expect(container?.textContent).not.toContain("Inside tolerance");
+    expect(input.getAttribute("aria-describedby")).toBe(err?.id);
+    expect(card.textContent).not.toContain("Inside tolerance");
+    act(() => vi.advanceTimersByTime(40));
+    expect(assertive.textContent).toBe(
+      "Not quite — try again. Hint: Check the scale.",
+    );
   });
 
-  it("keeps focus on the Submit button with aria-disabled=true and readOnly input on a correct answer", () => {
-    const { onAnswer, input, submit } = mountNumericCard(12);
+  it("keeps focus on the Submit button with aria-disabled=true, readOnly input, and single polite announcement on a correct answer", () => {
+    vi.useFakeTimers();
+    const { onAnswer, card, input, submit, polite } = mountNumericCard(12);
 
     fireInput(input, "12");
     submit.focus();
@@ -162,8 +194,12 @@ describe("NumericCard grading", () => {
     expect(submit.disabled).toBe(false);
     expect(submit.getAttribute("aria-disabled")).toBe("true");
 
-    const status = container?.querySelector('[role="status"]');
-    expect(status?.textContent).toContain("Inside tolerance");
+    expect(card.querySelector('[role="status"], [aria-live]')).toBeNull();
+    expect(card.querySelector(".numeric-card__ok")?.textContent).toContain(
+      "Inside tolerance",
+    );
+    act(() => vi.advanceTimersByTime(40));
+    expect(polite.textContent).toBe("Inside tolerance.");
 
     // Repeat submission must be blocked by the submit guard.
     fireClick(submit);

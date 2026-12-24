@@ -81,6 +81,28 @@ describe("LiveAnnouncerProvider", () => {
     act(() => trigger("Not quite — try again.", "assertive"));
     act(() => vi.advanceTimersByTime(40));
     expect(assertive?.textContent).toBe("Not quite — try again.");
+
+    // Two synchronous assertive calls within the same event both appear without dropping the first
+    act(() => {
+      trigger("Not quite — try again.", "assertive");
+      trigger("Hint: check the grid.", "assertive");
+    });
+    expect(assertive?.textContent).toBe("");
+    act(() => vi.advanceTimersByTime(40));
+    expect(assertive?.textContent).toBe(
+      "Not quite — try again. Hint: check the grid.",
+    );
+
+    // Repeated identical assertive message clears first and re-announces
+    act(() => {
+      trigger("Not quite — try again.", "assertive");
+      trigger("Hint: check the grid.", "assertive");
+    });
+    expect(assertive?.textContent).toBe("");
+    act(() => vi.advanceTimersByTime(40));
+    expect(assertive?.textContent).toBe(
+      "Not quite — try again. Hint: check the grid.",
+    );
   });
 });
 

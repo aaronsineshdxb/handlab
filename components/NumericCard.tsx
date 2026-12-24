@@ -9,6 +9,7 @@ export interface NumericCardProps {
   question: string;
   answer: number;
   tolerance: number;
+  hint?: string;
   /** Fires on every submit with the parsed value (NaN-guarded upstream). */
   onAnswer: (value: number) => void;
 }
@@ -19,6 +20,7 @@ export default function NumericCard({
   question,
   answer,
   tolerance,
+  hint,
   onAnswer,
 }: NumericCardProps) {
   const [value, setValue] = useState("");
@@ -30,6 +32,10 @@ export default function NumericCard({
     setState("idle");
   }, [question, answer, tolerance]);
 
+  const wrongAnnouncement = hint
+    ? `Not quite — try again. Hint: ${hint}`
+    : "Not quite — try again.";
+
   const submit = () => {
     if (state === "correct") return;
     // Blank/whitespace must grade invalid, not parse as the answer
@@ -37,14 +43,14 @@ export default function NumericCard({
     const parsed = value.trim() === "" ? Number.NaN : Number(value);
     if (!Number.isFinite(parsed)) {
       setState("wrong");
-      announce("Not quite — try again.", "assertive");
+      announce(wrongAnnouncement, "assertive");
       onAnswer(Number.NaN);
       return;
     }
     const correct = Math.abs(parsed - answer) <= tolerance;
     setState(correct ? "correct" : "wrong");
     announce(
-      correct ? "Inside tolerance." : "Not quite — try again.",
+      correct ? "Inside tolerance." : wrongAnnouncement,
       correct ? "polite" : "assertive",
     );
     onAnswer(parsed);
@@ -61,6 +67,7 @@ export default function NumericCard({
         label={question}
         labelClassName="numeric-card__q"
         error={isWrong ? "Not quite — try again." : null}
+        announceError={false}
         errorClassName="quiz-card__feedback--bad"
         invalid={isWrong}
       >
@@ -92,14 +99,12 @@ export default function NumericCard({
           </div>
         )}
       </FormField>
-      <div role="status" aria-live="polite" aria-atomic="true">
-        {state === "correct" && (
-          <p className="m-sub numeric-card__ok">
-            <span>Inside tolerance</span>
-            <CheckIcon size={13} />
-          </p>
-        )}
-      </div>
+      {state === "correct" && (
+        <p className="m-sub numeric-card__ok">
+          <span>Inside tolerance</span>
+          <CheckIcon size={13} />
+        </p>
+      )}
     </section>
   );
 }
