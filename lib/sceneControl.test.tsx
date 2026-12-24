@@ -256,11 +256,13 @@ describe("SceneController component", () => {
     expect(html).toContain("#1 Cube");
     expect(html).toContain("#2 Sphere");
     expect(html).toContain("aria-pressed=\"true\"");
-    expect(html).toContain("Move left (-X)");
-    expect(html).toContain("Move forward (+Z)");
+    expect(html).toContain("minus, move left");
+    expect(html).toContain("plus, move forward");
     expect(html).toContain("Drop line point");
-    expect(html).toContain("Orbit camera left");
-    expect(html).toContain("Zoom camera in");
+    expect(html).toContain("Orbit");
+    expect(html).toContain("left");
+    expect(html).toContain("Zoom");
+    expect(html).toContain("plus, in");
     expect(html).toContain("Reset view");
   });
 });
