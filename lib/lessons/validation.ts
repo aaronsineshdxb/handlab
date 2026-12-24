@@ -1,4 +1,5 @@
-import type { CheckKind, Lesson, NumVal, VarSpec } from "./types";
+import type { SceneData, SceneObjectData } from "../engine";
+import type { CheckKind, Lesson, LessonStep, NumVal, VarSpec } from "./types";
 import { isTemplateRef, templateName, usedVarNames } from "./vars";
 import { isValidSceneData } from "../sceneStorage";
 
@@ -37,123 +38,261 @@ const isNumField =
       isTemplateRef(value) &&
       varNames.has(templateName(value) ?? ""));
 
+const copyNum3 = (v: readonly [number, number, number]): [number, number, number] => [
+  v[0],
+  v[1],
+  v[2],
+];
+
+/** Validate and rebuild a SceneData object from an explicit field allow-list. */
+const sanitizeSceneData = (value: unknown): SceneData | null => {
+  if (
+    !isValidSceneData(value, {
+      isValidShape: (s) => isText(s, MAX_ID_LENGTH),
+      requireHexColor: true,
+      validateScale: true,
+    })
+  ) {
+    return null;
+  }
+  const raw = value as {
+    objects: Array<{
+      s: SceneObjectData["s"];
+      c: string;
+      p: [number, number, number];
+      r: [number, number, number];
+      k?: [number, number, number];
+    }>;
+    chains: [number, number, number][][];
+  };
+  const objects: SceneObjectData[] = raw.objects.map((o) => {
+    const clean: SceneObjectData = {
+      s: o.s,
+      c: o.c,
+      p: copyNum3(o.p),
+      r: copyNum3(o.r),
+    };
+    if (o.k !== undefined) {
+      clean.k = copyNum3(o.k);
+    }
+    return clean;
+  });
+  const chains: [number, number, number][][] = raw.chains.map((ch) =>
+    ch.map((pt) => copyNum3(pt)),
+  );
+  return {
+    version: 1,
+    objects,
+    chains,
+  };
+};
+
 /** A lesson step's optional solution ghost: the same SceneData JSON the
  *  scene export writes. Shape names are only structurally checked here;
  *  the engine rejects unknown shapes when the ghost actually renders. */
 export const isSceneData = (value: unknown): boolean =>
-  isValidSceneData(value, {
-    isValidShape: (s) => isText(s, MAX_ID_LENGTH),
-    requireHexColor: true,
-    validateScale: false,
-  });
+  sanitizeSceneData(value) !== null;
 
-const isVarSpec = (value: unknown): value is VarSpec =>
-  isRecord(value) &&
-  isFiniteNumber(value.min) &&
-  isFiniteNumber(value.max) &&
-  value.min <= value.max &&
-  (value.step === undefined || (isFiniteNumber(value.step) && value.step > 0)) &&
-  (value.decimals === undefined ||
-    (isFiniteNumber(value.decimals) &&
-      Number.isInteger(value.decimals) &&
-      value.decimals >= 0 &&
-      value.decimals <= 3));
+const sanitizeVarSpec = (value: unknown): VarSpec | null => {
+  if (
+    !isRecord(value) ||
+    !isFiniteNumber(value.min) ||
+    !isFiniteNumber(value.max) ||
+    value.min > value.max ||
+    (value.step !== undefined && !(isFiniteNumber(value.step) && value.step > 0)) ||
+    (value.decimals !== undefined &&
+      !(
+        isFiniteNumber(value.decimals) &&
+        Number.isInteger(value.decimals) &&
+        value.decimals >= 0 &&
+        value.decimals <= 3
+      ))
+  ) {
+    return null;
+  }
+  const spec: VarSpec = { min: value.min, max: value.max };
+  if (value.step !== undefined) spec.step = value.step;
+  if (value.decimals !== undefined) spec.decimals = value.decimals;
+  return spec;
+};
 
-const isVars = (value: unknown): value is Record<string, VarSpec> => {
-  if (!isRecord(value)) return false;
+const sanitizeVars = (value: unknown): Record<string, VarSpec> | null => {
+  if (!isRecord(value)) return null;
   const entries = Object.entries(value);
-  if (entries.length === 0 || entries.length > MAX_VARS) return false;
-  return entries.every(([name, spec]) => /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name) && isVarSpec(spec));
+  if (entries.length === 0 || entries.length > MAX_VARS) return null;
+  const vars: Record<string, VarSpec> = {};
+  for (const [name, rawSpec] of entries) {
+    if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name)) return null;
+    const spec = sanitizeVarSpec(rawSpec);
+    if (!spec) return null;
+    Object.defineProperty(vars, name, {
+      value: spec,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return vars;
+};
+
+const sanitizeLessonCheck = (
+  value: unknown,
+  varNames: ReadonlySet<string> = new Set(),
+): CheckKind | null => {
+  if (!isRecord(value)) return null;
+  switch (value.kind) {
+    case "place-count":
+      if (
+        !isText(value.shape, MAX_ID_LENGTH) ||
+        !(
+          isNonNegativeInteger(value.count) ||
+          (typeof value.count === "string" && isNumField(value.count, varNames))
+        )
+      ) {
+        return null;
+      }
+      return { kind: "place-count", shape: value.shape, count: value.count };
+    case "chain-closed":
+      if (
+        !(
+          isNonNegativeInteger(value.minPoints) ||
+          (typeof value.minPoints === "string" && isNumField(value.minPoints, varNames))
+        )
+      ) {
+        return null;
+      }
+      return { kind: "chain-closed", minPoints: value.minPoints };
+    case "area-gt":
+      if (!isNumField(value.min, varNames)) return null;
+      return { kind: "area-gt", min: value.min };
+    case "angle-at":
+      // Plain numbers keep the original range/ordering constraints; template
+      // refs can only be checked for resolvability.
+      if (typeof value.min === "number" && typeof value.max === "number") {
+        if (
+          !isFiniteNumber(value.min) ||
+          !isFiniteNumber(value.max) ||
+          value.min < 0 ||
+          value.min > 180 ||
+          value.max < 0 ||
+          value.max > 180 ||
+          value.min > value.max
+        ) {
+          return null;
+        }
+        return { kind: "angle-at", min: value.min, max: value.max };
+      }
+      if (!isNumField(value.min, varNames) || !isNumField(value.max, varNames)) {
+        return null;
+      }
+      return { kind: "angle-at", min: value.min, max: value.max };
+    case "length-range":
+      if (typeof value.min === "number" && typeof value.max === "number") {
+        if (
+          !isFiniteNumber(value.min) ||
+          !isFiniteNumber(value.max) ||
+          value.min < 0 ||
+          value.min > value.max
+        ) {
+          return null;
+        }
+        return { kind: "length-range", min: value.min, max: value.max };
+      }
+      if (!isNumField(value.min, varNames) || !isNumField(value.max, varNames)) {
+        return null;
+      }
+      return { kind: "length-range", min: value.min, max: value.max };
+    case "numeric": {
+      const toleranceOk =
+        typeof value.tolerance === "number"
+          ? isFiniteNumber(value.tolerance) && value.tolerance >= 0
+          : isNumField(value.tolerance, varNames);
+      if (
+        !isText(value.question, MAX_TEXT_LENGTH) ||
+        !isNumField(value.answer, varNames) ||
+        !toleranceOk
+      ) {
+        return null;
+      }
+      return {
+        kind: "numeric",
+        question: value.question,
+        answer: value.answer,
+        tolerance: value.tolerance as NumVal,
+      };
+    }
+    case "quiz":
+      if (
+        !isText(value.question, MAX_TEXT_LENGTH) ||
+        !Array.isArray(value.options) ||
+        value.options.length < 2 ||
+        value.options.length > MAX_QUIZ_OPTIONS ||
+        !value.options.every((option) => isText(option, MAX_TITLE_LENGTH)) ||
+        !isNonNegativeInteger(value.answer) ||
+        value.answer >= value.options.length
+      ) {
+        return null;
+      }
+      return {
+        kind: "quiz",
+        question: value.question,
+        options: [...value.options],
+        answer: value.answer,
+      };
+    default:
+      return null;
+  }
 };
 
 export const isLessonCheck = (
   value: unknown,
   varNames: ReadonlySet<string> = new Set(),
-): value is CheckKind => {
-  if (!isRecord(value)) return false;
-  switch (value.kind) {
-    case "place-count":
-      return (
-        isText(value.shape, MAX_ID_LENGTH) &&
-        (isNonNegativeInteger(value.count) ||
-          (typeof value.count === "string" && isNumField(value.count, varNames)))
-      );
-    case "chain-closed":
-      return (
-        isNonNegativeInteger(value.minPoints) ||
-        (typeof value.minPoints === "string" && isNumField(value.minPoints, varNames))
-      );
-    case "area-gt":
-      return isNumField(value.min, varNames);
-    case "angle-at":
-      // Plain numbers keep the original range/ordering constraints; template
-      // refs can only be checked for resolvability.
-      if (typeof value.min === "number" && typeof value.max === "number") {
-        return (
-          value.min >= 0 &&
-          value.min <= 180 &&
-          value.max >= 0 &&
-          value.max <= 180 &&
-          value.min <= value.max
-        );
-      }
-      return isNumField(value.min, varNames) && isNumField(value.max, varNames);
-    case "length-range":
-      if (typeof value.min === "number" && typeof value.max === "number") {
-        return value.min >= 0 && value.min <= value.max;
-      }
-      return isNumField(value.min, varNames) && isNumField(value.max, varNames);
-    case "numeric": {
-      const toleranceOk =
-        typeof value.tolerance === "number"
-          ? value.tolerance >= 0
-          : isNumField(value.tolerance, varNames);
-      return (
-        isText(value.question, MAX_TEXT_LENGTH) &&
-        isNumField(value.answer, varNames) &&
-        toleranceOk
-      );
-    }
-    case "quiz":
-      return (
-        isText(value.question, MAX_TEXT_LENGTH) &&
-        Array.isArray(value.options) &&
-        value.options.length >= 2 &&
-        value.options.length <= MAX_QUIZ_OPTIONS &&
-        value.options.every((option) => isText(option, MAX_TITLE_LENGTH)) &&
-        isNonNegativeInteger(value.answer) &&
-        value.answer < value.options.length
-      );
-    default:
-      return false;
-  }
-};
+): value is CheckKind => sanitizeLessonCheck(value, varNames) !== null;
 
-const isLessonStep = (
+const sanitizeLessonStep = (
   value: unknown,
   varNames: ReadonlySet<string> = new Set(),
-): value is Lesson["steps"][number] => {
-  if (!isRecord(value)) return false;
-  return (
-    isText(value.id, MAX_ID_LENGTH) &&
-    isText(value.title, MAX_TITLE_LENGTH) &&
-    isText(value.prompt, MAX_TEXT_LENGTH) &&
-    (value.level === "intro" || value.level === "advanced") &&
-    Array.isArray(value.checks) &&
-    value.checks.length <= MAX_CHECKS &&
-    value.checks.every((check) => isLessonCheck(check, varNames)) &&
-    isOptionalText(value.hint, MAX_TEXT_LENGTH) &&
-    (value.solution === undefined || isSceneData(value.solution))
-  );
+): LessonStep | null => {
+  if (
+    !isRecord(value) ||
+    !isText(value.id, MAX_ID_LENGTH) ||
+    !isText(value.title, MAX_TITLE_LENGTH) ||
+    !isText(value.prompt, MAX_TEXT_LENGTH) ||
+    (value.level !== "intro" && value.level !== "advanced") ||
+    !Array.isArray(value.checks) ||
+    value.checks.length > MAX_CHECKS ||
+    !isOptionalText(value.hint, MAX_TEXT_LENGTH)
+  ) {
+    return null;
+  }
+  const checks: CheckKind[] = [];
+  for (const rawCheck of value.checks) {
+    const cleanCheck = sanitizeLessonCheck(rawCheck, varNames);
+    if (!cleanCheck) return null;
+    checks.push(cleanCheck);
+  }
+  let solution: SceneData | undefined;
+  if (value.solution !== undefined) {
+    const cleanSolution = sanitizeSceneData(value.solution);
+    if (!cleanSolution) return null;
+    solution = cleanSolution;
+  }
+  const step: LessonStep = {
+    id: value.id,
+    title: value.title,
+    prompt: value.prompt,
+    level: value.level,
+    checks,
+  };
+  if (value.hint !== undefined) step.hint = value.hint;
+  if (solution !== undefined) step.solution = solution;
+  return step;
 };
 
-export const isLesson = (value: unknown): value is Lesson => {
-  if (!isRecord(value)) return false;
-  // Computed up front: step checks reference it while the big guard below
-  // is still running (a later const would be in its temporal dead zone).
-  const varNames = new Set(
-    value.vars && isVars(value.vars) ? Object.keys(value.vars) : [],
-  );
+/** Validate a lesson payload and rebuild it from an explicit field allow-list
+ *  so unknown properties never persist to classroom storage or student clients. */
+export const sanitizeLesson = (value: unknown): Lesson | null => {
+  if (!isRecord(value)) return null;
   if (
     !isText(value.id, MAX_ID_LENGTH) ||
     !isText(value.title, MAX_TITLE_LENGTH) ||
@@ -164,34 +303,59 @@ export const isLesson = (value: unknown): value is Lesson => {
       value.domain !== "chemistry" &&
       value.domain !== "geometry"
     ) ||
-    (value.topic !== undefined && !isText(value.topic as string, MAX_ID_LENGTH)) ||
-    (value.vars !== undefined && !isVars(value.vars)) ||
+    (value.topic !== undefined && !isText(value.topic, MAX_ID_LENGTH)) ||
     !Array.isArray(value.objectives) ||
     value.objectives.length > MAX_OBJECTIVES ||
     !value.objectives.every((objective) => isText(objective, MAX_TEXT_LENGTH)) ||
     !Array.isArray(value.steps) ||
     value.steps.length === 0 ||
-    value.steps.length > MAX_STEPS ||
-    !value.steps.every((step) => isLessonStep(step, varNames))
+    value.steps.length > MAX_STEPS
   ) {
-    return false;
+    return null;
   }
+
+  let vars: Record<string, VarSpec> | undefined;
+  if (value.vars !== undefined) {
+    const cleanVars = sanitizeVars(value.vars);
+    if (!cleanVars) return null;
+    vars = cleanVars;
+  }
+  const varNames = new Set(vars ? Object.keys(vars) : []);
+
+  const steps: LessonStep[] = [];
+  const stepIds = new Set<string>();
+  for (const rawStep of value.steps) {
+    const cleanStep = sanitizeLessonStep(rawStep, varNames);
+    if (!cleanStep || stepIds.has(cleanStep.id)) return null;
+    stepIds.add(cleanStep.id);
+    steps.push(cleanStep);
+  }
+
+  const lesson: Lesson = {
+    id: value.id,
+    title: value.title,
+    level: value.level,
+    objectives: [...value.objectives],
+    steps,
+  };
+  if (value.domain !== undefined) lesson.domain = value.domain;
+  if (value.topic !== undefined) lesson.topic = value.topic;
+  if (vars !== undefined) lesson.vars = vars;
 
   // Every {{reference}} in prose or check fields must name a variable the
   // lesson actually defines — otherwise checks would resolve to NaN.
-  for (const used of usedVarNames(value as unknown as Lesson)) {
-    if (!varNames.has(used)) return false;
+  for (const used of usedVarNames(lesson)) {
+    if (!varNames.has(used)) return null;
   }
 
-  const stepIds = new Set<string>();
-  for (const step of value.steps) {
-    if (stepIds.has(step.id)) return false;
-    stepIds.add(step.id);
-  }
-  return true;
+  return lesson;
 };
 
+export const isLesson = (value: unknown): value is Lesson =>
+  sanitizeLesson(value) !== null;
+
 export function addImportedLesson(lessons: Lesson[], value: unknown): Lesson[] {
-  if (!isLesson(value) || lessons.some(({ id }) => id === value.id)) return lessons;
-  return [...lessons, value];
+  const sanitized = sanitizeLesson(value);
+  if (!sanitized || lessons.some(({ id }) => id === sanitized.id)) return lessons;
+  return [...lessons, sanitized];
 }

@@ -1,7 +1,9 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { POST as hostPost } from "@/app/api/class/host/route";
+import { POST as joinPost } from "@/app/api/class/join/route";
 import { joinSession, hostSession, loadSession, recordProgress } from "./store";
 import { MAX_HINTS, MAX_PROGRESS_STEP } from "./types";
 import { MAX_SMALL_BODY_BYTES, readSmallBody } from "./http";
@@ -106,6 +108,118 @@ describe("small classroom bodies are capped before parsing", () => {
     expect(await readSmallBody(notJson)).toEqual({
       error: "body must be JSON",
       status: 400,
+    });
+  });
+});
+
+describe("hosted lessons strip unknown fields before persistence and join", () => {
+  it("strips extra keys from hosted lesson files and join responses while preserving optional fields", async () => {
+    const dir = process.env.HANDLAB_CLASSROOM_DIR!;
+    const hostReq = new Request("http://127.0.0.1:3000/api/class/host", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        host: "127.0.0.1:3000",
+        origin: "http://127.0.0.1:3000",
+        "sec-fetch-site": "same-origin",
+      },
+      body: JSON.stringify({
+        lesson: {
+          id: "inert-verify",
+          title: "Inert {{n}}",
+          level: "intro",
+          domain: "geometry",
+          topic: "shapes",
+          extraMarker: "inert-test",
+          vars: { n: { min: 1, max: 3, step: 1, decimals: 0, varMarker: "inert-test" } },
+          objectives: ["Check {{n}}"],
+          steps: [
+            {
+              id: "s1",
+              title: "S1",
+              prompt: "Place {{n}} cube.",
+              level: "intro",
+              hint: "Use a cube.",
+              stepMarker: "inert-test",
+              solution: {
+                version: 1,
+                sceneMarker: "inert-test",
+                objects: [
+                  {
+                    s: "cube",
+                    c: "#0D9488",
+                    p: [0, 0, 0],
+                    r: [0, 0, 0],
+                    k: [1, 1, 1],
+                    objMarker: "inert-test",
+                  },
+                ],
+                chains: [],
+              },
+              checks: [
+                {
+                  kind: "place-count",
+                  shape: "cube",
+                  count: "{{n}}",
+                  checkMarker: "inert-test",
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    });
+
+    const hostRes = await hostPost(hostReq);
+    expect(hostRes.status).toBe(201);
+    const hosted = (await hostRes.json()) as { code: string; token: string };
+
+    const sessionRaw = readFileSync(join(dir, `${hosted.code}.json`), "utf8");
+    const lessonRaw = readFileSync(join(dir, `${hosted.code}.lesson.json`), "utf8");
+    for (const marker of ["extraMarker", "varMarker", "stepMarker", "sceneMarker", "objMarker", "checkMarker"]) {
+      expect(sessionRaw).not.toContain(marker);
+      expect(lessonRaw).not.toContain(marker);
+    }
+
+    const joinReq = new Request("http://127.0.0.1:3000/api/class/join", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        code: hosted.code,
+        studentId: "abcd1234abcd",
+        name: "Ada",
+      }),
+    });
+    const joinRes = await joinPost(joinReq);
+    expect(joinRes.status).toBe(200);
+    const joined = (await joinRes.json()) as { lesson: Record<string, unknown> };
+    const joinedRaw = JSON.stringify(joined.lesson);
+    for (const marker of ["extraMarker", "varMarker", "stepMarker", "sceneMarker", "objMarker", "checkMarker"]) {
+      expect(joinedRaw).not.toContain(marker);
+    }
+    expect(joined.lesson).toEqual({
+      id: "inert-verify",
+      title: "Inert {{n}}",
+      level: "intro",
+      domain: "geometry",
+      topic: "shapes",
+      vars: { n: { min: 1, max: 3, step: 1, decimals: 0 } },
+      objectives: ["Check {{n}}"],
+      steps: [
+        {
+          id: "s1",
+          title: "S1",
+          prompt: "Place {{n}} cube.",
+          level: "intro",
+          hint: "Use a cube.",
+          solution: {
+            version: 1,
+            objects: [{ s: "cube", c: "#0D9488", p: [0, 0, 0], r: [0, 0, 0], k: [1, 1, 1] }],
+            chains: [],
+          },
+          checks: [{ kind: "place-count", shape: "cube", count: "{{n}}" }],
+        },
+      ],
     });
   });
 });
