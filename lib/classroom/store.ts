@@ -18,6 +18,7 @@ import {
   MAX_PROGRESS_STEP,
   MAX_SESSIONS,
   MAX_STUDENTS,
+  type ClassLessonMeta,
   type ClassProgressEntry,
   type ClassSession,
   type ClassState,
@@ -27,14 +28,18 @@ import {
 /**
  * File-backed classroom session store.
  *
- * One JSON file per class code under a runtime data directory, written
- * synchronously. Works under `next dev` / `next start` on a persistent
- * machine (the teacher's classroom laptop); on ephemeral serverless hosts
- * writes fail and hosting reports that plainly instead of pretending.
+ * Mutable roster state lives in `<code>.json`; when a lesson is assigned, its
+ * immutable JSON is written once to `<code>.lesson.json` so progress updates,
+ * teacher polls, and TTL sweeps never serialize or parse lesson geometry.
+ * Works under `next dev` / `next start` on a persistent machine (the teacher's
+ * classroom laptop); on ephemeral serverless hosts writes fail and hosting
+ * reports that plainly instead of pretending.
  */
 
 /** Sessions expire 12 h after creation; prune runs opportunistically on host. */
 export const CLASS_TTL_MS = 12 * 60 * 60 * 1000;
+
+const LESSON_FILE_SUFFIX = ".lesson.json";
 
 // No 0/O/1/I/L/5/S — codes stay unambiguous read aloud on a projector.
 export function classDir(): string {
@@ -45,6 +50,10 @@ export function classDir(): string {
 
 function sessionPath(code: string): string {
   return join(classDir(), `${code}.json`);
+}
+
+function lessonPath(code: string): string {
+  return join(classDir(), `${code}${LESSON_FILE_SUFFIX}`);
 }
 
 /** Uniformly random unambiguous class code; collisions retried by the
@@ -127,6 +136,12 @@ export function loadSession(code: string): ClassSession | null {
   }
 }
 
+function isLessonMeta(value: unknown): value is ClassLessonMeta {
+  if (!value || typeof value !== "object") return false;
+  const m = value as Partial<ClassLessonMeta>;
+  return typeof m.id === "string" && typeof m.title === "string";
+}
+
 function isSession(value: unknown): value is ClassSession {
   if (!value || typeof value !== "object") return false;
   const s = value as Partial<ClassSession>;
@@ -135,26 +150,28 @@ function isSession(value: unknown): value is ClassSession {
     typeof s.token === "string" &&
     typeof s.createdAt === "number" &&
     typeof s.closed === "boolean" &&
+    (s.lessonMeta === undefined ||
+      s.lessonMeta === null ||
+      isLessonMeta(s.lessonMeta)) &&
     typeof s.students === "object" &&
     s.students !== null
   );
 }
 
-function saveSession(session: ClassSession): boolean {
+function writeJsonAtomic(path: string, data: unknown): boolean {
   try {
     const dir = classDir();
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
     // Write-then-rename: a crash mid-write must never leave a torn class
     // file, which would read back as "no class with that code is live"
     // for every student mid-lesson. renameSync is atomic on POSIX.
-    const path = sessionPath(session.code);
     // Unique temp name per write: a shared "${path}.tmp" means two
     // concurrent writers clobber each other — one renames the other's bytes
     // into place, the second rename then fails with ENOENT, and the class
     // reports "classroom storage unavailable" on a perfectly healthy disk.
     const tmp = `${path}.${process.pid}.${randomUUID()}.tmp`;
     try {
-      writeFileSync(tmp, JSON.stringify(session), "utf8");
+      writeFileSync(tmp, JSON.stringify(data), "utf8");
       renameSync(tmp, path);
     } catch (err) {
       try {
@@ -169,6 +186,57 @@ function saveSession(session: ClassSession): boolean {
     // Read-only filesystem (e.g. serverless) — hosting is unavailable here.
     return false;
   }
+}
+
+function saveSession(session: ClassSession): boolean {
+  return writeJsonAtomic(sessionPath(session.code), session);
+}
+
+function saveLesson(code: string, lesson: Lesson): boolean {
+  return writeJsonAtomic(lessonPath(code), lesson);
+}
+
+function loadLesson(code: string): Lesson | null {
+  try {
+    const raw = readFileSync(lessonPath(code), "utf8");
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return null;
+    return parsed as Lesson;
+  } catch {
+    return null;
+  }
+}
+
+function getLessonMeta(session: ClassSession): ClassLessonMeta | null {
+  if (session.lessonMeta !== undefined) return session.lessonMeta;
+  if (session.lesson) {
+    return { id: session.lesson.id, title: session.lesson.title };
+  }
+  return null;
+}
+
+function resolveSessionLesson(session: ClassSession): Lesson | null {
+  if (session.lessonMeta === null) return null;
+  const fromFile = loadLesson(session.code);
+  if (fromFile) return fromFile;
+  return session.lesson ?? null;
+}
+
+function unlinkIfExists(path: string): boolean {
+  try {
+    unlinkSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Delete both `<code>.json` and `<code>.lesson.json` for a class code. */
+export function deleteSession(code: unknown): boolean {
+  if (!isValidCode(code)) return false;
+  const removedSession = unlinkIfExists(sessionPath(code));
+  const removedLesson = unlinkIfExists(lessonPath(code));
+  return removedSession || removedLesson;
 }
 
 /**
@@ -195,13 +263,15 @@ export function pruneExpired(now: number = Date.now()): number {
   }
   let occupying = 0;
   for (const entry of entries) {
-    if (!entry.endsWith(".json")) continue;
+    if (!entry.endsWith(".json") || entry.endsWith(LESSON_FILE_SUFFIX)) continue;
     try {
       const raw = readFileSync(join(dir, entry), "utf8");
       const parsed: unknown = JSON.parse(raw);
       if (isSession(parsed)) {
         if (now - parsed.createdAt > CLASS_TTL_MS) {
           unlinkSync(join(dir, entry));
+          const code = entry.slice(0, -".json".length);
+          unlinkIfExists(join(dir, `${code}${LESSON_FILE_SUFFIX}`));
         } else if (!parsed.closed) {
           occupying++;
         }
@@ -243,17 +313,21 @@ export function hostSession(
   }
   for (let attempt = 0; attempt < 50; attempt++) {
     const code = newCode(rng);
-    if (existsSync(sessionPath(code))) continue;
+    if (existsSync(sessionPath(code)) || existsSync(lessonPath(code))) continue;
     const token = randomUUID();
+    if (lesson !== null && !saveLesson(code, lesson)) {
+      return { error: "classroom storage unavailable on this host" };
+    }
     const session: ClassSession = {
       code,
       token,
       createdAt: Date.now(),
       closed: false,
-      lesson,
+      lessonMeta: lesson ? { id: lesson.id, title: lesson.title } : null,
       students: {},
     };
     if (!saveSession(session)) {
+      if (lesson !== null) unlinkIfExists(lessonPath(code));
       return { error: "classroom storage unavailable on this host" };
     }
     return { code, token };
@@ -262,7 +336,12 @@ export function hostSession(
 }
 
 export type JoinResult =
-  | { ok: true; session: ClassSession; student: ClassStudent }
+  | {
+      ok: true;
+      session: ClassSession & { lesson: Lesson | null };
+      lesson: Lesson | null;
+      student: ClassStudent;
+    }
   | { ok: false; status: number; error: string };
 
 export function joinSession(
@@ -304,7 +383,8 @@ export function joinSession(
   if (!saveSession(session)) {
     return { ok: false, status: 500, error: "classroom storage unavailable" };
   }
-  return { ok: true, session, student };
+  const lesson = resolveSessionLesson(session);
+  return { ok: true, session: { ...session, lesson }, lesson, student };
 }
 
 export type ProgressResult =
@@ -434,9 +514,7 @@ export function teacherState(
       code: session.code,
       closed: session.closed,
       createdAt: session.createdAt,
-      lesson: session.lesson
-        ? { id: session.lesson.id, title: session.lesson.title }
-        : null,
+      lesson: getLessonMeta(session),
       students: Object.values(session.students).sort((a, b) =>
         a.name.localeCompare(b.name),
       ),
