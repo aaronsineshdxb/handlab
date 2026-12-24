@@ -11,6 +11,7 @@ import {
 } from "../../lib/classroom/client";
 import type { ClassState } from "../../lib/classroom/types";
 import { useStatusAnnouncer } from "../../components/LiveAnnouncer";
+import PageShell from "../../components/bits/PageShell";
 
 /**
  * Teacher desk: host a class (picking the lesson students receive on join),
@@ -236,20 +237,25 @@ export default function TeacherPage() {
   }, [announce, ended]);
 
   return (
-    <main id="main-content" tabIndex={-1} className="teacher-root">
-      <header className="teacher-head">
-        <h1>
-          hand<span>lab</span> · teacher
-        </h1>
-        <p className="teacher-sub">
-          Host a class, share the code, watch progress live. Runs on this
-          app&apos;s own server — keep the app running during class.
-        </p>
-        {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- plain anchor avoids pulling next/link chunk into /teacher */}
-        <a className="teacher-back" href="/">
-          ← back to the lab
-        </a>
-      </header>
+    <PageShell
+      rootClassName="teacher-root"
+      mainClassName="teacher-main"
+      banner={
+        <header className="teacher-head">
+          <h1>
+            hand<span>lab</span> · teacher
+          </h1>
+          <p className="teacher-sub">
+            Host a class, share the code, watch progress live. Runs on this
+            app&apos;s own server — keep the app running during class.
+          </p>
+          {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- plain anchor avoids pulling next/link chunk into /teacher */}
+          <a className="teacher-back" href="/">
+            ← back to the lab
+          </a>
+        </header>
+      }
+    >
 
       {!hosting && (
         <section className="teacher-card" aria-label="Host a class">
@@ -420,7 +426,7 @@ export default function TeacherPage() {
           )}
         </section>
       )}
-    </main>
+    </PageShell>
   );
 }
 

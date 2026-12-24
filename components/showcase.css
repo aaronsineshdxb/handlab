@@ -6,7 +6,7 @@
   height: 100vh;
   height: 100dvh;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(0, 1fr);
   grid-template-columns: minmax(0, 1fr);
   background: var(--color-paper);
   color: var(--color-ink);
@@ -14,10 +14,12 @@
   overflow: hidden;
 }
 .sc-main {
-  position: absolute;
-  inset: 0;
+  grid-row: 2;
+  grid-column: 1;
+  position: static;
+  min-height: 0;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr) auto;
   grid-template-columns: minmax(0, 1fr);
 }
 .sc-stage {
@@ -63,9 +65,9 @@
   z-index: var(--z-sticky-nav);
 }
 
-/* Row 2 grid track: hosts side drawers and SolidMath panel without fixed top/height offsets */
+/* Row 1 of .sc-main: hosts side drawers and SolidMath panel without fixed top/height offsets */
 .sc-hud-body {
-  grid-row: 2;
+  grid-row: 1;
   grid-column: 1;
   position: relative;
   min-height: 0;
@@ -81,9 +83,9 @@
   z-index: var(--z-raised);
 }
 
-/* Row 3 grid track: stacks dimension controls above the tool rail with wrapping instead of horizontal scroll */
+/* Row 2 of .sc-main: stacks dimension controls above the tool rail with wrapping instead of horizontal scroll */
 .sc-bottom-stack {
-  grid-row: 3;
+  grid-row: 2;
   grid-column: 1;
   position: relative;
   z-index: var(--z-sticky);
@@ -1048,9 +1050,12 @@
     height: auto;
     min-height: 100vh;
     min-height: 100dvh;
-    grid-template-rows: auto auto auto;
+    grid-template-rows: auto auto;
     overflow-y: auto;
     overflow-x: clip;
+  }
+  .sc-main {
+    grid-template-rows: auto auto;
   }
   .sc-stage {
     position: fixed;
