@@ -35,11 +35,45 @@ jobs:
 
       - run: npm run typecheck
 
+      - name: Cache Next.js build cache
+        uses: actions/cache@v4
+        with:
+          path: .next/cache
+          key: ${{ runner.os }}-nextjs-${{ hashFiles('package-lock.json') }}-${{ hashFiles('app/**', 'components/**', 'lib/**', 'workers/**', 'next.config.ts', 'tokens.css') }}
+          restore-keys: |
+            ${{ runner.os }}-nextjs-${{ hashFiles('package-lock.json') }}-
+
+      # Keyed strictly on scripts/compress-assets.mjs and its source inputs
+      # with no restore-keys so stale compressed assets are never reused.
+      - name: Cache precompressed static assets
+        id: gz-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            public/wasm/gz
+            public/models/gz
+            public/ort/gz
+          key: ${{ runner.os }}-gz-assets-${{ hashFiles('scripts/compress-assets.mjs', 'public/wasm/vision_wasm_internal.js', 'public/wasm/vision_wasm_internal.wasm', 'public/wasm/vision_wasm_nosimd_internal.js', 'public/wasm/vision_wasm_nosimd_internal.wasm', 'public/models/hand_landmarker.task', 'public/wasm/handlab_sw3d.wasm', 'public/ort/ort-wasm-simd-threaded.asyncify.wasm', 'public/models/onnx-community/depth-anything-v2-small/**') }}
+
+      # Restored archive timestamps are older than freshly checked-out sources,
+      # so refresh mtimes on an exact cache hit to satisfy compress-assets.mjs.
+      - name: Refresh restored compressed asset timestamps
+        if: steps.gz-cache.outputs.cache-hit == 'true'
+        run: |
+          for dir in public/wasm/gz public/models/gz public/ort/gz; do
+            if [ -d "$dir" ]; then
+              find "$dir" -type f -exec touch {} +
+            fi
+          done
+
       # Build before tests: lib/perf-budget.test.ts only asserts when a
       # .next/app-build-manifest.json exists, so building first makes the
       # bundle-budget checks run for real instead of silently skipping.
+      # CI_SKIP_NEXT_CHECKS relies on `npm run lint` and `npm run typecheck`
+      # running above; remove it if either step is ever removed.
       - run: npm run build
         env:
           NODE_ENV: production
+          CI_SKIP_NEXT_CHECKS: "1"
 
       - run: npm test

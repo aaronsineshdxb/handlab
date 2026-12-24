@@ -67,7 +67,18 @@ function assetVersion(relPath: string): string {
   }
 }
 
+const skipNextChecks = process.env.CI_SKIP_NEXT_CHECKS === "1";
+
 const nextConfig: NextConfig = {
+  // CI runs `npm run lint` and `npm run typecheck` explicitly before
+  // `npm run build`, so allow CI to skip Next.js's duplicate passes via
+  // CI_SKIP_NEXT_CHECKS=1. Local and production builds keep both enabled.
+  eslint: {
+    ignoreDuringBuilds: skipNextChecks,
+  },
+  typescript: {
+    ignoreBuildErrors: skipNextChecks,
+  },
   // Inlined into the client bundle at build time (lib/sw3d.ts stamps it onto
   // the wasm URL). Empty when the binary is missing — the URL then stays
   // unversioned and the plain file is served.
