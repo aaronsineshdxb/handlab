@@ -12,13 +12,16 @@ import type { ClassState } from "./types";
 export function rosterCsv(state: ClassState): string {
   const esc = (v: string | number | boolean): string => {
     let s = String(v);
-    if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
-    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    if (/^[=+\-@\t\r\n]/.test(s)) s = "'" + s;
+    s = s.replace(/([\r\n]+)([=+\-@\t])/g, "$1'$2");
+    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   const lessonId = state.lesson?.id ?? "";
   const header = "name,lesson,step,done,score,hints,updated";
   const rows = state.students.map((st) => {
-    const p = st.progress[lessonId];
+    const p = Object.hasOwn(st.progress, lessonId)
+      ? st.progress[lessonId]
+      : undefined;
     return [
       st.name,
       lessonId,

@@ -14,8 +14,15 @@ export const MAX_VARS = 12;
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f-\u009f]/;
+
 const isText = (value: unknown, maxLength: number): value is string =>
   typeof value === "string" && value.trim().length > 0 && value.length <= maxLength;
+
+const isSafeId = (value: unknown): value is string =>
+  isText(value, MAX_ID_LENGTH) &&
+  !CONTROL_CHAR_RE.test(value) &&
+  !Object.hasOwn(Object.prototype, value);
 
 const isOptionalText = (value: unknown, maxLength: number): value is string | undefined =>
   value === undefined || isText(value, maxLength);
@@ -135,7 +142,7 @@ const isLessonStep = (
 ): value is Lesson["steps"][number] => {
   if (!isRecord(value)) return false;
   return (
-    isText(value.id, MAX_ID_LENGTH) &&
+    isSafeId(value.id) &&
     isText(value.title, MAX_TITLE_LENGTH) &&
     isText(value.prompt, MAX_TEXT_LENGTH) &&
     (value.level === "intro" || value.level === "advanced") &&
@@ -155,7 +162,7 @@ export const isLesson = (value: unknown): value is Lesson => {
     value.vars && isVars(value.vars) ? Object.keys(value.vars) : [],
   );
   if (
-    !isText(value.id, MAX_ID_LENGTH) ||
+    !isSafeId(value.id) ||
     !isText(value.title, MAX_TITLE_LENGTH) ||
     (value.level !== "intro" && value.level !== "advanced") ||
     (
