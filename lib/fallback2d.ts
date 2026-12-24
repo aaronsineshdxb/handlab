@@ -645,26 +645,32 @@ export class HandLabFallbackEngine {
 
   /** Wireframe overlay for placed solids (Rust/WASM 3D Studio). */
   setWireframe(on: boolean): void {
+    if (on === this.wireframe) return;
     this.wireframe = on;
     this.syncSw3dFlags();
   }
 
   /** Material shading mode (standard / clay / flat) in Rust/WASM 3D. */
   setMaterialMode(mode: StudioMaterial): void {
+    if (mode === this.matMode) return;
     this.matMode = mode;
     this.syncSw3dFlags();
   }
 
   /** Tessellation level 0-2 in Rust/WASM 3D. */
   setDetail(level: number): void {
-    this.detail = Math.min(2, Math.max(0, Math.round(level)));
+    const next = Math.min(2, Math.max(0, Math.round(level)));
+    if (next === this.detail) return;
+    this.detail = next;
     this.syncSw3dFlags();
   }
 
   /** Cross-section slicing plane in Rust/WASM 3D. */
   setClip(axis: ClipAxis, pos: number): void {
+    const nextPos = Number.isFinite(pos) ? Math.min(3, Math.max(-3, pos)) : 0;
+    if (axis === this.clipAxis && nextPos === this.clipPos) return;
     this.clipAxis = axis;
-    this.clipPos = Number.isFinite(pos) ? Math.min(3, Math.max(-3, pos)) : 0;
+    this.clipPos = nextPos;
     this.syncSw3dFlags();
   }
 

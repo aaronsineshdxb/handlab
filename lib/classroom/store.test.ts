@@ -1,12 +1,23 @@
-import { mkdtempSync, writeFileSync, existsSync, readdirSync } from "node:fs";
+import {
+  mkdtempSync,
+  writeFileSync,
+  readFileSync,
+  existsSync,
+  readdirSync,
+  statSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   closeSession,
+  deleteSession,
+  computeStateEtag,
+  etagMatches,
   hostSession,
   isValidCode,
   joinSession,
+  loadSession,
   newCode,
   pruneExpired,
   recordProgress,
@@ -182,9 +193,9 @@ describe("host → join → progress → close roundtrip", () => {
         })
       ).ok,
     ).toBe(true);
-    const state = await teacherState(hosted.code, hosted.token);
-    if (!state.ok) return unreachable();
-    const entry = state.state.students[0]!.progress["dogfood-vol"]!;
+    const session = await loadSession(hosted.code);
+    expect(session).not.toBeNull();
+    const entry = session!.students["abcd1234abcd"]!.progress["dogfood-vol"]!;
     // updatedAt is server-stamped: the client's 2000 must not win.
     expect(entry.updatedAt).toBeGreaterThanOrEqual(beforeHint);
     expect(entry).toMatchObject({
@@ -194,6 +205,119 @@ describe("host → join → progress → close roundtrip", () => {
       score: 1,
       hintsUsed: 3,
     });
+  });
+
+  it("projects teacherState progress to only the assigned lesson while keeping full history on disk", async () => {
+    const hosted = await hostSession(minimalLesson);
+    if ("error" in hosted) return unreachable();
+    expect((await joinSession(hosted.code, "abcd1234abcd", "Ada")).ok).toBe(true);
+    expect((await joinSession(hosted.code, "efgh5678efgh", "Grace")).ok).toBe(true);
+
+    // Record progress for the assigned lesson and 10 other historical lessons for Ada.
+    for (let i = 0; i < 10; i++) {
+      expect(
+        (
+          await recordProgress(hosted.code, "abcd1234abcd", {
+            lessonId: `other-lesson-${i}`,
+            stepIdx: 1,
+            done: true,
+            score: 0.9,
+            updatedAt: Date.now(),
+          })
+        ).ok,
+      ).toBe(true);
+    }
+    expect(
+      (
+        await recordProgress(hosted.code, "abcd1234abcd", {
+          lessonId: minimalLesson.id,
+          stepIdx: 2,
+          done: true,
+          score: 1,
+          updatedAt: Date.now(),
+          hintsUsed: 1,
+        })
+      ).ok,
+    ).toBe(true);
+    // Grace only has progress for an unrelated lesson.
+    expect(
+      (
+        await recordProgress(hosted.code, "efgh5678efgh", {
+          lessonId: "unrelated-lesson",
+          stepIdx: 1,
+          done: false,
+          score: 0.5,
+          updatedAt: Date.now(),
+        })
+      ).ok,
+    ).toBe(true);
+
+    // Full history remains on disk.
+    const onDisk = await loadSession(hosted.code);
+    expect(Object.keys(onDisk!.students["abcd1234abcd"]!.progress)).toHaveLength(11);
+    expect(Object.keys(onDisk!.students["efgh5678efgh"]!.progress)).toHaveLength(1);
+
+    // teacherState projects each student's progress to at most the assigned lesson.
+    const state = await teacherState(hosted.code, hosted.token);
+    expect(state.ok).toBe(true);
+    if (!state.ok) return unreachable();
+    const ada = state.state.students.find((s) => s.id === "abcd1234abcd")!;
+    const grace = state.state.students.find((s) => s.id === "efgh5678efgh")!;
+    expect(Object.keys(ada.progress)).toEqual([minimalLesson.id]);
+    expect(ada.progress[minimalLesson.id]).toMatchObject({
+      lessonId: minimalLesson.id,
+      stepIdx: 2,
+      done: true,
+      score: 1,
+      hintsUsed: 1,
+    });
+    expect(grace.progress).toEqual({});
+  });
+
+  it("projects teacherState progress to empty objects when session.lesson is null", async () => {
+    const hosted = await hostSession(null);
+    if ("error" in hosted) return unreachable();
+    expect((await joinSession(hosted.code, "abcd1234abcd", "Ada")).ok).toBe(true);
+    expect(
+      (
+        await recordProgress(hosted.code, "abcd1234abcd", {
+          lessonId: "any-lesson",
+          stepIdx: 1,
+          done: true,
+          score: 1,
+          updatedAt: Date.now(),
+        })
+      ).ok,
+    ).toBe(true);
+
+    const state = await teacherState(hosted.code, hosted.token);
+    expect(state.ok).toBe(true);
+    if (!state.ok) return unreachable();
+    expect(state.state.students[0]!.progress).toEqual({});
+    // Disk still retains the record.
+    expect((await loadSession(hosted.code))!.students["abcd1234abcd"]!.progress["any-lesson"]).toBeDefined();
+  });
+});
+
+describe("ETag helpers", () => {
+  it("computes deterministic quoted strong ETags", () => {
+    const a = computeStateEtag('{"code":"ABCDE"}');
+    const b = computeStateEtag('{"code":"ABCDE"}');
+    const c = computeStateEtag('{"code":"ABCDF"}');
+    expect(a).toMatch(/^"[0-9a-f]{32}"$/);
+    expect(a).toBe(b);
+    expect(a).not.toBe(c);
+  });
+
+  it("matches exact, weak, comma-separated, and wildcard If-None-Match headers", () => {
+    const etag = '"abc123"';
+    expect(etagMatches('"abc123"', etag)).toBe(true);
+    expect(etagMatches('W/"abc123"', etag)).toBe(true);
+    expect(etagMatches('"other", W/"abc123", "third"', etag)).toBe(true);
+    expect(etagMatches("*", etag)).toBe(true);
+    expect(etagMatches('"different"', etag)).toBe(false);
+    expect(etagMatches(null, etag)).toBe(false);
+    expect(etagMatches("", etag)).toBe(false);
   });
 });
 
@@ -275,13 +399,15 @@ describe("storage failure and TTL", () => {
       });
       expect(result.ok).toBe(true);
     }
+    const onDisk = await loadSession(hosted.code);
+    expect(onDisk).not.toBeNull();
+    const student = onDisk!.students["abcd1234abcd"]!;
+    expect(Object.keys(student.progress).length).toBe(MAX_PROGRESS_ENTRIES);
+    // And teacherState projects null-lesson progress to {}.
     const state = await teacherState(hosted.code, hosted.token);
     expect(state.ok).toBe(true);
     if (!state.ok) return unreachable();
-    const student = state.state.students[0];
-    expect(Object.keys(student.progress).length).toBeLessThanOrEqual(
-      MAX_PROGRESS_ENTRIES,
-    );
+    expect(state.state.students[0]!.progress).toEqual({});
   });
 
   it("leaves no temp files behind after writes", async () => {
@@ -405,6 +531,215 @@ describe("concurrent mutations and per-class write queue", () => {
     const occupying = await pruneExpired(now);
     expect(occupying).toBe(15);
     expect(readdirSync(dir).filter((f) => f.endsWith(".json"))).toHaveLength(40);
+  });
+});
+
+describe("split lesson storage", () => {
+  it("stores lessonMeta in <code>.json and immutable lesson in <code>.lesson.json", async () => {
+    const hosted = await hostSession(minimalLesson);
+    if ("error" in hosted) return unreachable();
+
+    const sessionFile = join(dir, `${hosted.code}.json`);
+    const lessonFile = join(dir, `${hosted.code}.lesson.json`);
+    expect(existsSync(sessionFile)).toBe(true);
+    expect(existsSync(lessonFile)).toBe(true);
+    expect(readdirSync(dir).filter((f) => f.endsWith(".tmp"))).toHaveLength(0);
+
+    const savedSession = JSON.parse(readFileSync(sessionFile, "utf8")) as Record<
+      string,
+      unknown
+    >;
+    expect(savedSession.lessonMeta).toEqual({
+      id: minimalLesson.id,
+      title: minimalLesson.title,
+    });
+    expect("lesson" in savedSession).toBe(false);
+
+    const savedLesson = JSON.parse(readFileSync(lessonFile, "utf8"));
+    expect(savedLesson).toEqual(minimalLesson);
+
+    // Hosting without a lesson creates only <code>.json with lessonMeta: null.
+    const emptyHosted = await hostSession(null);
+    if ("error" in emptyHosted) return unreachable();
+    expect(existsSync(join(dir, `${emptyHosted.code}.json`))).toBe(true);
+    expect(existsSync(join(dir, `${emptyHosted.code}.lesson.json`))).toBe(false);
+    const emptySaved = JSON.parse(
+      readFileSync(join(dir, `${emptyHosted.code}.json`), "utf8"),
+    ) as Record<string, unknown>;
+    expect(emptySaved.lessonMeta).toBeNull();
+    expect("lesson" in emptySaved).toBe(false);
+  });
+
+  it("never rewrites <code>.lesson.json during joinSession, recordProgress, teacherState, or closeSession", async () => {
+    const hosted = await hostSession(minimalLesson);
+    if ("error" in hosted) return unreachable();
+
+    const sessionFile = join(dir, `${hosted.code}.json`);
+    const lessonFile = join(dir, `${hosted.code}.lesson.json`);
+    const beforeStat = statSync(lessonFile);
+
+    const joined = await joinSession(hosted.code, "abcd1234abcd", "Ada");
+    expect(joined.ok).toBe(true);
+    if (!joined.ok) return unreachable();
+    expect(joined.lesson).toEqual(minimalLesson);
+    expect(joined.session.lesson).toEqual(minimalLesson);
+
+    // Ensure joinSession did not serialize `lesson` back into <code>.json.
+    const afterJoinSession = JSON.parse(
+      readFileSync(sessionFile, "utf8"),
+    ) as Record<string, unknown>;
+    expect("lesson" in afterJoinSession).toBe(false);
+
+    for (let i = 0; i < 5; i++) {
+      const posted = await recordProgress(hosted.code, "abcd1234abcd", {
+        lessonId: minimalLesson.id,
+        stepIdx: i,
+        done: i === 4,
+        score: (i + 1) / 5,
+        updatedAt: Date.now(),
+        hintsUsed: i,
+      });
+      expect(posted.ok).toBe(true);
+    }
+
+    const state = await teacherState(hosted.code, hosted.token);
+    expect(state.ok).toBe(true);
+    if (!state.ok) return unreachable();
+    expect(state.state.lesson).toEqual({
+      id: minimalLesson.id,
+      title: minimalLesson.title,
+    });
+
+    expect((await closeSession(hosted.code, hosted.token)).ok).toBe(true);
+
+    const afterStat = statSync(lessonFile);
+    expect(afterStat.ino).toBe(beforeStat.ino);
+    expect(afterStat.mtimeMs).toBe(beforeStat.mtimeMs);
+  });
+
+  it("prunes both <code>.json and <code>.lesson.json and does not double-count lesson files toward MAX_SESSIONS", async () => {
+    // Create MAX_SESSIONS - 1 live sessions, each with a sibling .lesson.json
+    // (198 files total on disk). Hosting the 100th must still succeed.
+    for (let i = 0; i < MAX_SESSIONS - 1; i++) {
+      const code = `A${String(i).padStart(4, "2")}`.replace(/0/g, "2").replace(/1/g, "3");
+      // Use valid session records directly to keep test fast while exercising
+      // both .json and .lesson.json files on disk.
+      const session: ClassSession = {
+        code,
+        token: `tok-${i}`,
+        createdAt: Date.now(),
+        closed: false,
+        lessonMeta: { id: minimalLesson.id, title: minimalLesson.title },
+        students: {},
+      };
+      writeFileSync(join(dir, `${code}-${i}.json`), JSON.stringify(session));
+      writeFileSync(
+        join(dir, `${code}-${i}.lesson.json`),
+        JSON.stringify(minimalLesson),
+      );
+    }
+    expect(await pruneExpired()).toBe(MAX_SESSIONS - 1);
+
+    // The 100th session succeeds.
+    const hundredth = await hostSession(minimalLesson);
+    expect("error" in hundredth).toBe(false);
+    if ("error" in hundredth) return unreachable();
+    expect(await pruneExpired()).toBe(MAX_SESSIONS);
+
+    // The 101st session hits the cap.
+    const overflow = await hostSession(minimalLesson);
+    expect("error" in overflow).toBe(true);
+    if (!("error" in overflow)) return unreachable();
+    expect(overflow.error).toContain(`limit ${MAX_SESSIONS}`);
+
+    // Expiring the 100th session removes both its .json and .lesson.json.
+    const sessionFile = join(dir, `${hundredth.code}.json`);
+    const lessonFile = join(dir, `${hundredth.code}.lesson.json`);
+    const expired: ClassSession = {
+      code: hundredth.code,
+      token: hundredth.token,
+      createdAt: Date.now() - 13 * 60 * 60 * 1000,
+      closed: false,
+      lessonMeta: { id: minimalLesson.id, title: minimalLesson.title },
+      students: {},
+    };
+    writeFileSync(sessionFile, JSON.stringify(expired));
+    expect(await pruneExpired()).toBe(MAX_SESSIONS - 1);
+    expect(existsSync(sessionFile)).toBe(false);
+    expect(existsSync(lessonFile)).toBe(false);
+  });
+
+  it("deleteSession unlinks both <code>.json and <code>.lesson.json", async () => {
+    const hosted = await hostSession(minimalLesson);
+    if ("error" in hosted) return unreachable();
+
+    const sessionFile = join(dir, `${hosted.code}.json`);
+    const lessonFile = join(dir, `${hosted.code}.lesson.json`);
+    expect(existsSync(sessionFile)).toBe(true);
+    expect(existsSync(lessonFile)).toBe(true);
+
+    expect(await deleteSession("bad")).toBe(false);
+    expect(await deleteSession(hosted.code)).toBe(true);
+    expect(existsSync(sessionFile)).toBe(false);
+    expect(existsSync(lessonFile)).toBe(false);
+    expect(await deleteSession(hosted.code)).toBe(false);
+  });
+
+  it("supports backward-compatible reads of legacy single-file sessions with inline lesson", async () => {
+    const code = newCode();
+    const token = "legacy-token-1234";
+    const legacy: ClassSession = {
+      code,
+      token,
+      createdAt: Date.now(),
+      closed: false,
+      lesson: minimalLesson,
+      students: {},
+    };
+    writeFileSync(join(dir, `${code}.json`), JSON.stringify(legacy));
+    expect(existsSync(join(dir, `${code}.lesson.json`))).toBe(false);
+
+    const state = await teacherState(code, token);
+    expect(state.ok).toBe(true);
+    if (!state.ok) return unreachable();
+    expect(state.state.lesson).toEqual({
+      id: minimalLesson.id,
+      title: minimalLesson.title,
+    });
+
+    const join1 = await joinSession(code, "abcd1234abcd", "Ada");
+    expect(join1.ok).toBe(true);
+    if (!join1.ok) return unreachable();
+    expect(join1.lesson).toEqual(minimalLesson);
+    expect(join1.session.lesson).toEqual(minimalLesson);
+
+    // Second student joining after saveSession must still receive the inline lesson.
+    const join2 = await joinSession(code, "efgh5678efgh", "Grace");
+    expect(join2.ok).toBe(true);
+    if (!join2.ok) return unreachable();
+    expect(join2.lesson).toEqual(minimalLesson);
+
+    expect(
+      (
+        await recordProgress(code, "abcd1234abcd", {
+          lessonId: minimalLesson.id,
+          stepIdx: 1,
+          done: true,
+          score: 1,
+          updatedAt: Date.now(),
+        })
+      ).ok,
+    ).toBe(true);
+
+    expect((await closeSession(code, token)).ok).toBe(true);
+    const closedState = await teacherState(code, token);
+    expect(closedState.ok).toBe(true);
+    if (!closedState.ok) return unreachable();
+    expect(closedState.state.closed).toBe(true);
+    expect(closedState.state.lesson).toEqual({
+      id: minimalLesson.id,
+      title: minimalLesson.title,
+    });
   });
 });
 

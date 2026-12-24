@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { memo, useState } from "react";
 import {
   KEYBOARD_FINE_STEP,
   KEYBOARD_STEP,
@@ -27,7 +27,7 @@ export interface SceneControllerProps {
   onResetView: () => void;
 }
 
-export default function SceneController({
+function SceneController({
   objects,
   lineMode,
   shapeLabel,
@@ -299,3 +299,5 @@ export default function SceneController({
     </div>
   );
 }
+
+export default memo(SceneController);

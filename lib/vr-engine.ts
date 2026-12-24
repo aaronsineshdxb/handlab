@@ -187,10 +187,13 @@ export class VRHandLabEngine implements SceneControlApi {
   private handLost = [0, 0];
   private rayLength = [3, 3];
   private presenting = false;
+  private xrHoverTick = 0;
+  private lastRayHitDist: number | null = null;
 
   // desktop preview fallback
   private ray = new THREE.Raycaster();
   private ndc = new THREE.Vector2();
+  private pointerHoverDirty = false;
   private mouseDownPos = new THREE.Vector3();
 
   // lines (lightweight chains)
@@ -449,6 +452,9 @@ export class VRHandLabEngine implements SceneControlApi {
 
   private onSessionStart = (): void => {
     this.presenting = true;
+    this.pointerHoverDirty = false;
+    this.xrHoverTick = 0;
+    this.lastRayHitDist = null;
     this.controls?.saveState();
     if (this.controls) this.controls.enabled = false;
     this.emit("VR live — trigger = place, grip = grab, stick = depth");
@@ -458,6 +464,9 @@ export class VRHandLabEngine implements SceneControlApi {
   private onSessionEnd = (): void => {
     this.presenting = false;
     this.grabbed = null;
+    this.pointerHoverDirty = false;
+    this.xrHoverTick = 0;
+    this.lastRayHitDist = null;
     // Reset everything a session can leave latched: the left-stick dolly
     // (rig height) would otherwise carry into the desktop preview and the
     // next session, and a pinch held at exit stays latched.
@@ -477,20 +486,34 @@ export class VRHandLabEngine implements SceneControlApi {
 
   /* ---------------- shared press semantics ---------------- */
 
-  private setCursorFromController(idx: number): void {
+  private setCursorFromController(idx: number, throttleHover = false): void {
     const c = this.controllers[idx];
     this._v1.set(0, 0, 0);
     c.getWorldPosition(this._v1);
     this._v2.set(0, 0, -1).applyQuaternion(c.getWorldQuaternion(this._q1));
-    this.ray.set(this._v1, this._v2.normalize());
+    this._v2.normalize();
+    const laser = this.lasers[idx];
+    if (throttleHover && !this.grabbed && this.xrHoverTick++ % 3 !== 0) {
+      const dist =
+        this.hovered && this.lastRayHitDist !== null
+          ? Math.min(this.lastRayHitDist, this.rayLength[idx])
+          : this.rayLength[idx];
+      this.cursorPos.copy(this._v1).addScaledVector(this._v2, dist);
+      const [x, y, z] = clampTarget([this.cursorPos.x, this.cursorPos.y, this.cursorPos.z]);
+      this.cursorPos.set(x, y, z);
+      if (laser) laser.scale.z = Math.max(0.05, dist);
+      return;
+    }
+    this.ray.set(this._v1, this._v2);
     this.ray.far = this.rayLength[idx];
     const hits = this.ray.intersectObjects(this.spawnables, false);
-    const laser = this.lasers[idx];
     if (hits.length > 0) {
+      this.lastRayHitDist = hits[0].distance;
       this.cursorPos.copy(hits[0].point);
       this.setHover(hits[0].object as THREE.Mesh);
       if (laser) laser.scale.z = Math.max(0.05, hits[0].distance);
     } else {
+      this.lastRayHitDist = null;
       this.cursorPos
         .copy(this._v1)
         .addScaledVector(this._v2, this.rayLength[idx]);
@@ -605,8 +628,10 @@ export class VRHandLabEngine implements SceneControlApi {
     c: string = this.color,
     rot?: [number, number, number],
     scale?: [number, number, number],
+    silent = false,
   ): THREE.Mesh {
     const m = new THREE.Mesh(this.geoFor(s), this.matCache.get(c));
+    m.userData.shape = s;
     const [x, y, z] = clampTarget([p.x, p.y, p.z], PLACE_MIN, PLACE_MAX);
     m.position.set(x, y, z);
     m.castShadow = true;
@@ -620,23 +645,27 @@ export class VRHandLabEngine implements SceneControlApi {
     this.scene.add(m);
     this.spawnables.push(m);
     this.renderer.shadowMap.needsUpdate = true;
-    this.setCount();
-    this.emit();
+    if (!silent) {
+      this.setCount();
+      this.emit();
+    }
     return m;
   }
 
   private nearestTo(p: THREE.Vector3, r = 1.0): THREE.Mesh | null {
     let best: THREE.Mesh | null = null;
-    let bd = r;
+    let bd2 = r * r;
     for (const m of this.spawnables) {
-      const d = m.position.distanceTo(p);
-      if (d < bd) { bd = d; best = m; }
+      const d2 = m.position.distanceToSquared(p);
+      if (d2 < bd2) { bd2 = d2; best = m; }
     }
     return best;
   }
 
   private shapeOf(m: THREE.Mesh): VrShapeName {
-    for (const s of VR_SHAPES) if (this.geoFor(s) === m.geometry) return s;
+    const cached = m.userData?.shape as VrShapeName | undefined;
+    if (cached && VR_SHAPES.includes(cached)) return cached;
+    for (const s of VR_SHAPES) if (this.geoCache[s] === m.geometry) return s;
     return "cube";
   }
 
@@ -663,14 +692,38 @@ export class VRHandLabEngine implements SceneControlApi {
 
   /* ---------------- lines ---------------- */
 
+  private addChainSegment(a: THREE.Vector3, b: THREE.Vector3): void {
+    const len = a.distanceTo(b);
+    if (len < 1e-5) return;
+    this._v1.set(0, 1, 0);
+    const seg = new THREE.Mesh(this.segGeo, this.segMat);
+    seg.position.copy(a).lerp(b, 0.5);
+    seg.scale.set(1, len, 1);
+    seg.quaternion.setFromUnitVectors(
+      this._v1,
+      this._v3.copy(b).sub(a).normalize(),
+    );
+    this.chainGroup.add(seg);
+  }
+
+  private addChainHandle(p: THREE.Vector3): void {
+    const h = new THREE.Mesh(this.handleGeo, this.handleMat);
+    h.position.copy(p);
+    this.chainGroup.add(h);
+  }
+
   private dropLinePoint(p: THREE.Vector3): void {
+    const pt = p.clone();
     if (!this.activeChain) {
-      this.activeChain = [p.clone()];
+      this.activeChain = [pt];
       this.chains.push(this.activeChain);
     } else {
-      this.activeChain.push(p.clone());
+      const prev = this.activeChain[this.activeChain.length - 1];
+      this.activeChain.push(pt);
+      if (prev) this.addChainSegment(prev, pt);
     }
-    this.rebuildChains();
+    this.addChainHandle(pt);
+    this.renderer.shadowMap.needsUpdate = true;
     this.toast(`line point ${this.activeChain.length} — Finish to end`);
   }
 
@@ -686,26 +739,12 @@ export class VRHandLabEngine implements SceneControlApi {
       const o = this.chainGroup.children.pop() as THREE.Object3D;
       this.chainGroup.remove(o);
     }
-    this._v1.set(0, 1, 0);
     for (const chain of this.chains) {
       for (let i = 0; i + 1 < chain.length; i++) {
-        const a = chain[i];
-        const b = chain[i + 1];
-        const len = a.distanceTo(b);
-        if (len < 1e-5) continue;
-        const seg = new THREE.Mesh(this.segGeo, this.segMat);
-        seg.position.copy(a).lerp(b, 0.5);
-        seg.scale.set(1, len, 1);
-        seg.quaternion.setFromUnitVectors(
-          this._v1,
-          this._v3.copy(b).sub(a).normalize(),
-        );
-        this.chainGroup.add(seg);
+        this.addChainSegment(chain[i], chain[i + 1]);
       }
       for (const p of chain) {
-        const h = new THREE.Mesh(this.handleGeo, this.handleMat);
-        h.position.copy(p);
-        this.chainGroup.add(h);
+        this.addChainHandle(p);
       }
     }
     this.renderer.shadowMap.needsUpdate = true;
@@ -875,33 +914,38 @@ export class VRHandLabEngine implements SceneControlApi {
     this.setCount();
     this.emit();
   }
-  clearAll(): void {
+  private clearObjectsSilent(): void {
     for (const m of this.spawnables) this.scene.remove(m);
     this.spawnables.length = 0;
     this.selected = null;
+    this.grabbed = null;
     this.selectRing.visible = false;
     this.setHover(null);
-    this.setCount();
-    this.emit();
   }
-  clearLines(): void {
+
+  private clearLinesSilent(): void {
     this.chains.length = 0;
     this.activeChain = null;
     while (this.chainGroup.children.length)
       this.chainGroup.remove(this.chainGroup.children[0]);
+  }
+
+  clearAll(): void {
+    this.clearObjectsSilent();
+    this.setCount();
+    this.emit();
+  }
+  clearLines(): void {
+    this.clearLinesSilent();
     this.toast("lines cleared");
     this.emit();
   }
 
   exportScene(): VrSceneData {
-    const shapeOf = (m: THREE.Mesh): VrShapeName => {
-      for (const s of VR_SHAPES) if (this.geoFor(s) === m.geometry) return s;
-      return "cube";
-    };
     return {
       version: 1,
       objects: this.spawnables.map((m) => ({
-        s: shapeOf(m),
+        s: this.shapeOf(m),
         c: `#${(m.material as THREE.MeshStandardMaterial).color.getHexString()}`,
         p: [m.position.x, m.position.y, m.position.z],
         r: [m.rotation.x, m.rotation.y, m.rotation.z],
@@ -924,19 +968,15 @@ export class VRHandLabEngine implements SceneControlApi {
       this.toast("scene data invalid — nothing loaded");
       return false;
     }
-    this.clearAll();
-    this.clearLines();
+    this.clearObjectsSilent();
+    this.clearLinesSilent();
     let substituted = 0;
+    const pos = new THREE.Vector3();
     for (const o of data.objects) {
       const shape = vrShapeFor(o.s)!;
       if (shape !== o.s) substituted++;
-      this.placeAt(
-        new THREE.Vector3(o.p[0], o.p[1], o.p[2]),
-        shape,
-        o.c,
-        o.r,
-        o.k,
-      );
+      pos.set(o.p[0], o.p[1], o.p[2]);
+      this.placeAt(pos, shape, o.c, o.r, o.k, true);
     }
     for (const ch of data.chains) {
       if (!ch.length) continue;
@@ -945,6 +985,7 @@ export class VRHandLabEngine implements SceneControlApi {
     }
     this.activeChain = null;
     this.rebuildChains();
+    this.setCount();
     this.toast(
       `scene loaded — ${data.objects.length} objects` +
         (substituted ? ` (${substituted} as the nearest headset solid)` : ""),
@@ -1076,7 +1117,7 @@ export class VRHandLabEngine implements SceneControlApi {
     if (this.presenting) {
       const handAimed = this.pollHands();
       if (!handAimed) {
-        this.setCursorFromController(this.activeControllerIdx);
+        this.setCursorFromController(this.activeControllerIdx, true);
       }
       this.pollSticks(dt);
       if (this.grabbed) {
@@ -1085,6 +1126,12 @@ export class VRHandLabEngine implements SceneControlApi {
       }
     } else {
       this.controls?.update();
+      if (this.pointerHoverDirty && !this.grabbed) {
+        this.pointerHoverDirty = false;
+        this.ray.setFromCamera(this.ndc, this.camera);
+        const hits = this.ray.intersectObjects(this.spawnables, false);
+        this.setHover(hits.length > 0 ? (hits[0].object as THREE.Mesh) : null);
+      }
     }
     this.cursor.position.copy(this.cursorPos);
     this.cursor.quaternion.copy(this.camera.getWorldQuaternion(this._q1));
@@ -1114,8 +1161,9 @@ export class VRHandLabEngine implements SceneControlApi {
       (e.clientX / window.innerWidth) * 2 - 1,
       -(e.clientY / window.innerHeight) * 2 + 1,
     );
-    this.ray.setFromCamera(this.ndc, this.camera);
     if (this.grabbed) {
+      this.pointerHoverDirty = false;
+      this.ray.setFromCamera(this.ndc, this.camera);
       const t = -this.ray.ray.origin.z / (this.ray.ray.direction.z || -1);
       this._v1.copy(this.ray.ray.origin).addScaledVector(this.ray.ray.direction, Math.min(Math.max(t, 1), 8));
       const [x, y, z] = clampTarget([this._v1.x, this._v1.y, this._v1.z]);
@@ -1123,14 +1171,14 @@ export class VRHandLabEngine implements SceneControlApi {
       this.grabbed.position.copy(this.cursorPos).add(this.grabOffset);
       this.renderer.shadowMap.needsUpdate = true;
     } else {
-      const hits = this.ray.intersectObjects(this.spawnables, false);
-      this.setHover(hits.length > 0 ? (hits[0].object as THREE.Mesh) : null);
+      this.pointerHoverDirty = true;
     }
   };
 
   private onPointerDown = (e: PointerEvent): void => {
     if (this.presenting) return;
     if ((e.target as HTMLElement) !== this.opts.canvas) return;
+    this.pointerHoverDirty = false;
     this.ndc.set(
       (e.clientX / window.innerWidth) * 2 - 1,
       -(e.clientY / window.innerHeight) * 2 + 1,

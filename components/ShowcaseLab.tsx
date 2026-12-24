@@ -95,6 +95,8 @@ const DEFAULT_STUDIO: StudioState = {
   clipPos: 0,
 };
 
+const EMPTY_SCENE_OBJECTS: SceneObjectSummary[] = [];
+
 function sliderTrackStyle(value: number, min: number, max: number): CSSProperties {
   const pct = max > min ? Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100)) : 0;
   return { "--pct": `${pct.toFixed(1)}%` } as CSSProperties;
@@ -119,6 +121,8 @@ function UnifiedLab() {
   const [studioState, setStudioState] = useState<StudioState>(DEFAULT_STUDIO);
   const [shortcutsOn, setShortcutsOn] = useState(() => loadShortcutsEnabled());
   const [drawer, setDrawer] = useState<DrawerId | null>(null);
+  const drawerRef = useRef<DrawerId | null>(drawer);
+  drawerRef.current = drawer;
   // line-drawer chip states for the chain math label variants
   const [angleSumChip, setAngleSumChip] = useState(false);
   const [pythagChip, setPythagChip] = useState(false);
@@ -136,6 +140,8 @@ function UnifiedLab() {
   const [lessons, setLessons] = useState<Lesson[]>(LESSONS);
   const lessonsRef = useRef<Lesson[]>(LESSONS);
   const [lessonId, setLessonId] = useState<string | null>(null);
+  const lessonIdRef = useRef<string | null>(lessonId);
+  lessonIdRef.current = lessonId;
   const [lessonStep, setLessonStep] = useState(0);
   const [progressMap, setProgressMap] = useState<Record<string, Progress>>({});
   const lessonFileRef = useRef<HTMLInputElement>(null);
@@ -234,7 +240,11 @@ function UnifiedLab() {
         engineRef.current = null;
         setFatal(msg);
       },
-      onScene: (): void => { sceneSync(); },
+      onScene: (): void => {
+        if (lessonIdRef.current || drawerRef.current === "controls") {
+          sceneSync();
+        }
+      },
       // Worker-backed MediaPipe: inference off the main thread. The engines
       // fall back to inline detection when the worker path is unavailable.
       trackerFactory: () => createWorkerTracker(),
@@ -286,14 +296,24 @@ function UnifiedLab() {
   }, []);
 
   // Sync lifted Studio inspection state to both WebGL and Rust/WASM 3D engines.
+  // Split per field so dragging the slice slider only calls setClip while
+  // unrelated setters stay idle, and engineRev still pushes all values to new
+  // engine instances after initialization or fallback switching.
   useEffect(() => {
-    const eng = engineRef.current;
-    if (!eng) return;
-    eng.setWireframe?.(studioState.wireframe);
-    eng.setMaterialMode?.(studioState.matMode);
-    eng.setDetail?.(studioState.detail);
-    eng.setClip?.(studioState.clipAxis, studioState.clipPos);
-  }, [studioState, engineRev]);
+    engineRef.current?.setWireframe?.(studioState.wireframe);
+  }, [studioState.wireframe, engineRev]);
+
+  useEffect(() => {
+    engineRef.current?.setMaterialMode?.(studioState.matMode);
+  }, [studioState.matMode, engineRev]);
+
+  useEffect(() => {
+    engineRef.current?.setDetail?.(studioState.detail);
+  }, [studioState.detail, engineRev]);
+
+  useEffect(() => {
+    engineRef.current?.setClip?.(studioState.clipAxis, studioState.clipPos);
+  }, [studioState.clipAxis, studioState.clipPos, engineRev]);
 
   // Sync single-key shortcut preference with persisted storage and active engine.
   useEffect(() => {
@@ -382,6 +402,10 @@ function UnifiedLab() {
       queueMicrotask(() => mathTriggerRef.current?.focus());
     }
   }, []);
+
+  const handleCloseMath = useCallback(() => {
+    closeMath(true);
+  }, [closeMath]);
 
   const toggleDrawer = useCallback((id: DrawerId) => {
     setDrawer((cur) => {
@@ -499,11 +523,13 @@ function UnifiedLab() {
 
   // ---- lessons: live scene snapshot + step flow handlers ----
   const engineSnap = useMemo<SceneSnap | undefined>(() => {
+    void sceneTick;
+    void engineRev;
+    if (!lessonId) return undefined;
     const eng = engineRef.current;
     if (!eng) return undefined;
     return eng.exportCheckSnap({ ...quizRef.current });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sceneTick, engineRev]);
+  }, [lessonId, sceneTick, engineRev]);
 
   // Lessons the panel sees: templated lessons are instantiated with the
   // browser's persisted roll; plain lessons pass through unchanged.
@@ -727,11 +753,43 @@ function UnifiedLab() {
 
   const drawerClass = "sc-drawer" + (previewOpen ? " sc-drawer--compact" : "");
 
+  const controlsOpen = drawer === "controls";
   const sceneObjects: SceneObjectSummary[] = useMemo(() => {
     void sceneTick;
-    if (engineRev === 0) return [];
-    return engineRef.current?.getSceneObjects() ?? [];
-  }, [engineRev, sceneTick]);
+    if (!controlsOpen || engineRev === 0) return EMPTY_SCENE_OBJECTS;
+    return engineRef.current?.getSceneObjects() ?? EMPTY_SCENE_OBJECTS;
+  }, [controlsOpen, engineRev, sceneTick]);
+
+  const handleSelectObject = useCallback((idx: number | null) => {
+    engineRef.current?.selectObjectByIndex(idx);
+  }, []);
+  const handleCycleSelection = useCallback((d: number) => {
+    engineRef.current?.cycleSelection(d);
+  }, []);
+  const handleNudge = useCallback((dx: number, dy: number, dz: number) => {
+    engineRef.current?.nudgeSelectedOrCursor(dx, dy, dz);
+  }, []);
+  const handleDeleteSelected = useCallback(() => {
+    engineRef.current?.deleteSelected();
+  }, []);
+  const handlePlaceShape = useCallback(() => {
+    engineRef.current?.placeCurrentShape();
+  }, []);
+  const handleDropLinePoint = useCallback(() => {
+    engineRef.current?.dropLinePointAtCursor();
+  }, []);
+  const handleFinishLine = useCallback(() => {
+    engineRef.current?.finishLine();
+  }, []);
+  const handleOrbit = useCallback((da: number, dp: number) => {
+    engineRef.current?.orbitCameraBy(da, dp);
+  }, []);
+  const handleZoom = useCallback((d: number) => {
+    engineRef.current?.zoomCameraBy(d);
+  }, []);
+  const handleResetView = useCallback(() => {
+    engineRef.current?.resetCameraView();
+  }, []);
 
   if (fatal) {
     return (
@@ -903,16 +961,16 @@ function UnifiedLab() {
                 objects={sceneObjects}
                 lineMode={ui.lineMode}
                 shapeLabel={shapeLabel}
-                onSelectObject={(idx) => engineRef.current?.selectObjectByIndex(idx)}
-                onCycleSelection={(d) => engineRef.current?.cycleSelection(d)}
-                onNudge={(dx, dy, dz) => engineRef.current?.nudgeSelectedOrCursor(dx, dy, dz)}
-                onDeleteSelected={() => { engineRef.current?.deleteSelected(); }}
-                onPlaceShape={() => engineRef.current?.placeCurrentShape()}
-                onDropLinePoint={() => engineRef.current?.dropLinePointAtCursor()}
-                onFinishLine={() => engineRef.current?.finishLine()}
-                onOrbit={(da, dp) => engineRef.current?.orbitCameraBy(da, dp)}
-                onZoom={(d) => engineRef.current?.zoomCameraBy(d)}
-                onResetView={() => engineRef.current?.resetCameraView()}
+                onSelectObject={handleSelectObject}
+                onCycleSelection={handleCycleSelection}
+                onNudge={handleNudge}
+                onDeleteSelected={handleDeleteSelected}
+                onPlaceShape={handlePlaceShape}
+                onDropLinePoint={handleDropLinePoint}
+                onFinishLine={handleFinishLine}
+                onOrbit={handleOrbit}
+                onZoom={handleZoom}
+                onResetView={handleResetView}
               />
             </DrawerPanel>
           )}
@@ -1139,8 +1197,8 @@ function UnifiedLab() {
                 active={lessonId}
                 stepIdx={lessonStep}
                 onSelect={selectLesson}
-                onNext={(n) => setLessonStep(n)}
-                onBack={(n) => setLessonStep(n)}
+                onNext={setLessonStep}
+                onBack={setLessonStep}
                 progress={lessonId ? progressMap[lessonId] : undefined}
                 onQuizAnswer={handleQuizAnswer}
                 onNumericAnswer={handleNumericAnswer}
@@ -1184,7 +1242,7 @@ function UnifiedLab() {
               shape={ui.shape}
               dims={dims}
               onReset={resetDims}
-              onClose={() => closeMath(true)}
+              onClose={handleCloseMath}
               autoFocus={mathAutoFocus}
               studio={studio}
               is2D={is2D}

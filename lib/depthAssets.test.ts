@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import {
   DA_V2_MODEL_ID,
   DEPTH_ENV_OVERRIDES,
+  DEPTH_LOCAL_MODEL_GZ_PATH,
   DEPTH_LOCAL_MODEL_PATH,
 } from "./depth/monocular";
 import { pickDepthDtype } from "./caps";
@@ -116,5 +118,51 @@ describe("vendored Depth Anything V2 weights", () => {
     expect(rule, "missing /models/:path* rule").toBeDefined();
     const cache = rule!.headers.find((h) => h.key === "Cache-Control");
     expect(cache?.value).toBe("public, max-age=31536000, immutable");
+  });
+
+  it("serves /models/gz with Content-Encoding: gzip and immutable caching", async () => {
+    const rules = (await nextConfig.headers?.()) as {
+      source: string;
+      headers: { key: string; value: string }[];
+    }[];
+    const rule = rules.find((r) => r.source === "/models/gz/:path*");
+    expect(rule, "missing /models/gz/:path* rule").toBeDefined();
+    const enc = rule!.headers.find((h) => h.key === "Content-Encoding");
+    expect(enc?.value).toBe("gzip");
+    const cache = rule!.headers.find((h) => h.key === "Cache-Control");
+    expect(cache?.value).toBe("public, max-age=31536000, immutable");
+  });
+
+  it("precompressed depth weights and configs decode to the exact vendored bytes", () => {
+    const gzRepoDir = join(
+      publicDir,
+      DEPTH_LOCAL_MODEL_GZ_PATH.replace(/^\/|\/$/g, ""),
+      ...DA_V2_MODEL_ID.split("/"),
+    );
+    const sha = (buf: Buffer): string =>
+      createHash("sha256").update(buf).digest("hex");
+
+    for (const [name, { file }] of Object.entries(VENDORED)) {
+      const gzAbs = join(gzRepoDir, file);
+      if (!existsSync(gzAbs)) continue; // not generated yet (prebuild not run)
+      const gz = readFileSync(gzAbs);
+      const raw = readFileSync(join(REPO_DIR, file));
+      expect(gz.byteLength, `${name} gz should be smaller than raw`).toBeLessThan(
+        raw.byteLength,
+      );
+      expect(sha(gunzipSync(gz))).toBe(sha(raw));
+    }
+
+    for (const file of [
+      "config.json",
+      "preprocessor_config.json",
+      "quantize_config.json",
+    ]) {
+      const gzAbs = join(gzRepoDir, file);
+      if (!existsSync(gzAbs)) continue;
+      const gz = readFileSync(gzAbs);
+      const raw = readFileSync(join(REPO_DIR, file));
+      expect(sha(gunzipSync(gz))).toBe(sha(raw));
+    }
   });
 });

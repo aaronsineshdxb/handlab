@@ -41,11 +41,34 @@ const TARGETS = [
   ["models/hand_landmarker.task", "models/gz/hand_landmarker.task"],
   ["wasm/handlab_sw3d.wasm", "wasm/gz/handlab_sw3d.wasm"],
   // The ONNX Runtime wasm: 25MB raw -> ~6MB gzipped. ORT fetches it through
-  // the wasmPaths override in workers/depth.worker.ts; the browser decodes
+  // the wasmPaths override in lib/depth/runtime.ts; the browser decodes
   // the gzip transparently, so ORT still receives the raw binary.
   [
     "ort/ort-wasm-simd-threaded.asyncify.wasm",
     "ort/gz/ort-wasm-simd-threaded.asyncify.wasm",
+  ],
+  // Depth Anything V2 weights + JSON configs. next.config.ts serves
+  // /models/gz/* with Content-Encoding: gzip and immutable caching;
+  // loadDepthEstimator probes for these siblings and falls back to /models/.
+  [
+    "models/onnx-community/depth-anything-v2-small/config.json",
+    "models/gz/onnx-community/depth-anything-v2-small/config.json",
+  ],
+  [
+    "models/onnx-community/depth-anything-v2-small/preprocessor_config.json",
+    "models/gz/onnx-community/depth-anything-v2-small/preprocessor_config.json",
+  ],
+  [
+    "models/onnx-community/depth-anything-v2-small/quantize_config.json",
+    "models/gz/onnx-community/depth-anything-v2-small/quantize_config.json",
+  ],
+  [
+    "models/onnx-community/depth-anything-v2-small/onnx/model_quantized.onnx",
+    "models/gz/onnx-community/depth-anything-v2-small/onnx/model_quantized.onnx",
+  ],
+  [
+    "models/onnx-community/depth-anything-v2-small/onnx/model_fp16.onnx",
+    "models/gz/onnx-community/depth-anything-v2-small/onnx/model_fp16.onnx",
   ],
 ];
 

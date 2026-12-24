@@ -2,6 +2,10 @@ import type { DepthDtype } from "../caps";
 import {
   DA_V2_MODEL_ID,
   DEPTH_ENV_OVERRIDES,
+  DEPTH_LOCAL_MODEL_GZ_PATH,
+  DEPTH_LOCAL_MODEL_PATH,
+  DEPTH_MODEL_GZ_PROBE_URL,
+  ORT_WASM_GZ_PATHS,
   ORT_WASM_PATHS,
   supportsWasmSimd,
 } from "./config";
@@ -47,13 +51,19 @@ export type DepthWorkerOutMsg =
   | DepthWorkerInferErrorMsg
   | DepthWorkerMapMsg;
 
+export interface DepthWorkerInitInMsg {
+  type: "init";
+  webgpu: boolean;
+  dtype: DepthDtype;
+}
+
 export interface DepthWorkerInferInMsg {
   type: "infer";
   bitmap: ImageBitmap;
 }
 
 /** Messages posted from the main thread to workers/depth.worker.ts. */
-export type DepthWorkerInMsg = { type: "init" } | DepthWorkerInferInMsg;
+export type DepthWorkerInMsg = DepthWorkerInitInMsg | DepthWorkerInferInMsg;
 
 export async function hasWebGPU(): Promise<boolean> {
   if (typeof navigator === "undefined") return false;
@@ -68,10 +78,46 @@ export async function hasWebGPU(): Promise<boolean> {
   }
 }
 
+/**
+ * Prefer the precompressed ONNX Runtime (26.9MB -> ~6.6MB over the wire).
+ *
+ * next.config.ts serves /ort/gz/* with Content-Encoding: gzip, so the
+ * browser decodes it transparently and ORT still receives the raw binary.
+ * Falls back to the plain runtime if scripts/compress-assets.mjs has not run.
+ */
+export async function resolveOrtWasmPaths(
+  fetchImpl: typeof fetch = fetch,
+): Promise<typeof ORT_WASM_PATHS> {
+  try {
+    const res = await fetchImpl(ORT_WASM_GZ_PATHS.wasm, { method: "HEAD" });
+    if (res.ok) return ORT_WASM_GZ_PATHS;
+  } catch {
+    /* fall through to the plain runtime */
+  }
+  return ORT_WASM_PATHS;
+}
+
+/**
+ * Prefer precompressed Depth Anything V2 model assets under /models/gz/.
+ * Falls back to /models/ when generated gzip siblings are absent.
+ */
+export async function resolveDepthModelPath(
+  fetchImpl: typeof fetch = fetch,
+): Promise<string> {
+  try {
+    const res = await fetchImpl(DEPTH_MODEL_GZ_PROBE_URL, { method: "HEAD" });
+    if (res.ok) return DEPTH_LOCAL_MODEL_GZ_PATH;
+  } catch {
+    /* fall through to the plain model tree */
+  }
+  return DEPTH_LOCAL_MODEL_PATH;
+}
+
 export interface LoadDepthEstimatorOptions {
   webgpu: boolean;
   dtype: DepthDtype;
-  wasmPaths: typeof ORT_WASM_PATHS;
+  wasmPaths?: typeof ORT_WASM_PATHS;
+  fetchImpl?: typeof fetch;
   onFallbackToWasm?: () => void;
 }
 
@@ -84,12 +130,18 @@ export interface LoadedDepthEstimator {
 export async function loadDepthEstimator(
   opts: LoadDepthEstimatorOptions,
 ): Promise<LoadedDepthEstimator> {
-  const { pipeline, env } = await import("@huggingface/transformers");
+  const [{ pipeline, env }, wasmPaths, localModelPath] = await Promise.all([
+    import("@huggingface/transformers"),
+    opts.wasmPaths
+      ? Promise.resolve(opts.wasmPaths)
+      : resolveOrtWasmPaths(opts.fetchImpl),
+    resolveDepthModelPath(opts.fetchImpl),
+  ]);
   if (env.backends?.onnx?.wasm) {
-    env.backends.onnx.wasm.wasmPaths = opts.wasmPaths;
+    env.backends.onnx.wasm.wasmPaths = wasmPaths;
     env.backends.onnx.wasm.numThreads = 1;
   }
-  Object.assign(env, DEPTH_ENV_OVERRIDES);
+  Object.assign(env, DEPTH_ENV_OVERRIDES, { localModelPath });
 
   const load = (device: DepthDevice, dtype: DepthDtype) =>
     pipeline("depth-estimation", DA_V2_MODEL_ID, {

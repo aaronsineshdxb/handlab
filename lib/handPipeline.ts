@@ -81,6 +81,8 @@ export interface HandCameraPipelineOpts {
   onHandLost: () => void;
   /** Optional post-live hook (used by WebGL engine for visibilitychange + Depth AI). */
   onCamLive?: () => void;
+  /** Optional camera-lost hook (used by WebGL engine to stop Depth AI). */
+  onCamLost?: () => void;
   /** Optional test/dependency overrides (production defaults used when omitted). */
   acquireCameraFn?: typeof acquireCamera;
   gzAssetsAvailableFn?: typeof gzAssetsAvailable;
@@ -369,6 +371,7 @@ export class HandCameraPipeline {
     this.releaseResources();
     this._camLive = false;
     this.opts.onHandLost();
+    this.opts.onCamLost?.();
     this.opts.setHudText("t-model", "camera unavailable — mouse fallback");
     this.opts.emitCam("idle");
   }

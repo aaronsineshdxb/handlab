@@ -2,7 +2,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { joinSession, hostSession, recordProgress, teacherState } from "./store";
+import { joinSession, hostSession, loadSession, recordProgress } from "./store";
 import { MAX_HINTS, MAX_PROGRESS_STEP } from "./types";
 import { MAX_SMALL_BODY_BYTES, readSmallBody } from "./http";
 
@@ -37,9 +37,9 @@ describe("progress uploads are stored bounded", () => {
       junk: "x".repeat(1000),
     });
     expect(posted.ok).toBe(true);
-    const state = await teacherState(hosted.code, hosted.token);
-    if (!state.ok) return unreachable();
-    const entry = state.state.students[0]!.progress["class-lesson"]!;
+    const session = await loadSession(hosted.code);
+    if (!session) return unreachable();
+    const entry = session.students["abcd1234abcd"]!.progress["class-lesson"]!;
     expect(entry).toEqual({
       lessonId: "class-lesson",
       stepIdx: MAX_PROGRESS_STEP,
@@ -63,9 +63,9 @@ describe("progress uploads are stored bounded", () => {
         })
       ).ok,
     ).toBe(true);
-    const after = await teacherState(hosted.code, hosted.token);
-    if (!after.ok) return unreachable();
-    expect(after.state.students[0]!.progress["class-lesson"]!.hintsUsed).toBe(MAX_HINTS);
+    const after = await loadSession(hosted.code);
+    if (!after) return unreachable();
+    expect(after.students["abcd1234abcd"]!.progress["class-lesson"]!.hintsUsed).toBe(MAX_HINTS);
   });
 });
 
