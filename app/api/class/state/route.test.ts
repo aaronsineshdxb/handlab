@@ -54,7 +54,7 @@ function makeReq(code: string, headers: Record<string, string> = {}): Request {
 
 describe("GET /api/class/state ETag and 304 handling", () => {
   it("returns 200 with ETag and Cache-Control, then 304 with 0 bytes on matching If-None-Match", async () => {
-    const hosted = hostSession(minimalLesson);
+    const hosted = await hostSession(minimalLesson);
     if ("error" in hosted) throw new Error(hosted.error);
 
     const res1 = await GET(
@@ -82,7 +82,7 @@ describe("GET /api/class/state ETag and 304 handling", () => {
   });
 
   it("returns 200 with a new ETag after joinSession, recordProgress, and closeSession", async () => {
-    const hosted = hostSession(minimalLesson);
+    const hosted = await hostSession(minimalLesson);
     if ("error" in hosted) throw new Error(hosted.error);
 
     const res0 = await GET(
@@ -91,7 +91,7 @@ describe("GET /api/class/state ETag and 304 handling", () => {
     const etag0 = res0.headers.get("etag")!;
 
     // 1. joinSession invalidates ETag.
-    expect(joinSession(hosted.code, "abcd1234abcd", "Ada").ok).toBe(true);
+    expect((await joinSession(hosted.code, "abcd1234abcd", "Ada")).ok).toBe(true);
     const res1 = await GET(
       makeReq(hosted.code, {
         "x-host-token": hosted.token,
@@ -105,14 +105,16 @@ describe("GET /api/class/state ETag and 304 handling", () => {
 
     // 2. recordProgress invalidates ETag.
     expect(
-      recordProgress(hosted.code, "abcd1234abcd", {
-        lessonId: minimalLesson.id,
-        stepIdx: 1,
-        done: true,
-        score: 1,
-        updatedAt: Date.now(),
-        hintsUsed: 2,
-      }).ok,
+      (
+        await recordProgress(hosted.code, "abcd1234abcd", {
+          lessonId: minimalLesson.id,
+          stepIdx: 1,
+          done: true,
+          score: 1,
+          updatedAt: Date.now(),
+          hintsUsed: 2,
+        })
+      ).ok,
     ).toBe(true);
     const res2 = await GET(
       makeReq(hosted.code, {
@@ -127,7 +129,7 @@ describe("GET /api/class/state ETag and 304 handling", () => {
     expect(state2.students[0]!.progress[minimalLesson.id]?.stepIdx).toBe(1);
 
     // 3. closeSession invalidates ETag.
-    expect(closeSession(hosted.code, hosted.token).ok).toBe(true);
+    expect((await closeSession(hosted.code, hosted.token)).ok).toBe(true);
     const res3 = await GET(
       makeReq(hosted.code, {
         "x-host-token": hosted.token,
@@ -141,7 +143,7 @@ describe("GET /api/class/state ETag and 304 handling", () => {
   });
 
   it("validates x-host-token before evaluating If-None-Match so unauthenticated callers cannot probe ETags", async () => {
-    const hosted = hostSession(minimalLesson);
+    const hosted = await hostSession(minimalLesson);
     if ("error" in hosted) throw new Error(hosted.error);
 
     const validRes = await GET(
@@ -168,9 +170,9 @@ describe("GET /api/class/state ETag and 304 handling", () => {
   });
 
   it("cuts 60-student x 50-lesson payload from O(N*P) to O(N) and returns 0 bytes on unchanged polls", async () => {
-    const hosted = hostSession(minimalLesson);
+    const hosted = await hostSession(minimalLesson);
     if ("error" in hosted) throw new Error(hosted.error);
-    const session = loadSession(hosted.code)!;
+    const session = (await loadSession(hosted.code))!;
     const now = 1700000000000;
     for (let i = 0; i < MAX_STUDENTS; i++) {
       const id = `student${String(i).padStart(4, "0")}xxxx`;

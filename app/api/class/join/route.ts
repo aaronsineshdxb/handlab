@@ -14,7 +14,7 @@ export async function POST(req: Request): Promise<NextResponse> {
     );
   }
   const b = parsed.value;
-  const result = joinSession(b.code, b.studentId, b.name);
+  const result = await joinSession(b.code, b.studentId, b.name);
   if (!result.ok) {
     return NextResponse.json(
       { error: result.error },

@@ -189,7 +189,7 @@ export async function POST(req: Request): Promise<NextResponse> {
     }
     lesson = sanitized;
   }
-  const result = hostSession(lesson);
+  const result = await hostSession(lesson);
   if ("error" in result) {
     return NextResponse.json({ error: result.error }, { status: 500 });
   }
