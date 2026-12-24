@@ -73,9 +73,10 @@ function assetVersion(relPath: string): string {
 const skipNextChecks = process.env.CI_SKIP_NEXT_CHECKS === "1";
 
 const nextConfig: NextConfig = {
-  // CI runs `npm run lint` and `npm run typecheck` explicitly before
-  // `npm run build`, so allow CI to skip Next.js's duplicate passes via
-  // CI_SKIP_NEXT_CHECKS=1. Local and production builds keep both enabled.
+  // CI runs `npm run lint` before `npm run build` and `npm run typecheck`
+  // after it (so Next-generated route types are checked), allowing CI to skip
+  // Next.js's duplicate passes via CI_SKIP_NEXT_CHECKS=1. Local and production
+  // builds keep both enabled.
   eslint: {
     ignoreDuringBuilds: skipNextChecks,
   },

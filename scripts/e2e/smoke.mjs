@@ -6,8 +6,9 @@
  * three.js engine's tap-to-close and the touch layout.
  *
  * Prereqs:
- *   - a running server (production preferred):  PORT=3100 npm start
+ *   - a running server (production preferred):  HANDLAB_HOST_SECRET=... PORT=3100 npm start
  *   - playwright chromium installed:            npx playwright install chromium
+ *   - HANDLAB_HOST_SECRET set to the same value when running the smoke script
  *
  * Usage:
  *   node scripts/e2e/smoke.mjs [part] [--url http://127.0.0.1:3100] [--out <dir>]

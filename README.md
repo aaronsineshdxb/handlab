@@ -57,8 +57,7 @@ cargo test
 
 `npm install` activates Husky pre-commit hooks automatically, running
 `lint-staged` (Prettier + ESLint) on staged source files and `cargo fmt --check`
-
-- `cargo clippy -- -D warnings` whenever files under `rust/sw3d/` are staged.
+and `cargo clippy -- -D warnings` whenever files under `rust/sw3d/` are staged.
 
 ## Teaching mode
 
@@ -118,11 +117,14 @@ the code is the join capability, the host token (kept in the teacher browser)
 gates roster/close endpoints, and sessions expire after 12 h. On serverless
 hosts (e.g. Vercel) hosting reports that it needs a persistent machine;
 the rest of the app is unaffected.
-The host endpoint is the only unauthenticated write, so it is same-origin
-only (`Sec-Fetch-Site` / `Origin` check): a page the teacher visits cannot
-create classes behind their back. The host token travels in the
-`x-host-token` header rather than the query string, so it never lands in
-server access logs, browser history or the `Referer` header.
+Hosting requires a teacher host secret: set `HANDLAB_HOST_SECRET` on the server
+(required for multi-worker deployments so every worker shares the same secret) or
+copy the per-process startup secret printed in the server log when it is unset.
+The teacher desk sends it in the `x-host-secret` header, and the host endpoint is
+also same-origin only (`Sec-Fetch-Site` / `Origin` check) and rate-limited per
+client IP, so a page the teacher visits cannot create classes behind their back.
+The host token travels in the `x-host-token` header rather than the query string,
+so it never lands in server access logs, browser history or the `Referer` header.
 
 ## Structure
 

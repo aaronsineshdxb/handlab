@@ -165,7 +165,9 @@ describe(".github/workflows/release.yml", () => {
     expect(workflowText).toContain(
       "release-artifacts-${{ github.run_id }}-${{ github.run_attempt }}",
     );
-    expect(workflowText).toContain("actions/attest-build-provenance@v2");
+    expect(workflowText).toMatch(
+      /actions\/attest-build-provenance@[0-9a-f]{40}/,
+    );
     expect(workflowText).toContain("gh release create");
     expect(workflowText).toContain("--generate-notes");
   });

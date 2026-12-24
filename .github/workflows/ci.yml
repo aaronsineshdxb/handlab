@@ -33,13 +33,11 @@ jobs:
 
       - run: npm run lint
 
-      - run: npm run typecheck
-
       - name: Cache Next.js build cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .next/cache
-          key: ${{ runner.os }}-nextjs-${{ hashFiles('package-lock.json') }}-${{ hashFiles('app/**', 'components/**', 'lib/**', 'workers/**', 'next.config.ts', 'tokens.css') }}
+          key: ${{ runner.os }}-nextjs-${{ hashFiles('package-lock.json') }}-${{ hashFiles('app/**', 'components/**', 'lib/**', 'workers/**', 'next.config.ts', 'tokens.css', 'public/wasm/handlab_sw3d.wasm') }}
           restore-keys: |
             ${{ runner.os }}-nextjs-${{ hashFiles('package-lock.json') }}-
 
@@ -69,12 +67,16 @@ jobs:
       # Build before tests: lib/perf-budget.test.ts only asserts when a
       # .next/app-build-manifest.json exists, so building first makes the
       # bundle-budget checks run for real instead of silently skipping.
-      # CI_SKIP_NEXT_CHECKS relies on `npm run lint` and `npm run typecheck`
-      # running above; remove it if either step is ever removed.
+      # CI_SKIP_NEXT_CHECKS relies on `npm run lint` above and `npm run
+      # typecheck` below; keep both steps if either check is changed.
       - run: npm run build
         env:
           NODE_ENV: production
           CI_SKIP_NEXT_CHECKS: "1"
+
+      # Run after build so Next-generated route types in .next/types are
+      # included in the TypeScript check.
+      - run: npm run typecheck
 
       - run: npm test
 
@@ -87,7 +89,7 @@ jobs:
 
       # Pinned to match rust/sw3d/rust-toolchain.toml so the release WASM bytes
       # stay reproducible across developer machines and CI.
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: 1.99.1
           targets: wasm32-unknown-unknown
@@ -104,11 +106,11 @@ jobs:
 
       - name: Run Rust unit tests
         working-directory: rust/sw3d
-        run: cargo test
+        run: cargo test --locked
 
       - name: Build release WASM binary
         working-directory: rust/sw3d
-        run: cargo build --target wasm32-unknown-unknown --release
+        run: cargo build --locked --target wasm32-unknown-unknown --release
 
       # Compare raw cargo release output without wasm-opt so parity matches
       # scripts/build-wasm.sh when binaryen is not installed.
@@ -119,7 +121,11 @@ jobs:
           if ! cmp -s "$BUILT" "$COMMITTED"; then
             echo "::error::Committed $COMMITTED does not match a fresh release build of rust/sw3d."
             echo "Built SHA-256:     $(sha256sum "$BUILT" | awk '{print $1}')"
-            echo "Committed SHA-256: $(sha256sum "$COMMITTED" 2>/dev/null | awk '{print $1}' || echo 'missing')"
+            if [ -f "$COMMITTED" ]; then
+              echo "Committed SHA-256: $(sha256sum "$COMMITTED" | awk '{print $1}')"
+            else
+              echo "Committed SHA-256: missing"
+            fi
             echo "Run 'npm run build:wasm' locally (without wasm-opt) and commit the updated $COMMITTED."
             exit 1
           fi
