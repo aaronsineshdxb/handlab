@@ -1652,6 +1652,7 @@ export class HandLabEngine {
 
   /** Wireframe overlay for every placed solid (Studio). */
   setWireframe(on: boolean): void {
+    if (on === this.wireframe) return;
     this.wireframe = on;
     this.matCache.forEach((m) => {
       m.wireframe = on;
@@ -1660,6 +1661,7 @@ export class HandLabEngine {
 
   /** Lighting/material voice for placed solids (Studio). */
   setMaterialMode(mode: StudioMaterial): void {
+    if (mode === this.matMode) return;
     this.matMode = mode;
     this.matCache.forEach((m) => this.applyStudioProps(m));
   }

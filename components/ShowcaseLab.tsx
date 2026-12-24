@@ -286,14 +286,24 @@ function UnifiedLab() {
   }, []);
 
   // Sync lifted Studio inspection state to both WebGL and Rust/WASM 3D engines.
+  // Split per field so dragging the slice slider only calls setClip while
+  // unrelated setters stay idle, and engineRev still pushes all values to new
+  // engine instances after initialization or fallback switching.
   useEffect(() => {
-    const eng = engineRef.current;
-    if (!eng) return;
-    eng.setWireframe?.(studioState.wireframe);
-    eng.setMaterialMode?.(studioState.matMode);
-    eng.setDetail?.(studioState.detail);
-    eng.setClip?.(studioState.clipAxis, studioState.clipPos);
-  }, [studioState, engineRev]);
+    engineRef.current?.setWireframe?.(studioState.wireframe);
+  }, [studioState.wireframe, engineRev]);
+
+  useEffect(() => {
+    engineRef.current?.setMaterialMode?.(studioState.matMode);
+  }, [studioState.matMode, engineRev]);
+
+  useEffect(() => {
+    engineRef.current?.setDetail?.(studioState.detail);
+  }, [studioState.detail, engineRev]);
+
+  useEffect(() => {
+    engineRef.current?.setClip?.(studioState.clipAxis, studioState.clipPos);
+  }, [studioState.clipAxis, studioState.clipPos, engineRev]);
 
   // Sync single-key shortcut preference with persisted storage and active engine.
   useEffect(() => {
