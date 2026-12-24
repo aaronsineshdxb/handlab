@@ -7,7 +7,10 @@ export interface IconProps extends SVGProps<SVGSVGElement> {
   size?: number;
 }
 
-const base = (size: number, props: SVGProps<SVGSVGElement>): SVGProps<SVGSVGElement> => ({
+const base = (
+  size: number,
+  props: SVGProps<SVGSVGElement>,
+): SVGProps<SVGSVGElement> => ({
   width: size,
   height: size,
   viewBox: "0 0 20 20",

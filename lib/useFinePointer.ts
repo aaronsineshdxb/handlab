@@ -11,7 +11,10 @@ import { useEffect, useState } from "react";
 let mql: MediaQueryList | null = null;
 
 function probe(): MediaQueryList | null {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+  if (
+    typeof window === "undefined" ||
+    typeof window.matchMedia !== "function"
+  ) {
     return null;
   }
   if (!mql) {

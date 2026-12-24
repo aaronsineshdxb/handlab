@@ -9,7 +9,11 @@
 import type { HandLandmarker } from "@mediapipe/tasks-vision";
 import { MODEL_URL } from "./handAssets";
 
-export function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+export function withTimeout<T>(
+  p: Promise<T>,
+  ms: number,
+  what: string,
+): Promise<T> {
   let t: ReturnType<typeof setTimeout> | undefined;
   const limit = new Promise<never>(
     (_, rej) =>

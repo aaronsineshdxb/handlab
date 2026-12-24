@@ -42,5 +42,7 @@ for (const [route, files] of Object.entries(pages)) {
 
 const entries = Object.entries(report).sort((a, b) => b[1].gz - a[1].gz);
 if (entries.length) {
-  console.log(`\nworst route: ${entries[0][0]} at ${kb(entries[0][1].gz)} gzip`);
+  console.log(
+    `\nworst route: ${entries[0][0]} at ${kb(entries[0][1].gz)} gzip`,
+  );
 }

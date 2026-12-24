@@ -5,18 +5,19 @@ import { usePathname } from "next/navigation";
 import { memo } from "react";
 import type { SubjectDomain } from "../lib/lessons/types";
 
-const DOMAINS: { id: SubjectDomain; href: string; code: string; label: string }[] = [
+const DOMAINS: {
+  id: SubjectDomain;
+  href: string;
+  code: string;
+  label: string;
+}[] = [
   { id: "geometry", href: "/", code: "GEO", label: "Geometry" },
   // TEMPORARY: physics + chemistry disabled — uncomment to re-enable.
   // { id: "physics", href: "/physics", code: "PHY", label: "Physics" },
   // { id: "chemistry", href: "/chemistry", code: "CHE", label: "Chemistry" },
 ];
 
-function DomainSwitcher({
-  active,
-}: {
-  active?: SubjectDomain;
-}) {
+function DomainSwitcher({ active }: { active?: SubjectDomain }) {
   const pathname = usePathname();
   const resolved: SubjectDomain =
     active ??

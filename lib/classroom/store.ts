@@ -7,7 +7,12 @@ import {
   unlink,
   writeFile,
 } from "node:fs/promises";
-import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import {
+  createHash,
+  randomInt,
+  randomUUID,
+  timingSafeEqual,
+} from "node:crypto";
 import { join } from "node:path";
 import { CODE_ALPHABET, CODE_LENGTH } from "./constants";
 import type { Lesson } from "../lessons/types";
@@ -86,7 +91,8 @@ async function fileExists(path: string): Promise<boolean> {
 // No 0/O/1/I/L/5/S — codes stay unambiguous read aloud on a projector.
 export function classDir(): string {
   return (
-    process.env.HANDLAB_CLASSROOM_DIR ?? join(process.cwd(), ".handlab-classroom")
+    process.env.HANDLAB_CLASSROOM_DIR ??
+    join(process.cwd(), ".handlab-classroom")
   );
 }
 
@@ -100,10 +106,16 @@ function lessonPath(code: string): string {
 
 /** Uniformly random unambiguous class code; collisions retried by the
  *  caller. The alphabet (no 0/O/1/I/L/5/S) keeps codes readable aloud. */
-export function newCode(rng: () => number = Math.random): string {
+export function newCode(rng?: () => number): string {
   let code = "";
   for (let i = 0; i < CODE_LENGTH; i++) {
-    code += CODE_ALPHABET[Math.floor(rng() * CODE_ALPHABET.length)];
+    const idx = rng
+      ? Math.min(
+          CODE_ALPHABET.length - 1,
+          Math.max(0, Math.floor(rng() * CODE_ALPHABET.length)),
+        )
+      : randomInt(0, CODE_ALPHABET.length);
+    code += CODE_ALPHABET[idx];
   }
   return code;
 }
@@ -138,7 +150,11 @@ function isStudentId(value: unknown): value is string {
  * disappears. defineProperty writes a plain own data property, so the key is
  * stored exactly as given.
  */
-function setOwn(map: Record<string, unknown>, key: string, value: unknown): void {
+function setOwn(
+  map: Record<string, unknown>,
+  key: string,
+  value: unknown,
+): void {
   Object.defineProperty(map, key, {
     value,
     enumerable: true,
@@ -257,7 +273,9 @@ function getLessonMeta(session: ClassSession): ClassLessonMeta | null {
   return null;
 }
 
-async function resolveSessionLesson(session: ClassSession): Promise<Lesson | null> {
+async function resolveSessionLesson(
+  session: ClassSession,
+): Promise<Lesson | null> {
   if (session.lessonMeta === null) return null;
   const fromFile = await loadLesson(session.code);
   if (fromFile) return fromFile;
@@ -283,16 +301,36 @@ export async function deleteSession(code: unknown): Promise<boolean> {
   });
 }
 
+async function unlinkIgnoringEnoent(path: string): Promise<boolean> {
+  try {
+    await unlink(path);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException | null)?.code === "ENOENT";
+  }
+}
+
+interface ClosedSessionFile {
+  sessionPath: string;
+  lessonPath: string;
+  createdAt: number;
+}
+
 /**
- * Opportunistic TTL sweep; called before hosting a new class.
+ * Opportunistic TTL sweep and disk-cap enforcement; called before hosting a
+ * new class.
  *
- * Returns how many session files count against the host cap. Closed classes
- * keep their records for the teacher and do not count — otherwise a handful
- * of finished classes would lock the teacher out of hosting for the whole
- * TTL. Everything else still counts: a live class occupies the disk, and so
- * does a file that is not a valid session (junk or a torn write).
+ * Returns how many non-evictable session files count against the host cap
+ * (live sessions plus invalid or unreadable `.json` files). Closed classes do
+ * not lock the teacher out of hosting, but total session files on disk are
+ * still capped at `MAX_SESSIONS`: when `occupying < MAX_SESSIONS` and
+ * `occupying + closedSessions.length` exceeds the target ceiling, the oldest
+ * closed sessions (by `createdAt` ascending) are evicted first.
  */
-export async function pruneExpired(now: number = Date.now()): Promise<number> {
+export async function pruneExpired(
+  now: number = Date.now(),
+  options: { reserveSlot?: boolean } = {},
+): Promise<number> {
   let dir: string;
   try {
     dir = classDir();
@@ -309,20 +347,31 @@ export async function pruneExpired(now: number = Date.now()): Promise<number> {
     (entry) => entry.endsWith(".json") && !entry.endsWith(LESSON_FILE_SUFFIX),
   );
   let occupying = 0;
+  const closedSessions: ClosedSessionFile[] = [];
   let cursor = 0;
   const worker = async (): Promise<void> => {
     while (cursor < jsonFiles.length) {
       const entry = jsonFiles[cursor++]!;
-      const fullPath = join(dir, entry);
+      const filePath = join(dir, entry);
+      const code = entry.slice(0, -".json".length);
+      const siblingLessonPath = join(dir, `${code}${LESSON_FILE_SUFFIX}`);
       try {
-        const raw = await readFile(fullPath, "utf8");
+        const raw = await readFile(filePath, "utf8");
         const parsed: unknown = JSON.parse(raw);
         if (isSession(parsed)) {
           if (now - parsed.createdAt > CLASS_TTL_MS) {
-            await unlink(fullPath);
-            const code = entry.slice(0, -".json".length);
-            await unlinkIfExists(join(dir, `${code}${LESSON_FILE_SUFFIX}`));
-          } else if (!parsed.closed) {
+            if (await unlinkIgnoringEnoent(filePath)) {
+              await unlinkIfExists(siblingLessonPath);
+            } else {
+              occupying++;
+            }
+          } else if (parsed.closed) {
+            closedSessions.push({
+              sessionPath: filePath,
+              lessonPath: siblingLessonPath,
+              createdAt: parsed.createdAt,
+            });
+          } else {
             occupying++;
           }
           continue;
@@ -330,23 +379,46 @@ export async function pruneExpired(now: number = Date.now()): Promise<number> {
         // Not a valid session (junk or a torn write): it still occupies disk,
         // so it counts toward the cap.
         occupying++;
-      } catch {
-        /* unreadable file — leave it */
+      } catch (err) {
+        // If another request deleted the file concurrently, it no longer
+        // occupies disk. Otherwise (corrupt JSON, unreadable file), count it
+        // toward the cap so malformed files cannot bypass MAX_SESSIONS.
+        if ((err as NodeJS.ErrnoException | null)?.code !== "ENOENT") {
+          occupying++;
+        }
       }
     }
   };
   const workerCount = Math.min(PRUNE_CONCURRENCY, jsonFiles.length);
   await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  const maxTotal = options.reserveSlot ? MAX_SESSIONS - 1 : MAX_SESSIONS;
+  if (
+    occupying < MAX_SESSIONS &&
+    occupying + closedSessions.length > maxTotal
+  ) {
+    closedSessions.sort(
+      (a, b) =>
+        a.createdAt - b.createdAt || a.sessionPath.localeCompare(b.sessionPath),
+    );
+    let remainingClosed = closedSessions.length;
+    for (const closed of closedSessions) {
+      if (occupying + remainingClosed <= maxTotal) break;
+      if (await unlinkIgnoringEnoent(closed.sessionPath)) {
+        await unlinkIfExists(closed.lessonPath);
+        remainingClosed--;
+      }
+    }
+  }
   return occupying;
 }
 
 export async function hostSession(
   lesson: Lesson | null,
-  rng: () => number = Math.random,
+  rng?: () => number,
 ): Promise<{ code: string; token: string } | { error: string }> {
-  // Closed classes keep their records for the teacher and do not count
-  // toward the cap; everything else on disk does.
-  const liveSessions = await pruneExpired();
+  // Evict expired sessions and oldest closed sessions so total files on disk
+  // stay strictly below MAX_SESSIONS before writing the new session file.
+  const liveSessions = await pruneExpired(Date.now(), { reserveSlot: true });
   const dir = classDir();
   try {
     await mkdir(dir, { recursive: true });
@@ -354,7 +426,8 @@ export async function hostSession(
     await writeFile(join(dir, ".probe"), "ok");
   } catch {
     return {
-      error: "hosting needs a persistent server — run `npm start` (or `npm run dev`) on the teacher machine, then students join over the classroom network",
+      error:
+        "hosting needs a persistent server — run `npm start` (or `npm run dev`) on the teacher machine, then students join over the classroom network",
     };
   }
   // Host is the only unauthenticated write endpoint; without a cap, a
@@ -408,7 +481,11 @@ export async function joinSession(
   name: unknown,
 ): Promise<JoinResult> {
   if (!isValidCode(code)) {
-    return { ok: false, status: 400, error: "enter the 5-character class code" };
+    return {
+      ok: false,
+      status: 400,
+      error: "enter the 5-character class code",
+    };
   }
   const cleanName = sanitizeName(name);
   if (!cleanName) {
@@ -420,7 +497,11 @@ export async function joinSession(
   return withClassLock(code, async () => {
     const session = await loadSession(code);
     if (!session) {
-      return { ok: false, status: 404, error: "no class with that code is live" };
+      return {
+        ok: false,
+        status: 404,
+        error: "no class with that code is live",
+      };
     }
     if (session.closed) {
       return { ok: false, status: 410, error: "this class has ended" };
@@ -437,7 +518,13 @@ export async function joinSession(
     // Re-joining refreshes the name + presence and keeps accumulated progress.
     const student: ClassStudent = existing
       ? { ...existing, name: cleanName, updatedAt: now }
-      : { id: studentId, name: cleanName, joinedAt: now, updatedAt: now, progress: {} };
+      : {
+          id: studentId,
+          name: cleanName,
+          joinedAt: now,
+          updatedAt: now,
+          progress: {},
+        };
     setOwn(session.students, studentId, student);
     if (!(await saveSession(session))) {
       return { ok: false, status: 500, error: "classroom storage unavailable" };
@@ -490,7 +577,11 @@ export async function recordProgress(
   return withClassLock(code, async () => {
     const session = await loadSession(code);
     if (!session) {
-      return { ok: false, status: 404, error: "no class with that code is live" };
+      return {
+        ok: false,
+        status: 404,
+        error: "no class with that code is live",
+      };
     }
     if (session.closed) {
       return { ok: false, status: 410, error: "this class has ended" };
@@ -561,7 +652,10 @@ export async function recordProgress(
 
 /** Compute a deterministic strong ETag for a serialized ClassState JSON body. */
 export function computeStateEtag(serializedState: string): string {
-  const hash = createHash("sha256").update(serializedState).digest("hex").slice(0, 32);
+  const hash = createHash("sha256")
+    .update(serializedState)
+    .digest("hex")
+    .slice(0, 32);
   return `"${hash}"`;
 }
 
@@ -573,7 +667,9 @@ export function etagMatches(ifNoneMatch: string | null, etag: string): boolean {
   const target = etag.startsWith("W/") ? etag.slice(2) : etag;
   for (const part of trimmed.split(",")) {
     const candidate = part.trim();
-    const normalized = candidate.startsWith("W/") ? candidate.slice(2) : candidate;
+    const normalized = candidate.startsWith("W/")
+      ? candidate.slice(2)
+      : candidate;
     if (normalized === target) return true;
   }
   return false;
@@ -624,8 +720,7 @@ export async function teacherState(
 }
 
 export type CloseResult =
-  | { ok: true }
-  | { ok: false; status: number; error: string };
+  { ok: true } | { ok: false; status: number; error: string };
 
 export async function closeSession(
   code: unknown,
@@ -640,6 +735,10 @@ export async function closeSession(
       return { ok: false, status: 404, error: "class not found" };
     }
     session.closed = true;
+    if ("lesson" in session) {
+      session.lessonMeta = getLessonMeta(session);
+      delete session.lesson;
+    }
     if (!(await saveSession(session))) {
       return { ok: false, status: 500, error: "classroom storage unavailable" };
     }

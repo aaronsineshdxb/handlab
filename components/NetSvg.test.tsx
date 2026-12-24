@@ -13,19 +13,27 @@ describe("NetSvg", () => {
   });
 
   it("renders the cylinder lateral band formula in desc and hides duplicate visual text", () => {
-    const markup = renderToStaticMarkup(<NetSvg shape="cylinder" unfold={0.7} />);
+    const markup = renderToStaticMarkup(
+      <NetSvg shape="cylinder" unfold={0.7} />,
+    );
     expect(markup).toMatch(/<desc[^>]*>[^<]*lateral 2πrh[^<]*<\/desc>/);
-    expect(markup).toMatch(/<text[^>]*aria-hidden="true"[^>]*>lateral 2πrh<\/text>/);
+    expect(markup).toMatch(
+      /<text[^>]*aria-hidden="true"[^>]*>lateral 2πrh<\/text>/,
+    );
   });
 
   it("exposes cone and sphere formulas in desc and hides duplicate visual text", () => {
     const cone = renderToStaticMarkup(<NetSvg shape="cone" unfold={0.7} />);
     expect(cone).toMatch(/<desc[^>]*>[^<]*sector \+ base[^<]*<\/desc>/);
-    expect(cone).toMatch(/<text[^>]*aria-hidden="true"[^>]*>sector \+ base<\/text>/);
+    expect(cone).toMatch(
+      /<text[^>]*aria-hidden="true"[^>]*>sector \+ base<\/text>/,
+    );
 
     const sphere = renderToStaticMarkup(<NetSvg shape="sphere" unfold={0.7} />);
     expect(sphere).toMatch(/<desc[^>]*>[^<]*gore approximation[^<]*<\/desc>/);
-    expect(sphere).toMatch(/<text[^>]*aria-hidden="true"[^>]*>gore approximation<\/text>/);
+    expect(sphere).toMatch(
+      /<text[^>]*aria-hidden="true"[^>]*>gore approximation<\/text>/,
+    );
   });
 
   it("falls back gracefully for non-developable solids", () => {
@@ -44,7 +52,9 @@ describe("NetSvg", () => {
   });
 
   it("renders flat-top hexPrism caps hinged with dashed fold lines", () => {
-    const markup = renderToStaticMarkup(<NetSvg shape="hexPrism" unfold={0.7} />);
+    const markup = renderToStaticMarkup(
+      <NetSvg shape="hexPrism" unfold={0.7} />,
+    );
     expect(markup).toContain(">Hexagonal prism net</title>");
     expect(markup.match(/<rect/g)?.length).toBe(6);
     expect(markup.match(/<polygon/g)?.length).toBe(2);

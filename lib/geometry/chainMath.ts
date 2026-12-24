@@ -56,7 +56,8 @@ export function interiorAnglesDeg(
       angles.push(interiorAngleDegAt(pts[i - 1]!, pts[i]!, pts[i + 1]!));
     return angles;
   }
-  const loop = dist3(pts[0]!, pts[pts.length - 1]!) < 1e-6 ? pts.slice(0, -1) : pts;
+  const loop =
+    dist3(pts[0]!, pts[pts.length - 1]!) < 1e-6 ? pts.slice(0, -1) : pts;
   if (loop.length < 3) return [];
   const angles: number[] = [];
   for (let i = 0; i < loop.length; i++) {
@@ -101,7 +102,8 @@ export function pythagorasOf(points: readonly Pt[]): Pythagoras | null {
     b,
     c,
     residual: a * a + b * b - c * c,
-    right: Math.abs(interiorAngleDegAt(p0!, p1!, p2!) - 90) <= PYTHAG_RIGHT_TOL_DEG,
+    right:
+      Math.abs(interiorAngleDegAt(p0!, p1!, p2!) - 90) <= PYTHAG_RIGHT_TOL_DEG,
   };
 }
 

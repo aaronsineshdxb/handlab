@@ -1,9 +1,5 @@
 import type { CheckKind, NumVal } from "./types";
-import {
-  chainLength,
-  interiorAnglesDeg,
-  type Pt,
-} from "../geometry/chainMath";
+import { chainLength, interiorAnglesDeg, type Pt } from "../geometry/chainMath";
 
 export interface SceneSnap {
   objects: { s: string }[];
@@ -40,7 +36,8 @@ function sameEnds(pts: readonly number[][]): boolean {
   const last = pts[pts.length - 1];
   if (!first || !last) return false;
   return (
-    Math.hypot(...first.map((value, index) => value - (last[index] ?? 0))) < CLOSE_EPS
+    Math.hypot(...first.map((value, index) => value - (last[index] ?? 0))) <
+    CLOSE_EPS
   );
 }
 
@@ -64,7 +61,10 @@ function anyClosedChain(
 export function evalCheck(c: CheckKind, snap: SceneSnap): boolean {
   switch (c.kind) {
     case "place-count":
-      return snap.objects.filter((object) => object.s === c.shape).length >= num(c.count);
+      return (
+        snap.objects.filter((object) => object.s === c.shape).length >=
+        num(c.count)
+      );
     case "chain-closed":
       return anyClosedChain(snap, num(c.minPoints)) !== undefined;
     case "area-gt":
@@ -76,7 +76,10 @@ export function evalCheck(c: CheckKind, snap: SceneSnap): boolean {
       // inside [min,max] passes. Degrees in lesson JSON, matching the HUD.
       for (const chain of snap.chains) {
         const closed = chain.length >= 3 && sameEnds(chain);
-        for (const angle of interiorAnglesDeg(chain as unknown as readonly Pt[], closed)) {
+        for (const angle of interiorAnglesDeg(
+          chain as unknown as readonly Pt[],
+          closed,
+        )) {
           if (angle >= num(c.min) && angle <= num(c.max)) return true;
         }
       }

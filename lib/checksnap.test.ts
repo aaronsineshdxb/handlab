@@ -20,7 +20,11 @@ const scene: SceneData = {
 describe("toCheckSnap", () => {
   it("keeps only the shape name per object", () => {
     const snap = toCheckSnap(scene);
-    expect(snap.objects).toEqual([{ s: "cube" }, { s: "sphere" }, { s: "cube" }]);
+    expect(snap.objects).toEqual([
+      { s: "cube" },
+      { s: "sphere" },
+      { s: "cube" },
+    ]);
   });
 
   it("keeps chain coordinates so closure and area checks still work", () => {

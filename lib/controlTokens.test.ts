@@ -59,12 +59,42 @@ function relativeLuminance([r, g, b]: Rgb): number {
   );
 }
 
-function contrastRatio(a: string, b: string): number {
-  const l1 = relativeLuminance(parseColor(a));
-  const l2 = relativeLuminance(parseColor(b));
+function contrastRatioRgb(a: Rgb, b: Rgb): number {
+  const l1 = relativeLuminance(a);
+  const l2 = relativeLuminance(b);
   const hi = Math.max(l1, l2);
   const lo = Math.min(l1, l2);
   return (hi + 0.05) / (lo + 0.05);
+}
+
+function contrastRatio(a: string, b: string): number {
+  return contrastRatioRgb(parseColor(a), parseColor(b));
+}
+
+function parseRgba(value: string): { rgb: Rgb; alpha: number } {
+  const match =
+    /^rgba\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*\)$/i.exec(
+      value.trim(),
+    );
+  if (!match) {
+    throw new Error(`Unsupported rgba value: ${value}`);
+  }
+  return {
+    rgb: [
+      Number(match[1]) / 255,
+      Number(match[2]) / 255,
+      Number(match[3]) / 255,
+    ],
+    alpha: Number(match[4]),
+  };
+}
+
+function compositeOver(fg: Rgb, bg: Rgb, alpha: number): Rgb {
+  return [
+    fg[0] * alpha + bg[0] * (1 - alpha),
+    fg[1] * alpha + bg[1] * (1 - alpha),
+    fg[2] * alpha + bg[2] * (1 - alpha),
+  ];
 }
 
 function extractVars(block: string): Record<string, string> {
@@ -122,10 +152,12 @@ describe("semantic high-contrast control tokens (WCAG 2.2 SC 1.4.11)", () => {
       expect(contrastRatio(active, paper3)).toBeGreaterThanOrEqual(3.0);
     });
 
-    it(`preserves >= 4.5:1 text contrast on inputs and active shapes in ${name}`, () => {
+    it(`preserves >= 4.5:1 text contrast on inputs, active shapes, and status tokens in ${name}`, () => {
       const ink = vars["--color-ink"];
       const paper2 = vars["--color-paper-2"];
       const paper3 = vars["--color-paper-3"];
+      const good = vars["--color-good"];
+      const bad = vars["--color-bad"];
 
       // .numeric-card__input (ink on paper-2)
       expect(contrastRatio(ink, paper2)).toBeGreaterThanOrEqual(4.5);
@@ -133,10 +165,39 @@ describe("semantic high-contrast control tokens (WCAG 2.2 SC 1.4.11)", () => {
       expect(contrastRatio(ink, paper3)).toBeGreaterThanOrEqual(4.5);
       // .sc-shape.on i (paper-3 on ink)
       expect(contrastRatio(paper3, ink)).toBeGreaterThanOrEqual(4.5);
+      // .scene-ctrl__btn--danger (--color-bad on --color-paper-2)
+      expect(contrastRatio(bad, paper2)).toBeGreaterThanOrEqual(4.5);
+      // .quiz-success-toast (--color-good on --color-paper-2)
+      expect(contrastRatio(good, paper2)).toBeGreaterThanOrEqual(4.5);
     });
   }
 
-  it("wires semantic control tokens and forced-colors rules into shared stylesheets", () => {
+  it("meets >= 4.5:1 composited contrast for .quiz-card__feedback--good in light hex fallback and OKLCH", () => {
+    const globalsCss = readRepoFile("app/globals.css");
+    const feedbackRule =
+      /\.quiz-card__feedback--good\s*\{([^}]*)\}/.exec(globalsCss)?.[1] ?? "";
+    const rgbaMatch = /background:\s*(rgba\([^)]+\))\s*;/.exec(feedbackRule);
+    expect(rgbaMatch).toBeTruthy();
+
+    const lightHexVars = palettes[0].vars;
+    const { rgb: tintRgb, alpha } = parseRgba(rgbaMatch![1]);
+    const hexPaper3Rgb = parseColor(lightHexVars["--color-paper-3"]);
+    const hexGoodRgb = parseColor(lightHexVars["--color-good"]);
+    const hexCompositedBg = compositeOver(tintRgb, hexPaper3Rgb, alpha);
+    expect(
+      contrastRatioRgb(hexGoodRgb, hexCompositedBg),
+    ).toBeGreaterThanOrEqual(4.5);
+
+    const lightOklchVars = palettes[2].vars;
+    const oklchPaper3Rgb = parseColor(lightOklchVars["--color-paper-3"]);
+    const oklchGoodRgb = parseColor(lightOklchVars["--color-good"]);
+    const oklchCompositedBg = compositeOver(oklchGoodRgb, oklchPaper3Rgb, 0.14);
+    expect(
+      contrastRatioRgb(oklchGoodRgb, oklchCompositedBg),
+    ).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("wires semantic control tokens, status tokens, and forced-colors rules into shared stylesheets", () => {
     const bitsCss = readRepoFile("components/bits/bits.css");
     const showcaseCss = readRepoFile("components/showcase.css");
     const globalsCss = readRepoFile("app/globals.css");
@@ -150,13 +211,42 @@ describe("semantic high-contrast control tokens (WCAG 2.2 SC 1.4.11)", () => {
     expect(showcaseCss).toContain("var(--color-control-border)");
     expect(showcaseCss).toContain("var(--color-control-track)");
     expect(showcaseCss).toContain("@media (forced-colors: active)");
-    // Decorative canvas grid stays on --color-rule
+    expect(showcaseCss).toMatch(
+      /\.solid-math__close\s*\{[^}]*border:\s*1px\s+solid\s+var\(--color-control-border\)/,
+    );
+    expect(showcaseCss).toMatch(
+      /@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*\.solid-math__close[\s\S]*?border-color:\s*ButtonBorder/,
+    );
+    // Decorative canvas grid and spec-sheet dividers stay on --color-rule
     expect(showcaseCss).toMatch(
       /\.sc-grid-overlay[\s\S]*?linear-gradient\(var\(--color-rule\)/,
+    );
+    expect(showcaseCss).toMatch(
+      /\.solid-math\s+\.sc-card\s*\{[^}]*border-top:\s*1px\s+solid\s+var\(--color-rule\)/,
     );
 
     expect(globalsCss).toContain("var(--color-control-border)");
     expect(globalsCss).toContain("@media (forced-colors: active)");
+    expect(globalsCss).not.toContain("--color-danger");
+    expect(globalsCss).toMatch(
+      /\.scene-ctrl__btn\s*\{[^}]*border:\s*1px\s+solid\s+var\(--color-control-border\)/,
+    );
+    expect(globalsCss).toMatch(
+      /\.scene-ctrl__obj\s*\{[^}]*border:\s*1px\s+solid\s+var\(--color-control-border\)/,
+    );
+    expect(globalsCss).toMatch(
+      /\.scene-ctrl__btn--danger\s*\{[^}]*color:\s*var\(--color-bad\)/,
+    );
+    expect(globalsCss).toMatch(
+      /@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*\.scene-ctrl__btn[\s\S]*?border-color:\s*ButtonBorder/,
+    );
+    expect(globalsCss).toMatch(
+      /@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*\.scene-ctrl__obj[\s\S]*?border-color:\s*ButtonBorder/,
+    );
+    // Decorative quiz card border stays on --color-rule
+    expect(globalsCss).toMatch(
+      /\.quiz-card,\s*\.numeric-card\s*\{[^}]*border:\s*1px\s+solid\s+var\(--color-rule\)/,
+    );
 
     expect(teacherCss).toMatch(
       /\.teacher-select\s*\{[\s\S]*?var\(--color-control-border\)/,

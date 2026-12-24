@@ -78,7 +78,9 @@ describe("lesson progress storage", () => {
 
     expect(loadProgress()).toEqual({ [step.lessonId]: step });
     expect(storage.getItem("handlab.scene.v1")).toBeNull();
-    expect(JSON.parse(storage.getItem(storageKey) ?? "")[step.lessonId].stepIdx).toBe(1);
+    expect(
+      JSON.parse(storage.getItem(storageKey) ?? "")[step.lessonId].stepIdx,
+    ).toBe(1);
   });
 
   it("merges progress by lesson without dropping other lessons", () => {
@@ -145,6 +147,8 @@ describe("lesson progress storage", () => {
 
     clearStep("shapes-101");
 
-    expect(loadProgress()).toEqual({ "measure-lines": progress("measure-lines", 0) });
+    expect(loadProgress()).toEqual({
+      "measure-lines": progress("measure-lines", 0),
+    });
   });
 });

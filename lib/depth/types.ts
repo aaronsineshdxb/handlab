@@ -2,11 +2,7 @@ import type { NormalizedLandmark } from "@mediapipe/tasks-vision";
 
 export type DepthKind = "hardware" | "estimated" | "baseline";
 export type DepthSourceId =
-  | "monocular"
-  | "palm"
-  | "w3c-depth"
-  | "webxr"
-  | "arkit";
+  "monocular" | "palm" | "w3c-depth" | "webxr" | "arkit";
 
 /** Signed depth delta in meters along camera-forward. Null = no data this frame. */
 export interface DepthSample {

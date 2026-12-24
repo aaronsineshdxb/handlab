@@ -8,9 +8,14 @@ import type { ClassState } from "../../lib/classroom/types";
 
 const clientMocks = vi.hoisted(() => ({
   closeClass: vi.fn(),
-  fetchClassState: vi.fn<
-    (code: string, token: string, etag?: string | null) => Promise<ClassStateFetchResult>
-  >(),
+  fetchClassState:
+    vi.fn<
+      (
+        code: string,
+        token: string,
+        etag?: string | null,
+      ) => Promise<ClassStateFetchResult>
+    >(),
   hostClass: vi.fn(),
 }));
 
@@ -32,7 +37,9 @@ vi.mock("next/link", () => ({
   ),
 }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+(
+  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
 
 const HOSTING_KEY = "handlab.teacher.v1";
 
@@ -175,5 +182,76 @@ describe("TeacherPage ETag 304 polling", () => {
       '"etag-1"',
     );
     expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+});
+
+describe("TeacherPage host passcode", () => {
+  it("persists the passcode in sessionStorage and sends it to hostClass", async () => {
+    vi.useRealTimers();
+    sessionStorage.clear();
+    clientMocks.hostClass.mockResolvedValueOnce({
+      code: "AB2CD",
+      token: "tok-host",
+    });
+    clientMocks.fetchClassState.mockResolvedValue({
+      modified: true,
+      state: { ...initialState, code: "AB2CD" },
+      etag: '"etag-2"',
+    });
+
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root!.render(<TeacherPage />);
+      await flushMicrotasks();
+    });
+
+    const input = container.querySelector(
+      'input[type="password"]',
+    ) as HTMLInputElement | null;
+    const form = container.querySelector("form") as HTMLFormElement | null;
+    expect(input).not.toBeNull();
+    expect(form).not.toBeNull();
+
+    // Submitting without a passcode shows an error and does not call hostClass.
+    await act(async () => {
+      form!.dispatchEvent(
+        new Event("submit", { bubbles: true, cancelable: true }),
+      );
+      await flushMicrotasks();
+    });
+    expect(clientMocks.hostClass).not.toHaveBeenCalled();
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+      "HANDLAB_HOST_SECRET",
+    );
+
+    // Entering a passcode persists it to sessionStorage and forwards it to hostClass.
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )?.set;
+      setter?.call(input, "  class-pass-123  ");
+      input!.dispatchEvent(new Event("input", { bubbles: true }));
+      await flushMicrotasks();
+    });
+    expect(sessionStorage.getItem("handlab.hostSecret.v1")).toBe(
+      "  class-pass-123  ",
+    );
+
+    await act(async () => {
+      form!.dispatchEvent(
+        new Event("submit", { bubbles: true, cancelable: true }),
+      );
+      await vi.waitFor(() => {
+        expect(clientMocks.hostClass).toHaveBeenCalledTimes(1);
+      });
+      await flushMicrotasks();
+    });
+
+    expect(clientMocks.hostClass.mock.calls[0]?.[1]).toBe("class-pass-123");
+    expect(container.textContent).toContain("AB2CD");
   });
 });

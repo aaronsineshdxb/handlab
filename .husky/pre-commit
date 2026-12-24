@@ -1,0 +1,12 @@
+set -e
+
+npx lint-staged
+
+if git diff --cached --name-only -- rust/sw3d/ | grep -q .; then
+  REPO_ROOT="$(git rev-parse --show-toplevel)"
+  (
+    cd "$REPO_ROOT/rust/sw3d"
+    cargo fmt --manifest-path "$REPO_ROOT/rust/sw3d/Cargo.toml" --check
+    cargo clippy --manifest-path "$REPO_ROOT/rust/sw3d/Cargo.toml" -- -D warnings
+  )
+fi

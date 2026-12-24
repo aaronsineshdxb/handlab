@@ -17,7 +17,7 @@ export interface Ndc {
 /** Normalized landmark coords (mirrored feed, y down) → NDC (x right, y up).
  *  Mirrored: NDC x negates the image x. */
 export function ndcFromLandmark(lx: number, ly: number): Ndc {
-  return { x: -((lx * 2) - 1), y: -(ly * 2) + 1 };
+  return { x: -(lx * 2 - 1), y: -(ly * 2) + 1 };
 }
 
 /** Calibration factor: cm per scene-metre, from the student's real hand

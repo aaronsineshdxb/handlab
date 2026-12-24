@@ -103,12 +103,50 @@ describe("roster CSV export", () => {
     const projected: ClassState = {
       ...unfiltered,
       students: unfiltered.students.map((st) => {
-        const progress: ClassState["students"][number]["progress"] = st.progress["math-1"]
+        const progress: ClassState["students"][number]["progress"] = st
+          .progress["math-1"]
           ? { "math-1": st.progress["math-1"] }
           : {};
         return { ...st, progress };
       }),
     };
     expect(rosterCsv(projected)).toBe(rosterCsv(unfiltered));
+  });
+
+  it("quotes cells with embedded carriage returns and neutralizes formula starters after line breaks", () => {
+    const crLessonState: ClassState = {
+      ...state("Ada"),
+      lesson: { id: "a\r=INERT_MARKER", title: "Test" },
+    };
+    const csv = rosterCsv(crLessonState);
+    expect(csv).not.toContain(",a\r=INERT_MARKER,");
+    expect(csv).toContain(',"a\r\'=INERT_MARKER",');
+
+    for (const starter of ["=", "+", "-", "@", "\t"]) {
+      const crCsv = rosterCsv(state(`a\r${starter}PAYLOAD`));
+      expect(crCsv).toContain(`"a\r'${starter}PAYLOAD"`);
+
+      const lfCsv = rosterCsv(state(`a\n${starter}PAYLOAD`));
+      expect(lfCsv).toContain(`"a\n'${starter}PAYLOAD"`);
+
+      const crlfCsv = rosterCsv(state(`a\r\n${starter}PAYLOAD`));
+      expect(crlfCsv).toContain(`"a\r\n'${starter}PAYLOAD"`);
+    }
+
+    // Embedded carriage return without a formula starter must still be RFC 4180 quoted.
+    expect(rosterCsv(state("line1\rline2"))).toContain('"line1\rline2"');
+  });
+
+  it("guards st.progress lookups against Object.prototype keys", () => {
+    for (const protoKey of ["toString", "constructor", "__proto__"]) {
+      const protoState: ClassState = {
+        ...state("Ada"),
+        lesson: { id: protoKey, title: "Proto" },
+      };
+      const csv = rosterCsv(protoState);
+      expect(csv).toContain(`,${protoKey},0,false,0,`);
+      expect(csv).not.toContain("NaN");
+      expect(csv).not.toContain("undefined");
+    }
   });
 });

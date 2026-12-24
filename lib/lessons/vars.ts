@@ -73,7 +73,7 @@ export function rollVars(
   vars: Record<string, VarSpec>,
   rng: () => number = Math.random,
 ): VarRolls {
-  const rolls: VarRolls = {};
+  const rolls: VarRolls = Object.create(null);
   for (const [name, spec] of Object.entries(vars)) {
     let value = spec.min + rng() * (spec.max - spec.min);
     if (spec.step !== undefined && spec.step > 0) {
@@ -93,9 +93,9 @@ export function rollVars(
 export function resolveNum(value: NumVal, rolls: VarRolls): number {
   if (typeof value === "number") return value;
   const name = templateName(value);
-  if (!name) return NaN;
+  if (!name || !Object.hasOwn(rolls, name)) return NaN;
   const rolled = rolls[name];
-  return rolled !== undefined && Number.isFinite(rolled) ? rolled : NaN;
+  return typeof rolled === "number" && Number.isFinite(rolled) ? rolled : NaN;
 }
 
 /** toFixed plus trailing-zero trim: 4 → "4", 4.2 → "4.2", 4.25 → "4.25". */
@@ -106,15 +106,27 @@ function formatNum(value: number, decimals: number): string {
     : fixed;
 }
 
-function substitute(text: string, rolls: VarRolls, specs: Record<string, VarSpec>): string {
+function substitute(
+  text: string,
+  rolls: VarRolls,
+  specs: Record<string, VarSpec>,
+): string {
   return text.replace(TEMPLATE_GLOBAL, (whole, name: string) => {
+    if (!Object.hasOwn(rolls, name)) return whole;
     const rolled = rolls[name];
-    if (rolled === undefined) return whole;
-    return formatNum(rolled, specs[name]?.decimals ?? 2);
+    if (typeof rolled !== "number" || !Number.isFinite(rolled)) return whole;
+    const decimals = Object.hasOwn(specs, name)
+      ? (specs[name]?.decimals ?? 2)
+      : 2;
+    return formatNum(rolled, decimals);
   });
 }
 
-function instantiateCheck(check: CheckKind, rolls: VarRolls, specs: Record<string, VarSpec>): CheckKind {
+function instantiateCheck(
+  check: CheckKind,
+  rolls: VarRolls,
+  specs: Record<string, VarSpec>,
+): CheckKind {
   const num = (v: NumVal): number => resolveNum(v, rolls);
   switch (check.kind) {
     case "place-count":
@@ -169,14 +181,46 @@ const ROLLS_KEY = "handlab.rolls.v1";
 type RollStore = Record<string, { rolls: VarRolls; rolledAt: number }>;
 
 function readRollStore(): RollStore {
+  const store: RollStore = Object.create(null);
   try {
     const raw = localStorage.getItem(ROLLS_KEY);
-    if (!raw) return {};
+    if (!raw) return store;
     const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    return parsed as RollStore;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+      return store;
+    for (const [id, entry] of Object.entries(parsed)) {
+      if (
+        entry &&
+        typeof entry === "object" &&
+        !Array.isArray(entry) &&
+        "rolls" in entry &&
+        entry.rolls &&
+        typeof entry.rolls === "object" &&
+        !Array.isArray(entry.rolls)
+      ) {
+        const safeRolls: VarRolls = Object.create(null);
+        for (const [name, value] of Object.entries(
+          entry.rolls as Record<string, unknown>,
+        )) {
+          if (typeof value === "number" && Number.isFinite(value)) {
+            safeRolls[name] = value;
+          }
+        }
+        const rolledAt =
+          "rolledAt" in entry && typeof entry.rolledAt === "number"
+            ? entry.rolledAt
+            : 0;
+        Object.defineProperty(store, id, {
+          value: { rolls: safeRolls, rolledAt },
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
+      }
+    }
+    return store;
   } catch {
-    return {};
+    return store;
   }
 }
 
@@ -192,10 +236,17 @@ function writeRollStore(store: RollStore): void {
 export function ensureRolls(lesson: Lesson): VarRolls {
   if (!lesson.vars || Object.keys(lesson.vars).length === 0) return {};
   const store = readRollStore();
-  const existing = store[lesson.id];
+  const existing = Object.hasOwn(store, lesson.id)
+    ? store[lesson.id]
+    : undefined;
   if (existing?.rolls) return existing.rolls;
   const rolls = rollVars(lesson.vars);
-  store[lesson.id] = { rolls, rolledAt: Date.now() };
+  Object.defineProperty(store, lesson.id, {
+    value: { rolls, rolledAt: Date.now() },
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
   writeRollStore(store);
   return rolls;
 }
@@ -205,7 +256,12 @@ export function rerollLesson(lesson: Lesson): VarRolls {
   if (!lesson.vars || Object.keys(lesson.vars).length === 0) return {};
   const rolls = rollVars(lesson.vars);
   const store = readRollStore();
-  store[lesson.id] = { rolls, rolledAt: Date.now() };
+  Object.defineProperty(store, lesson.id, {
+    value: { rolls, rolledAt: Date.now() },
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
   writeRollStore(store);
   return rolls;
 }

@@ -44,7 +44,8 @@ class Series {
   percentiles(): { p50: number; p95: number; max: number } {
     if (!this.n) return { p50: -1, p95: -1, max: -1 };
     const vals = Array.from(this.buf.subarray(0, this.n)).sort((a, b) => a - b);
-    const pick = (q: number) => vals[Math.min(vals.length - 1, Math.floor(q * vals.length))];
+    const pick = (q: number) =>
+      vals[Math.min(vals.length - 1, Math.floor(q * vals.length))];
     return { p50: pick(0.5), p95: pick(0.95), max: vals[vals.length - 1] };
   }
 

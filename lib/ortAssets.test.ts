@@ -82,8 +82,9 @@ describe("vendored ONNX Runtime wasm", () => {
       headers: { key: string; value: string }[];
     }[];
     const rule = rules.find((r) => r.source === "/(.*)");
-    const csp = rule!.headers.find((h) => h.key === "Content-Security-Policy")!
-      .value;
+    const csp = rule!.headers.find(
+      (h) => h.key === "Content-Security-Policy",
+    )!.value;
     // jsdelivr is what transformers defaults to; allowing it would mask a
     // broken ORT_WASM_PATHS override behind a third-party CDN.
     expect(csp).not.toContain("jsdelivr");

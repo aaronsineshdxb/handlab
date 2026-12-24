@@ -2,13 +2,10 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import {
-  VR_SHAPES,
-  VRHandLabEngine,
-  type VrUiState,
-} from "../lib/vr-engine";
+import { VR_SHAPES, VRHandLabEngine, type VrUiState } from "../lib/vr-engine";
 import { isVRSupported, supportHint, xrApiPresent } from "../lib/xr/session";
 import { clearToast, showToast as showToastEl } from "../lib/toast";
+import { useFocusPanel } from "../lib/useFocusPanel";
 import Magnet from "./bits/Magnet";
 import ColorWell from "./bits/ColorWell";
 import ThemeToggle from "./bits/ThemeToggle";
@@ -36,11 +33,22 @@ const initial: VrUiState = {
   objects: [],
 };
 
+function matchesMobileVrViewport(): boolean {
+  if (typeof window === "undefined") return false;
+  if (typeof window.matchMedia === "function") {
+    return window.matchMedia("(max-width: 720px)").matches;
+  }
+  return window.innerWidth <= 720;
+}
+
 export default function HandLabVR() {
   const [ui, setUi] = useState<VrUiState>(initial);
   const [fatal, setFatal] = useState<string | null>(null);
   const [supported, setSupported] = useState<boolean | null>(null);
   const [entering, setEntering] = useState(false);
+  const [isMobileViewport, setIsMobileViewport] = useState(
+    matchesMobileVrViewport,
+  );
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
   const [mobileHintOpen, setMobileHintOpen] = useState(false);
   const [sceneControlsOpen, setSceneControlsOpen] = useState(false);
@@ -48,6 +56,10 @@ export default function HandLabVR() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const toastRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const toolbarRef = useRef<HTMLElement>(null);
+  const hintRef = useRef<HTMLElement>(null);
+  const toolsToggleRef = useRef<HTMLButtonElement>(null);
+  const hintToggleRef = useRef<HTMLButtonElement>(null);
   const { announce } = useStatusAnnouncer();
   const prevXrRef = useRef<string | null>(null);
   const prevModeRef = useRef<string | null>(null);
@@ -57,6 +69,35 @@ export default function HandLabVR() {
   const showToast = (msg: string) => {
     showToastEl(toastRef.current, msg, 2600);
   };
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (typeof window.matchMedia === "function") {
+      const mq = window.matchMedia("(max-width: 720px)");
+      const sync = () => setIsMobileViewport(mq.matches);
+      sync();
+      mq.addEventListener("change", sync);
+      return () => mq.removeEventListener("change", sync);
+    }
+    const sync = () => setIsMobileViewport(window.innerWidth <= 720);
+    sync();
+    window.addEventListener("resize", sync);
+    return () => window.removeEventListener("resize", sync);
+  }, []);
+
+  useFocusPanel({
+    isOpen: isMobileViewport && mobileToolsOpen,
+    onClose: () => setMobileToolsOpen(false),
+    panelRef: toolbarRef,
+    returnFocusRef: toolsToggleRef,
+  });
+
+  useFocusPanel({
+    isOpen: isMobileViewport && mobileHintOpen,
+    onClose: () => setMobileHintOpen(false),
+    panelRef: hintRef,
+    returnFocusRef: hintToggleRef,
+  });
 
   useEffect(() => {
     if (!canvasRef.current || !toastRef.current) return;
@@ -170,7 +211,10 @@ export default function HandLabVR() {
     }
     if (prevCountRef.current !== ui.count) {
       prevCountRef.current = ui.count;
-      announce(`${ui.count} ${ui.count === 1 ? "object" : "objects"}`, "polite");
+      announce(
+        `${ui.count} ${ui.count === 1 ? "object" : "objects"}`,
+        "polite",
+      );
     }
   }, [announce, ui.count]);
 
@@ -213,25 +257,26 @@ export default function HandLabVR() {
     <div className="vr-root">
       <div className="vr-stage">
         <main id="main-content" tabIndex={-1}>
-        <canvas
-          id="scene"
-          ref={canvasRef}
-          tabIndex={0}
-          role="application"
-          aria-roledescription="3D workspace"
-          aria-label="Interactive 3D hand-lab VR workspace"
-          aria-describedby="scene-description"
-        >
-          Interactive 3D hand-lab VR scene. Use the VR palette, Scene controls, or canvas keyboard
-          shortcuts to create and edit objects.
-        </canvas>
-        <p id="scene-description" className="sr-only">
-          Interactive 3D VR workspace. Focus the canvas to place shapes or drop line points with
-          Space, cycle solids with left and right brackets, move with Arrow keys and PageUp or
-          PageDown, delete with Delete or Backspace, and orbit, zoom, or reset the camera with W,
-          A, S, D, plus, minus, and 0. The object count and single-pointer scene controls are
-          available in the HUD and VR palette.
-        </p>
+          <canvas
+            id="scene"
+            ref={canvasRef}
+            tabIndex={0}
+            role="application"
+            aria-roledescription="3D workspace"
+            aria-label="Interactive 3D hand-lab VR workspace"
+            aria-describedby="scene-description"
+          >
+            Interactive 3D hand-lab VR scene. Use the VR palette, Scene
+            controls, or canvas keyboard shortcuts to create and edit objects.
+          </canvas>
+          <p id="scene-description" className="sr-only">
+            Interactive 3D VR workspace. Focus the canvas to place shapes or
+            drop line points with Space, cycle solids with left and right
+            brackets, move with Arrow keys and PageUp or PageDown, delete with
+            Delete or Backspace, and orbit, zoom, or reset the camera with W, A,
+            S, D, plus, minus, and 0. The object count and single-pointer scene
+            controls are available in the HUD and VR palette.
+          </p>
         </main>
       </div>
 
@@ -264,249 +309,330 @@ export default function HandLabVR() {
         </div>
       </header>
 
-
       <div className="vr-hud-body">
-      <aside
-        id="vr-toolbar"
-        className={"toolbar" + (mobileToolsOpen ? "" : " is-mobile-hidden")}
-        aria-label="VR palette"
-      >
-        <h2>ENTER VR</h2>
-        <button
-          type="button"
-          className="shape-btn shape-btn--full shape-btn--vr"
-          disabled={supported !== true || entering}
-          title={supported === false ? supportHint() : "Request immersive-vr session"}
-          onClick={() => void onEnterVR()}
+        <aside
+          ref={toolbarRef}
+          id="vr-toolbar"
+          tabIndex={-1}
+          className={"toolbar" + (mobileToolsOpen ? "" : " is-mobile-hidden")}
+          aria-label="VR palette"
         >
-          <span className="g"><HeadsetIcon size={18} /></span>
-          {ui.xr === "presenting"
-            ? "In headset"
-            : entering
-              ? "Entering…"
-              : supported === false
-                ? "Not supported"
-                : "Enter VR"}
-        </button>
-        {supported === false && (
-          <div className="m-sub">{supportHint()} — desktop orbit preview still works.</div>
-        )}
-        {ui.xr === "presenting" && (
+          <h2>ENTER VR</h2>
           <button
             type="button"
-            className="mini mini--full"
-            onClick={() => void eng()?.exitVR()}
+            className="shape-btn shape-btn--full shape-btn--vr"
+            disabled={supported !== true || entering}
+            title={
+              supported === false
+                ? supportHint()
+                : "Request immersive-vr session"
+            }
+            onClick={() => void onEnterVR()}
           >
-            Exit VR
+            <span className="g">
+              <HeadsetIcon size={18} />
+            </span>
+            {ui.xr === "presenting"
+              ? "In headset"
+              : entering
+                ? "Entering…"
+                : supported === false
+                  ? "Not supported"
+                  : "Enter VR"}
           </button>
-        )}
-        <h2>SPAWN SHAPE</h2>
-        <div className="shape-grid">
-          {VR_SHAPES.map((s) => (
-            <Magnet key={s} strength={0.25}>
+          {supported === false && (
+            <div className="m-sub">
+              {supportHint()} — desktop orbit preview still works.
+            </div>
+          )}
+          {ui.xr === "presenting" && (
+            <button
+              type="button"
+              className="mini mini--full"
+              onClick={() => void eng()?.exitVR()}
+            >
+              Exit VR
+            </button>
+          )}
+          <h2>SPAWN SHAPE</h2>
+          <div className="shape-grid">
+            {VR_SHAPES.map((s) => (
+              <Magnet key={s} strength={0.25}>
+                <button
+                  type="button"
+                  className={"shape-btn" + (ui.shape === s ? " active" : "")}
+                  aria-pressed={ui.shape === s}
+                  onClick={() => eng()?.setShape(s)}
+                >
+                  <span className="g">
+                    <ShapeGlyph shape={s} size={18} />
+                  </span>
+                  <span>{SHAPE_LABELS[s]}</span>
+                </button>
+              </Magnet>
+            ))}
+          </div>
+          <h2>COLOR</h2>
+          <ColorWell color={ui.color} onChange={(c) => eng()?.setColor(c)} />
+          <h2>LINE</h2>
+          <Magnet style={{ display: "block" }} strength={0.2}>
+            <button
+              type="button"
+              className={
+                "shape-btn shape-btn--full" + (ui.lineMode ? " active" : "")
+              }
+              aria-pressed={ui.lineMode}
+              aria-live="polite"
+              aria-atomic="true"
+              onClick={() => eng()?.setLineMode(!ui.lineMode)}
+            >
+              <span className="g">
+                <LineToolIcon size={18} />
+              </span>
+              <span>Line mode: {ui.lineMode ? "On" : "Off"}</span>
+            </button>
+          </Magnet>
+          {ui.lineMode && (
+            <div className="tool-row">
               <button
                 type="button"
-                className={"shape-btn" + (ui.shape === s ? " active" : "")}
-                aria-pressed={ui.shape === s}
-                onClick={() => eng()?.setShape(s)}
+                className="mini mini--full active"
+                onClick={() => eng()?.dropLinePointAtCursor()}
               >
-                <span className="g"><ShapeGlyph shape={s} size={18} /></span>
-                <span>{SHAPE_LABELS[s]}</span>
+                Drop line point
               </button>
-            </Magnet>
-          ))}
-        </div>
-        <h2>COLOR</h2>
-        <ColorWell color={ui.color} onChange={(c) => eng()?.setColor(c)} />
-        <h2>LINE</h2>
-        <Magnet style={{ display: "block" }} strength={0.2}>
-          <button
-            type="button"
-            className={"shape-btn shape-btn--full" + (ui.lineMode ? " active" : "")}
-            aria-pressed={ui.lineMode}
-            aria-live="polite"
-            aria-atomic="true"
-            onClick={() => eng()?.setLineMode(!ui.lineMode)}
-          >
-            <span className="g"><LineToolIcon size={18} /></span>
-            <span>Line mode: {ui.lineMode ? "On" : "Off"}</span>
-          </button>
-        </Magnet>
-        {ui.lineMode && (
+            </div>
+          )}
           <div className="tool-row">
             <button
               type="button"
-              className="mini mini--full active"
-              onClick={() => eng()?.dropLinePointAtCursor()}
+              className="mini"
+              onClick={() => eng()?.finishLine()}
             >
-              Drop line point
+              Finish
+            </button>
+            <button
+              type="button"
+              className="mini"
+              onClick={() => eng()?.clearLines()}
+            >
+              Clear lines
             </button>
           </div>
-        )}
-        <div className="tool-row">
-          <button type="button" className="mini" onClick={() => eng()?.finishLine()}>
-            Finish
-          </button>
-          <button type="button" className="mini" onClick={() => eng()?.clearLines()}>
-            Clear lines
-          </button>
-        </div>
-        <div className="tool-row">
-          <button
-            type="button"
-            className="mini mini--full"
-            title="Place the current shape without leaving line mode"
-            onClick={() => eng()?.placeCurrentShape()}
-          >
-            Place {shapeLabel}
-          </button>
-        </div>
-        <div className="m-sub">
-          {ui.lineMode
-            ? "Line mode: trigger, Space, or Drop line point adds a vertex; Finish or Enter ends the chain."
-            : "Place button works in any mode."}
-        </div>
-        <div className="tool-row">
-          <button type="button" className="mini" onClick={() => eng()?.undo()}>
-            Undo
-          </button>
-          <button type="button" className="mini" onClick={() => eng()?.clearAll()}>
-            Clear
-          </button>
-        </div>
-        <h2>SCENE CONTROLS</h2>
-        <div className="tool-row">
-          <button
-            type="button"
-            className={"mini mini--full" + (sceneControlsOpen ? " active" : "")}
-            aria-expanded={sceneControlsOpen}
-            aria-controls="vr-scene-controller"
-            onClick={() => setSceneControlsOpen((v) => !v)}
-          >
-            {sceneControlsOpen ? "Hide scene controller" : "Scene controller"}
-          </button>
-        </div>
-        {sceneControlsOpen && (
-          <div id="vr-scene-controller" className="vr-scene-controller">
-            <SceneController
-              variant="vr"
-              objects={ui.objects ?? []}
-              lineMode={ui.lineMode}
-              shapeLabel={shapeLabel}
-              onSelectObject={(idx) => eng()?.selectObjectByIndex(idx)}
-              onCycleSelection={(d) => eng()?.cycleSelection(d)}
-              onNudge={(dx, dy, dz) => eng()?.nudgeSelectedOrCursor(dx, dy, dz)}
-              onDeleteSelected={() => { eng()?.deleteSelected(); }}
-              onPlaceShape={() => eng()?.placeCurrentShape()}
-              onDropLinePoint={() => eng()?.dropLinePointAtCursor()}
-              onFinishLine={() => eng()?.finishLine()}
-              onOrbit={(da, dp) => eng()?.orbitCameraBy(da, dp)}
-              onZoom={(d) => eng()?.zoomCameraBy(d)}
-              onResetView={() => eng()?.resetCameraView()}
-            />
+          <div className="tool-row">
+            <button
+              type="button"
+              className="mini mini--full"
+              title="Place the current shape without leaving line mode"
+              onClick={() => eng()?.placeCurrentShape()}
+            >
+              Place {shapeLabel}
+            </button>
           </div>
-        )}
-        <h2>SCENE</h2>
-        <div className="tool-row">
-          <button type="button" className="mini" onClick={() => eng()?.saveToStorage()}>
-            Save
-          </button>
-          <button type="button" className="mini" onClick={() => eng()?.loadFromStorage()}>
-            Load
-          </button>
-        </div>
-        <div className="tool-row">
-          <button type="button" className="mini" onClick={onExportFile}>
-            <DownloadIcon size={13} />
-            <span>Export</span>
-          </button>
-          <button type="button" className="mini" onClick={() => fileRef.current?.click()}>
-            <UploadIcon size={13} />
-            <span>Import</span>
-          </button>
-        </div>
-        <input
-          ref={fileRef}
-          type="file"
-          accept="application/json,.json"
-          hidden
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            if (f) void onImportFile(f);
-            e.target.value = "";
-          }}
-        />
-        <div className="tool-row">
-          <button
-            type="button"
-            className="mini mini--full"
-            onClick={() => eng()?.toggleGrid()}
-          >
-            Grid: {ui.grid ? "On" : "Off"}
-          </button>
-        </div>
-        <h2>DISPLAY</h2>
-        <div className="tool-row">
-          <ThemeToggle />
-        </div>
-        <AccentSection headingLevel={3} />
-      </aside>
+          <div className="m-sub">
+            {ui.lineMode
+              ? "Line mode: trigger, Space, or Drop line point adds a vertex; Finish or Enter ends the chain."
+              : "Place button works in any mode."}
+          </div>
+          <div className="tool-row">
+            <button
+              type="button"
+              className="mini"
+              onClick={() => eng()?.undo()}
+            >
+              Undo
+            </button>
+            <button
+              type="button"
+              className="mini"
+              onClick={() => eng()?.clearAll()}
+            >
+              Clear
+            </button>
+          </div>
+          <h2>SCENE CONTROLS</h2>
+          <div className="tool-row">
+            <button
+              type="button"
+              className={
+                "mini mini--full" + (sceneControlsOpen ? " active" : "")
+              }
+              aria-expanded={sceneControlsOpen}
+              aria-controls="vr-scene-controller"
+              onClick={() => setSceneControlsOpen((v) => !v)}
+            >
+              {sceneControlsOpen ? "Hide scene controller" : "Scene controller"}
+            </button>
+          </div>
+          {sceneControlsOpen && (
+            <div id="vr-scene-controller" className="vr-scene-controller">
+              <SceneController
+                variant="vr"
+                objects={ui.objects ?? []}
+                lineMode={ui.lineMode}
+                shapeLabel={shapeLabel}
+                onSelectObject={(idx) => eng()?.selectObjectByIndex(idx)}
+                onCycleSelection={(d) => eng()?.cycleSelection(d)}
+                onNudge={(dx, dy, dz) =>
+                  eng()?.nudgeSelectedOrCursor(dx, dy, dz)
+                }
+                onDeleteSelected={() => {
+                  eng()?.deleteSelected();
+                }}
+                onPlaceShape={() => eng()?.placeCurrentShape()}
+                onDropLinePoint={() => eng()?.dropLinePointAtCursor()}
+                onFinishLine={() => eng()?.finishLine()}
+                onOrbit={(da, dp) => eng()?.orbitCameraBy(da, dp)}
+                onZoom={(d) => eng()?.zoomCameraBy(d)}
+                onResetView={() => eng()?.resetCameraView()}
+              />
+            </div>
+          )}
+          <h2>SCENE</h2>
+          <div className="tool-row">
+            <button
+              type="button"
+              className="mini"
+              onClick={() => eng()?.saveToStorage()}
+            >
+              Save
+            </button>
+            <button
+              type="button"
+              className="mini"
+              onClick={() => eng()?.loadFromStorage()}
+            >
+              Load
+            </button>
+          </div>
+          <div className="tool-row">
+            <button type="button" className="mini" onClick={onExportFile}>
+              <DownloadIcon size={13} />
+              <span>Export</span>
+            </button>
+            <button
+              type="button"
+              className="mini"
+              onClick={() => fileRef.current?.click()}
+            >
+              <UploadIcon size={13} />
+              <span>Import</span>
+            </button>
+          </div>
+          <input
+            ref={fileRef}
+            type="file"
+            accept="application/json,.json"
+            hidden
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void onImportFile(f);
+              e.target.value = "";
+            }}
+          />
+          <div className="tool-row">
+            <button
+              type="button"
+              className="mini mini--full"
+              onClick={() => eng()?.toggleGrid()}
+            >
+              Grid: {ui.grid ? "On" : "Off"}
+            </button>
+          </div>
+          <h2>DISPLAY</h2>
+          <div className="tool-row">
+            <ThemeToggle />
+          </div>
+          <AccentSection headingLevel={3} />
+        </aside>
 
-      <aside
-        id="vr-controls-hint"
-        className={"hint vr-hint" + (mobileHintOpen ? "" : " is-mobile-hidden")}
-        role="region"
-        tabIndex={0}
-        aria-label="VR and keyboard controls"
-      >
-        <h2>VR CONTROLS</h2>
-        <div><kbd>trigger</kbd> tap = place / line point</div>
-        <div><kbd>grip</kbd> hold = grab + drag</div>
-        <div><kbd>right stick ↕</kbd> ray depth</div>
-        <div><kbd>left stick ↕</kbd> rig height</div>
-        <div><kbd>pinch</kbd> (hands) = same as trigger</div>
-        <h2>KEYBOARD &amp; PREVIEW</h2>
-        <div><kbd>Tab</kbd> focus canvas · <kbd>Space</kbd> place / line point</div>
-        <div><kbd>[</kbd> <kbd>]</kbd> select solid · <kbd>Del</kbd> delete selected</div>
-        <div><kbd>Arrows</kbd> / <kbd>PgUp</kbd> <kbd>PgDn</kbd> move (<kbd>Shift</kbd> fine)</div>
-        <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> orbit · <kbd>+</kbd> <kbd>-</kbd> zoom · <kbd>0</kbd> reset</div>
-        <div><kbd>Enter</kbd> finish line · open <b>Scene controller</b> for single-click buttons</div>
-        {ui.hint && <div className="m-sub lesson-panel__text">{ui.hint}</div>}
-      </aside>
+        <aside
+          ref={hintRef}
+          id="vr-controls-hint"
+          className={
+            "hint vr-hint" + (mobileHintOpen ? "" : " is-mobile-hidden")
+          }
+          role="region"
+          tabIndex={0}
+          aria-label="VR and keyboard controls"
+        >
+          <h2>VR CONTROLS</h2>
+          <div>
+            <kbd>trigger</kbd> tap = place / line point
+          </div>
+          <div>
+            <kbd>grip</kbd> hold = grab + drag
+          </div>
+          <div>
+            <kbd>right stick ↕</kbd> ray depth
+          </div>
+          <div>
+            <kbd>left stick ↕</kbd> rig height
+          </div>
+          <div>
+            <kbd>pinch</kbd> (hands) = same as trigger
+          </div>
+          <h2>KEYBOARD &amp; PREVIEW</h2>
+          <div>
+            <kbd>Tab</kbd> focus canvas · <kbd>Space</kbd> place / line point
+          </div>
+          <div>
+            <kbd>[</kbd> <kbd>]</kbd> select solid · <kbd>Del</kbd> delete
+            selected
+          </div>
+          <div>
+            <kbd>Arrows</kbd> / <kbd>PgUp</kbd> <kbd>PgDn</kbd> move (
+            <kbd>Shift</kbd> fine)
+          </div>
+          <div>
+            <kbd>W</kbd>
+            <kbd>A</kbd>
+            <kbd>S</kbd>
+            <kbd>D</kbd> orbit · <kbd>+</kbd> <kbd>-</kbd> zoom · <kbd>0</kbd>{" "}
+            reset
+          </div>
+          <div>
+            <kbd>Enter</kbd> finish line · open <b>Scene controller</b> for
+            single-click buttons
+          </div>
+          {ui.hint && <div className="m-sub lesson-panel__text">{ui.hint}</div>}
+        </aside>
       </div>
 
       <div className="vr-bottom-bar">
-      <button
-        type="button"
-        className="btn ghost vr-tools-toggle"
-        aria-expanded={mobileToolsOpen}
-        aria-controls="vr-toolbar"
-        onClick={() => {
-          setMobileToolsOpen((v) => {
-            const next = !v;
-            if (next) setMobileHintOpen(false);
-            return next;
-          });
-        }}
-      >
-        {mobileToolsOpen ? "Hide tools" : "Tools"}
-      </button>
+        <button
+          ref={toolsToggleRef}
+          type="button"
+          className="btn ghost vr-tools-toggle"
+          aria-expanded={mobileToolsOpen}
+          aria-controls="vr-toolbar"
+          onClick={() => {
+            setMobileToolsOpen((v) => {
+              const next = !v;
+              if (next) setMobileHintOpen(false);
+              return next;
+            });
+          }}
+        >
+          {mobileToolsOpen ? "Hide tools" : "Tools"}
+        </button>
 
-      <button
-        type="button"
-        className="btn ghost vr-hint-toggle"
-        aria-expanded={mobileHintOpen}
-        aria-controls="vr-controls-hint"
-        onClick={() => {
-          setMobileHintOpen((v) => {
-            const next = !v;
-            if (next) setMobileToolsOpen(false);
-            return next;
-          });
-        }}
-      >
-        {mobileHintOpen ? "Hide controls" : "VR controls"}
-      </button>
+        <button
+          ref={hintToggleRef}
+          type="button"
+          className="btn ghost vr-hint-toggle"
+          aria-expanded={mobileHintOpen}
+          aria-controls="vr-controls-hint"
+          onClick={() => {
+            setMobileHintOpen((v) => {
+              const next = !v;
+              if (next) setMobileToolsOpen(false);
+              return next;
+            });
+          }}
+        >
+          {mobileHintOpen ? "Hide controls" : "VR controls"}
+        </button>
       </div>
 
       <div

@@ -10,7 +10,9 @@ import LessonPanel, { type LessonPanelView } from "./LessonPanel";
  * is a hint the student has seen, so it has to reach the roster exactly like
  * pressing "Show hint" — it never did, and a class's HINTS column stayed 0.
  */
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+(
+  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
 
 const step = (checks: (QuizCheck | NumericCheck)[], hint?: string) => ({
   id: "s1",
@@ -20,9 +22,22 @@ const step = (checks: (QuizCheck | NumericCheck)[], hint?: string) => ({
   hint,
   checks,
 });
-const quiz: QuizCheck = { kind: "quiz", question: "2 + 2?", options: ["3", "4"], answer: 1 };
-const numeric: NumericCheck = { kind: "numeric", question: "3 × 2?", answer: 6, tolerance: 0 };
-const lesson = (checks: (QuizCheck | NumericCheck)[], hint?: string): Lesson => ({
+const quiz: QuizCheck = {
+  kind: "quiz",
+  question: "2 + 2?",
+  options: ["3", "4"],
+  answer: 1,
+};
+const numeric: NumericCheck = {
+  kind: "numeric",
+  question: "3 × 2?",
+  answer: 6,
+  tolerance: 0,
+};
+const lesson = (
+  checks: (QuizCheck | NumericCheck)[],
+  hint?: string,
+): Lesson => ({
   id: "L",
   title: "Lesson",
   level: "intro",
@@ -40,7 +55,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function mount(l: Lesson, extra: Partial<React.ComponentProps<typeof LessonPanel>> = {}) {
+function mount(
+  l: Lesson,
+  extra: Partial<React.ComponentProps<typeof LessonPanel>> = {},
+) {
   const onHintUsed = vi.fn();
   container = document.createElement("div");
   document.body.append(container);
@@ -70,7 +88,8 @@ const click = (el: Element | null | undefined): void => {
 };
 const button = (dom: HTMLElement, text: string): HTMLElement | null =>
   [...dom.querySelectorAll("button")].find(
-    ({ textContent }) => textContent === text || textContent === `Incorrect: ${text}`,
+    ({ textContent }) =>
+      textContent === text || textContent === `Incorrect: ${text}`,
   ) ?? null;
 const type = (dom: HTMLElement, value: string): void => {
   const input = dom.querySelector("input");
@@ -83,10 +102,10 @@ const type = (dom: HTMLElement, value: string): void => {
 // React tracks the value setter; go through the prototype so the input's
 // onChange sees a real edit.
 const nativeSetValue = (input: HTMLInputElement, value: string): void => {
-  Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(
-    input,
-    value,
-  );
+  Object.getOwnPropertyDescriptor(
+    window.HTMLInputElement.prototype,
+    "value",
+  )!.set!.call(input, value);
 };
 
 describe("LessonPanel hint ladder accounting", () => {
@@ -96,7 +115,9 @@ describe("LessonPanel hint ladder accounting", () => {
       addEventListener: () => {},
       removeEventListener: () => {},
     }));
-    const { onHintUsed, dom } = mount(lesson([quiz], "Endpoints snap when close."));
+    const { onHintUsed, dom } = mount(
+      lesson([quiz], "Endpoints snap when close."),
+    );
     expect(dom.textContent).not.toContain("Hint: Endpoints snap when close.");
     click(button(dom, "3")); // wrong
     expect(onHintUsed).toHaveBeenCalledTimes(1);
@@ -125,7 +146,9 @@ describe("LessonPanel hint ladder accounting", () => {
   });
 
   it("does not count the same hint twice when Show hint was pressed first", () => {
-    const { onHintUsed, dom } = mount(lesson([quiz], "Endpoints snap when close."));
+    const { onHintUsed, dom } = mount(
+      lesson([quiz], "Endpoints snap when close."),
+    );
     click(button(dom, "Show hint"));
     click(button(dom, "3"));
     expect(onHintUsed).toHaveBeenCalledTimes(1);
@@ -135,7 +158,9 @@ describe("LessonPanel hint ladder accounting", () => {
 describe("LessonPanel browse tab", () => {
   const playlist = { id: "p", title: "Course", lessonIds: ["L"] };
   const tab = (dom: HTMLElement): HTMLElement | null =>
-    dom.querySelector<HTMLElement>('[aria-label="Browse mode"] button:nth-of-type(2)');
+    dom.querySelector<HTMLElement>(
+      '[aria-label="Browse mode"] button:nth-of-type(2)',
+    );
 
   it("resets to Lessons when the panel is uncontrolled and remounted", () => {
     const first = mount(lesson([quiz]), { playlists: [playlist] });
@@ -153,7 +178,10 @@ describe("LessonPanel browse tab", () => {
     const onViewChange = (view: LessonPanelView): void => {
       views.push(view);
     };
-    const first = mount(lesson([quiz]), { playlists: [playlist], onViewChange });
+    const first = mount(lesson([quiz]), {
+      playlists: [playlist],
+      onViewChange,
+    });
     click(tab(first.dom));
     expect(views).toEqual(["courses"]);
     act(() => root!.unmount());

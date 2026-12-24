@@ -1,12 +1,6 @@
 "use client";
 
-import {
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  type FormEvent,
-} from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import type { Lesson } from "../lib/lessons/types";
 import {
   clearJoinState,
@@ -35,7 +29,11 @@ export interface ClassCardProps {
  * assigned lesson injected into the lab, and keep the join state across
  * reloads (re-joining on mount refreshes presence + any reassignment).
  */
-export default function ClassCard({ classState, onJoined, onLeft }: ClassCardProps) {
+export default function ClassCard({
+  classState,
+  onJoined,
+  onLeft,
+}: ClassCardProps) {
   const errorId = useId();
   const [name, setName] = useState(classState?.name ?? "");
   const [code, setCode] = useState(classState?.code ?? "");
@@ -49,7 +47,10 @@ export default function ClassCard({ classState, onJoined, onLeft }: ClassCardPro
   const requestFocus = useFocusTransition();
   const { announce } = useStatusAnnouncer();
 
-  const doJoin = async (joinCode: string, joinName: string): Promise<Lesson | null> => {
+  const doJoin = async (
+    joinCode: string,
+    joinName: string,
+  ): Promise<Lesson | null> => {
     const res = await joinClass(joinCode, joinName);
     const state: JoinState = {
       code: joinCode,
@@ -127,7 +128,8 @@ export default function ClassCard({ classState, onJoined, onLeft }: ClassCardPro
     }
   };
 
-  const canSubmit = !busy && code.trim().length >= CODE_LENGTH && name.trim().length > 0;
+  const canSubmit =
+    !busy && code.trim().length >= CODE_LENGTH && name.trim().length > 0;
 
   const handleSubmit = (e: FormEvent<HTMLFormElement>): void => {
     e.preventDefault();
@@ -145,11 +147,20 @@ export default function ClassCard({ classState, onJoined, onLeft }: ClassCardPro
 
   if (classState) {
     return (
-      <section ref={cardRef} className="class-card class-card--joined" aria-label="Class">
+      <section
+        ref={cardRef}
+        className="class-card class-card--joined"
+        aria-label="Class"
+      >
         <span className="class-card__label">class</span>
         <b className="class-card__code">{classState.code}</b>
         <span className="class-card__name">{classState.name}</span>
-        <button ref={leaveBtnRef} type="button" className="btn ghost" onClick={leave}>
+        <button
+          ref={leaveBtnRef}
+          type="button"
+          className="btn ghost"
+          onClick={leave}
+        >
           Leave
         </button>
         {error && (
@@ -179,7 +190,9 @@ export default function ClassCard({ classState, onJoined, onLeft }: ClassCardPro
                 ref={codeInputRef}
                 className="class-card__input"
                 value={code}
-                onChange={(e) => setCode(e.target.value.toUpperCase().slice(0, CODE_LENGTH))}
+                onChange={(e) =>
+                  setCode(e.target.value.toUpperCase().slice(0, CODE_LENGTH))
+                }
                 placeholder="ABCDE"
                 aria-label="Class code"
                 autoCapitalize="characters"

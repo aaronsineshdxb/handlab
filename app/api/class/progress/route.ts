@@ -9,7 +9,10 @@ export const dynamic = "force-dynamic";
 export async function POST(req: Request): Promise<NextResponse> {
   const parsed = await readSmallBody(req);
   if ("error" in parsed) {
-    return NextResponse.json({ error: parsed.error }, { status: parsed.status });
+    return NextResponse.json(
+      { error: parsed.error },
+      { status: parsed.status },
+    );
   }
   const b = parsed.value;
   const result = await recordProgress(b.code, b.studentId, b.entry);

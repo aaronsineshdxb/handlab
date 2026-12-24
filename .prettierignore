@@ -1,0 +1,10 @@
+node_modules/
+.next/
+out/
+public/
+next-env.d.ts
+tsconfig.tsbuildinfo
+dogfood-output/
+.handlab-classroom/
+rust/sw3d/target/
+package-lock.json
