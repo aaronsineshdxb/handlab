@@ -657,6 +657,14 @@ describe("split lesson storage", () => {
     ).toBe(true);
 
     expect(closeSession(code, token).ok).toBe(true);
+    const savedClosed = JSON.parse(
+      readFileSync(join(dir, `${code}.json`), "utf8"),
+    ) as Record<string, unknown>;
+    expect("lesson" in savedClosed).toBe(false);
+    expect(savedClosed.lessonMeta).toEqual({
+      id: minimalLesson.id,
+      title: minimalLesson.title,
+    });
     const closedState = teacherState(code, token);
     expect(closedState.ok).toBe(true);
     if (!closedState.ok) return unreachable();
@@ -665,6 +673,102 @@ describe("split lesson storage", () => {
       id: minimalLesson.id,
       title: minimalLesson.title,
     });
+  });
+});
+
+describe("closed-session eviction and disk cap", () => {
+  it("caps total session files at MAX_SESSIONS when hosting and closing more than MAX_SESSIONS classes", () => {
+    const codes: string[] = [];
+    for (let i = 0; i < MAX_SESSIONS + 5; i++) {
+      const hosted = hostSession(null);
+      expect("error" in hosted).toBe(false);
+      if ("error" in hosted) return unreachable();
+      expect(closeSession(hosted.code, hosted.token).ok).toBe(true);
+      codes.push(hosted.code);
+      const sessionFiles = readdirSync(dir).filter(
+        (f) => f.endsWith(".json") && !f.endsWith(".lesson.json"),
+      );
+      expect(sessionFiles.length).toBeLessThanOrEqual(MAX_SESSIONS);
+    }
+
+    const finalFiles = readdirSync(dir).filter((f) => f.endsWith(".json"));
+    expect(finalFiles).toHaveLength(MAX_SESSIONS);
+  });
+
+  it("evicts the oldest closed session (and its sibling .lesson.json) first", () => {
+    const baseTime = Date.now() - 60_000;
+    const codes: string[] = [];
+    for (let i = 0; i < MAX_SESSIONS; i++) {
+      const code = `C${String(i).padStart(4, "2")}`.replace(/0/g, "2").replace(/1/g, "3");
+      const fileStem = `${code}-${i}`;
+      codes.push(fileStem);
+      const session: ClassSession = {
+        code,
+        token: `tok-${i}`,
+        createdAt: baseTime + i * 10,
+        closed: true,
+        lessonMeta: { id: minimalLesson.id, title: minimalLesson.title },
+        students: {},
+      };
+      writeFileSync(join(dir, `${fileStem}.json`), JSON.stringify(session));
+      writeFileSync(
+        join(dir, `${fileStem}.lesson.json`),
+        JSON.stringify(minimalLesson),
+      );
+    }
+
+    // Hosting one new session evicts only the single oldest closed session.
+    const hosted = hostSession(minimalLesson);
+    expect("error" in hosted).toBe(false);
+    if ("error" in hosted) return unreachable();
+
+    expect(existsSync(join(dir, `${codes[0]}.json`))).toBe(false);
+    expect(existsSync(join(dir, `${codes[0]}.lesson.json`))).toBe(false);
+    expect(existsSync(join(dir, `${codes[1]}.json`))).toBe(true);
+    expect(existsSync(join(dir, `${codes[1]}.lesson.json`))).toBe(true);
+    expect(existsSync(join(dir, `${hosted.code}.json`))).toBe(true);
+    expect(existsSync(join(dir, `${hosted.code}.lesson.json`))).toBe(true);
+
+    const sessionFiles = readdirSync(dir).filter(
+      (f) => f.endsWith(".json") && !f.endsWith(".lesson.json"),
+    );
+    expect(sessionFiles).toHaveLength(MAX_SESSIONS);
+  });
+
+  it("still rejects hosting when MAX_SESSIONS live sessions are active and does not evict them", () => {
+    const liveFiles: string[] = [];
+    for (let i = 0; i < MAX_SESSIONS; i++) {
+      const file = join(dir, `LIVE-${i}.json`);
+      liveFiles.push(file);
+      const session: ClassSession = {
+        code: `L${String(i).padStart(4, "2")}`.replace(/0/g, "2").replace(/1/g, "3"),
+        token: `tok-${i}`,
+        createdAt: Date.now() - (MAX_SESSIONS - i) * 10,
+        closed: false,
+        lessonMeta: null,
+        students: {},
+      };
+      writeFileSync(file, JSON.stringify(session));
+    }
+
+    const overflow = hostSession(null);
+    expect("error" in overflow).toBe(true);
+    if (!("error" in overflow)) return unreachable();
+    expect(overflow.error).toContain(`limit ${MAX_SESSIONS}`);
+    for (const file of liveFiles) {
+      expect(existsSync(file)).toBe(true);
+    }
+  });
+
+  it("counts unparseable corrupt .json files toward MAX_SESSIONS", () => {
+    for (let i = 0; i < MAX_SESSIONS; i++) {
+      writeFileSync(join(dir, `corrupt-${i}.json`), "{not valid json");
+    }
+    expect(pruneExpired()).toBe(MAX_SESSIONS);
+    const result = hostSession(null);
+    expect("error" in result).toBe(true);
+    if (!("error" in result)) return unreachable();
+    expect(result.error).toContain(`limit ${MAX_SESSIONS}`);
   });
 });
 
