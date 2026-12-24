@@ -113,6 +113,32 @@ interface Chain2D {
 const WORLD_W = 8.4;
 const WORLD_H = 5.4;
 
+const SW3D_ADAPTIVE_STEPS = [1, 0.85, 0.72, 0.6, 0.5] as const;
+
+/**
+ * Step adaptive software-3D resolution down during sustained heavy frames
+ * (>14 ms) and back up when fast (<7 ms), keeping a single uniform scale.
+ */
+export function nextSw3dAdaptiveScale(
+  currentScale: number,
+  rollingRenderMs: number,
+): number {
+  let idx = 0;
+  for (let i = 0; i < SW3D_ADAPTIVE_STEPS.length; i++) {
+    if (Math.abs(SW3D_ADAPTIVE_STEPS[i] - currentScale) < 0.01) {
+      idx = i;
+      break;
+    }
+  }
+  if (rollingRenderMs > 14 && idx < SW3D_ADAPTIVE_STEPS.length - 1) {
+    return SW3D_ADAPTIVE_STEPS[idx + 1];
+  }
+  if (rollingRenderMs < 7 && idx > 0) {
+    return SW3D_ADAPTIVE_STEPS[idx - 1];
+  }
+  return SW3D_ADAPTIVE_STEPS[idx];
+}
+
 export class HandLabFallbackEngine {
   private opts: EngineOpts;
   private ctx: CanvasRenderingContext2D;
@@ -170,6 +196,30 @@ export class HandLabFallbackEngine {
   private orbitLastX = 0;
   private orbitLastY = 0;
   private lastSw3dSig = 0;
+  private rgbCache = new Map<string, number>();
+  private cachedSw3dColors = {
+    line: 0xf59e0b,
+    snap: 0x2e7d46,
+    cursor: 0x0ea5e9,
+    pinch: 0x2e7d46,
+  };
+  private swObjDesc: Parameters<Sw3dRenderer["pushObject"]>[0] = {
+    shape: "cube",
+    x: 0,
+    y: 0,
+    z: 0,
+    sx: 1,
+    sy: 1,
+    sz: 1,
+    rotY: 0,
+    rotX: 0.2,
+    rgb: 0x0ea5e9,
+    hovered: false,
+    selected: false,
+  };
+  private sw3dRenderMs = 0;
+  private sw3dAdaptiveScale = 1;
+  private sw3dIdleFrames = 0;
   private cachedC: {
     bg: string;
     gridFaint: string;
@@ -850,6 +900,19 @@ export class HandLabFallbackEngine {
       pinch: dark ? "#3ddc84" : "#2E7D46",
       halo: `rgba(${ar},${ag},${ab},${dark ? ".4" : ".35"})`,
     };
+    this.cachedSw3dColors.line = parseHexColor(this.cachedC.line, 0xf59e0b);
+    this.cachedSw3dColors.snap = parseHexColor(this.cachedC.snap, 0x2e7d46);
+    this.cachedSw3dColors.cursor = accentNum;
+    this.cachedSw3dColors.pinch = parseHexColor(this.cachedC.pinch, 0x2e7d46);
+  }
+
+  private cachedRgb(css: string, fallback = 0x0ea5e9): number {
+    let rgb = this.rgbCache.get(css);
+    if (rgb === undefined) {
+      rgb = parseHexColor(css, fallback);
+      if (this.rgbCache.size < 256) this.rgbCache.set(css, rgb);
+    }
+    return rgb;
   }
 
   private toWorld(clientX: number, clientY: number): { x: number; y: number } {
@@ -1547,7 +1610,12 @@ export class HandLabFallbackEngine {
     // One scale for both axes. The backing store is stretched over the
     // viewport, and clamping width and height separately made it non-16:9 —
     // spheres came out as ovals, 13% wide on a 1512×982 display.
-    const resScale = Math.min(this.orbiting ? 0.72 : dpr, 1920 / cssW, 1080 / cssH);
+    const resScale = Math.min(
+      this.orbiting ? 0.72 : dpr,
+      dpr * this.sw3dAdaptiveScale,
+      1920 / cssW,
+      1080 / cssH,
+    );
     const rw = Math.max(160, Math.round(cssW * resScale));
     const rh = Math.max(120, Math.round(cssH * resScale));
     if (cv.width !== rw || cv.height !== rh) {
@@ -1611,51 +1679,69 @@ export class HandLabFallbackEngine {
         q(p.y);
       }
     }
-    if (sig === this.lastSw3dSig) return;
+    if (sig === this.lastSw3dSig) {
+      if (this.sw3dAdaptiveScale < 1 && !this.orbiting) {
+        this.sw3dIdleFrames++;
+        if (this.sw3dIdleFrames >= 4) {
+          this.sw3dAdaptiveScale = 1;
+          this.sw3dIdleFrames = 0;
+          this.sw3dRenderMs = 0;
+        }
+      }
+      return;
+    }
+    this.sw3dIdleFrames = 0;
     this.lastSw3dSig = sig;
 
     sw.resize(rw, rh);
     this.syncSw3dFlags();
     sw.beginFrame();
 
-    const C = this.cachedC;
-    const lineRgb = parseHexColor(C?.line ?? "#f59e0b", 0xf59e0b);
-    const snapRgb = parseHexColor(C?.snap ?? "#2e7d46", 0x2e7d46);
-    const themeFallback = sceneThemeNow().cursor;
-    const cursorRgb = parseHexColor(
-      this.pinchHeld ? (C?.pinch ?? "#2e7d46") : (C?.cursor ?? ""),
-      themeFallback,
-    );
+    const {
+      line: lineRgb,
+      snap: snapRgb,
+      cursor: cursorBaseRgb,
+      pinch: pinchRgb,
+    } = this.cachedSw3dColors;
+    const cursorRgb = this.pinchHeld ? pinchRgb : cursorBaseRgb;
 
+    const desc = this.swObjDesc;
     for (const o of this.objs) {
       const k = o.k ?? 1;
-      sw.pushObject({
-        shape: o.s,
-        x: o.x,
-        y: o.y,
-        z: o.z ?? 0,
-        sx: k,
-        sy: k,
-        sz: k,
-        rotY: o.rot,
-        rotX: 0.2,
-        rgb: parseHexColor(o.c, 0x0ea5e9),
-        hovered: o === this.hovered,
-        selected: o === this.selected,
-      });
+      desc.shape = o.s;
+      desc.x = o.x;
+      desc.y = o.y;
+      desc.z = o.z ?? 0;
+      desc.sx = k;
+      desc.sy = k;
+      desc.sz = k;
+      desc.rotY = o.rot;
+      desc.rotX = 0.2;
+      desc.rgb = this.cachedRgb(o.c, 0x0ea5e9);
+      desc.hovered = o === this.hovered;
+      desc.selected = o === this.selected;
+      sw.pushObject(desc);
     }
 
     for (const L of this.chains) {
       if (L.pts.length < 2) continue;
-      sw.pushLine(
-        L.pts.map((p) => ({ x: p.x, y: p.y, z: 0 })),
-        L.closed,
-        L.closed ? snapRgb : lineRgb,
-      );
+      sw.pushLine(L.pts, L.closed, L.closed ? snapRgb : lineRgb);
     }
 
     sw.setCursor(true, this.cursor.x, this.cursor.y, this.cursor.z, cursorRgb);
+    const t0 = performance.now();
     sw.renderAndBlit(g);
+    const dtMs = performance.now() - t0;
+    this.sw3dRenderMs =
+      this.sw3dRenderMs === 0 ? dtMs : this.sw3dRenderMs * 0.75 + dtMs * 0.25;
+    const nextScale = nextSw3dAdaptiveScale(
+      this.sw3dAdaptiveScale,
+      this.sw3dRenderMs,
+    );
+    if (nextScale !== this.sw3dAdaptiveScale) {
+      this.sw3dAdaptiveScale = nextScale;
+      this.sw3dRenderMs = 0;
+    }
   }
 
   private paintShape(
