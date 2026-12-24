@@ -84,7 +84,7 @@ fn rot_xy(v: Vec3, srx: f32, crx: f32, sry: f32, cry: f32) -> Vec3 {
 ///
 /// Triangles are counter-clockwise seen from outside the solid. `draw_mesh`
 /// back-face culls on that (it drops any triangle whose screen-space area is
-/// >= 0), so a mesh wound the other way renders its inside instead — which is
+/// `>= 0`), so a mesh wound the other way renders its inside instead — which is
 /// how the sphere, torus, knot, capsule and dome once shipped hollow.
 struct Mesh {
     verts: Vec<Vec3>,
@@ -593,8 +593,8 @@ impl Canvas {
     }
 
     fn resize(&mut self, w: usize, h: usize) {
-        let w = w.max(1).min(2560);
-        let h = h.max(1).min(1440);
+        let w = w.clamp(1, 2560);
+        let h = h.clamp(1, 1440);
         if w == self.width && h == self.height {
             return;
         }
@@ -683,14 +683,10 @@ impl Canvas {
         // so a packed fill produces the same RGBA byte layout the JS bridge
         // reads. Vec allocations are pointer-aligned (≥4), asserted below;
         // one vectorized u32 fill replaces the former per-byte loop.
-        debug_assert!(self.fb.as_ptr() as usize % 4 == 0);
-        let packed =
-            (r as u32) | ((g as u32) << 8) | ((b as u32) << 16) | (0xFF << 24);
+        debug_assert!((self.fb.as_ptr() as usize).is_multiple_of(4));
+        let packed = (r as u32) | ((g as u32) << 8) | ((b as u32) << 16) | (0xFF << 24);
         let px = unsafe {
-            std::slice::from_raw_parts_mut(
-                self.fb.as_mut_ptr() as *mut u32,
-                self.fb.len() / 4,
-            )
+            std::slice::from_raw_parts_mut(self.fb.as_mut_ptr() as *mut u32, self.fb.len() / 4)
         };
         px.fill(packed);
         self.zbuf.fill(f32::INFINITY);
@@ -772,8 +768,16 @@ impl Canvas {
         if t0 > t1 {
             return;
         }
-        let (x0, y0, z0) = (xa + (xb - xa) * t0, ya + (yb - ya) * t0, za + (zb - za) * t0);
-        let (x1, y1, z1) = (xa + (xb - xa) * t1, ya + (yb - ya) * t1, za + (zb - za) * t1);
+        let (x0, y0, z0) = (
+            xa + (xb - xa) * t0,
+            ya + (yb - ya) * t0,
+            za + (zb - za) * t0,
+        );
+        let (x1, y1, z1) = (
+            xa + (xb - xa) * t1,
+            ya + (yb - ya) * t1,
+            za + (zb - za) * t1,
+        );
         let dx = x1 - x0;
         let dy = y1 - y0;
         // One sample per pixel along the dominant axis, rounded up so a step
@@ -829,9 +833,18 @@ impl Canvas {
             Vec3::new(-hx, y1, hz),
         ];
         let edges = [
-            (0, 1), (1, 2), (2, 3), (3, 0),
-            (4, 5), (5, 6), (6, 7), (7, 4),
-            (0, 4), (1, 5), (2, 6), (3, 7),
+            (0, 1),
+            (1, 2),
+            (2, 3),
+            (3, 0),
+            (4, 5),
+            (5, 6),
+            (6, 7),
+            (7, 4),
+            (0, 4),
+            (1, 5),
+            (2, 6),
+            (3, 7),
         ];
         for (a, b) in edges {
             self.draw_line_3d(pts[a], pts[b], c, false);
@@ -888,8 +901,16 @@ impl Canvas {
             let a0 = (i as f32 / 12.0) * TAU;
             let a1 = ((i + 1) as f32 / 12.0) * TAU;
             self.draw_line_3d(
-                Vec3::new(obj.pos.x + a0.cos() * shadow_r, floor_y, obj.pos.z + a0.sin() * shadow_r),
-                Vec3::new(obj.pos.x + a1.cos() * shadow_r, floor_y, obj.pos.z + a1.sin() * shadow_r),
+                Vec3::new(
+                    obj.pos.x + a0.cos() * shadow_r,
+                    floor_y,
+                    obj.pos.z + a0.sin() * shadow_r,
+                ),
+                Vec3::new(
+                    obj.pos.x + a1.cos() * shadow_r,
+                    floor_y,
+                    obj.pos.z + a1.sin() * shadow_r,
+                ),
                 shadow_rgb,
                 false,
             );
@@ -965,7 +986,9 @@ impl Canvas {
             let n1 = rot_xy(mesh.norms[i1], srx, crx, sry, cry).scale(flip);
             let n2 = rot_xy(mesh.norms[i2], srx, crx, sry, cry).scale(flip);
             let center = wp0.add(wp1).add(wp2).scale(1.0 / 3.0);
-            let half_v = key_light.add(self.cam_pos.sub(center).normalize()).normalize();
+            let half_v = key_light
+                .add(self.cam_pos.sub(center).normalize())
+                .normalize();
 
             // Precompute flat color for faceted mode (mat_mode == 2)
             let flat_shaded = if !smooth {
@@ -992,8 +1015,10 @@ impl Canvas {
 
             let start_x = min_x as f32 + 0.5;
             let start_y = min_y as f32 + 0.5;
-            let mut w0_row = ((sx1 - start_x) * (sy2 - start_y) - (sy1 - start_y) * (sx2 - start_x)) * inv_area;
-            let mut w1_row = ((sx2 - start_x) * (sy0 - start_y) - (sy2 - start_y) * (sx0 - start_x)) * inv_area;
+            let mut w0_row =
+                ((sx1 - start_x) * (sy2 - start_y) - (sy1 - start_y) * (sx2 - start_x)) * inv_area;
+            let mut w1_row =
+                ((sx2 - start_x) * (sy0 - start_y) - (sy2 - start_y) * (sx0 - start_x)) * inv_area;
             let mut w2_row = 1.0 - w0_row - w1_row;
 
             let dz_dx = sz0 * dw0_dx + sz1 * dw1_dx + sz2 * dw2_dx;
@@ -1038,21 +1063,34 @@ impl Canvas {
                                     let nx = n0.x * w0 + n1.x * w1 + n2.x * w2;
                                     let ny = n0.y * w0 + n1.y * w1 + n2.y * w2;
                                     let nz = n0.z * w0 + n1.z * w1 + n2.z * w2;
-                                    let inv_l = 1.0 / (nx * nx + ny * ny + nz * nz).sqrt().max(1e-6);
+                                    let inv_l =
+                                        1.0 / (nx * nx + ny * ny + nz * nz).sqrt().max(1e-6);
                                     let nnx = nx * inv_l;
                                     let nny = ny * inv_l;
                                     let nnz = nz * inv_l;
-                                    let ndl = (nnx * key_light.x + nny * key_light.y + nnz * key_light.z).max(0.0);
+                                    let ndl =
+                                        (nnx * key_light.x + nny * key_light.y + nnz * key_light.z)
+                                            .max(0.0);
                                     let hemi = 0.5 + 0.5 * nny;
                                     let (lum, spec) = if is_clay {
                                         (0.34 + 0.54 * ndl + 0.14 * hemi + sel_boost, 0.0)
                                     } else {
-                                        let ndr = (nnx * rim_light.x + nny * rim_light.y + nnz * rim_light.z).max(0.0);
-                                        let nh = (nnx * half_v.x + nny * half_v.y + nnz * half_v.z).max(0.0);
+                                        let ndr = (nnx * rim_light.x
+                                            + nny * rim_light.y
+                                            + nnz * rim_light.z)
+                                            .max(0.0);
+                                        let nh = (nnx * half_v.x + nny * half_v.y + nnz * half_v.z)
+                                            .max(0.0);
                                         let nh2 = nh * nh;
                                         let nh4 = nh2 * nh2;
                                         let nh16 = nh4 * nh4 * nh4 * nh4;
-                                        (0.30 + 0.58 * ndl + 0.16 * ndr + 0.10 * hemi + sel_boost, nh16 * 64.0)
+                                        (
+                                            0.30 + 0.58 * ndl
+                                                + 0.16 * ndr
+                                                + 0.10 * hemi
+                                                + sel_boost,
+                                            nh16 * 64.0,
+                                        )
                                     };
                                     self.fb[o] = (cr * lum + spec).clamp(0.0, 255.0) as u8;
                                     self.fb[o + 1] = (cg * lum + spec).clamp(0.0, 255.0) as u8;
@@ -1372,7 +1410,7 @@ pub unsafe extern "C" fn sw3d_push_line_pts(ptr: *const f32, len: usize) {
         // guarantees `ptr` points to `len` readable `f32` values from `sw3d_line_scratch`.
         let pts = unsafe { std::slice::from_raw_parts(ptr, len) };
         l.pts.reserve(pts.len() / 3);
-        for c in pts.chunks_exact(3) {
+        for c in pts.as_chunks::<3>().0 {
             l.pts.push(Vec3::new(c[0], c[1], c[2]));
         }
     }
@@ -1446,7 +1484,10 @@ mod tests {
         for id in 0..15u8 {
             for detail in 0..=2u8 {
                 let m = build_shape_mesh(id, detail);
-                assert!(!m.verts.is_empty(), "shape {id} detail {detail} has no verts");
+                assert!(
+                    !m.verts.is_empty(),
+                    "shape {id} detail {detail} has no verts"
+                );
                 assert!(!m.tris.is_empty(), "shape {id} detail {detail} has no tris");
                 assert_eq!(m.verts.len(), m.norms.len());
                 for tri in &m.tris {
@@ -1473,7 +1514,10 @@ mod tests {
         });
         r.render();
         let center = (60 * 160 + 80) as usize;
-        assert!(r.canvas.zbuf[center].is_finite(), "center pixel should hit cube");
+        assert!(
+            r.canvas.zbuf[center].is_finite(),
+            "center pixel should hit cube"
+        );
         assert_ne!(
             &r.canvas.fb[center * 4..center * 4 + 3],
             &r.canvas.bg_rgb,
@@ -1601,7 +1645,10 @@ mod tests {
                 gaps += 1;
             }
         }
-        assert_eq!(gaps, 0, "near-clipped line has {gaps} undrawn rows on screen");
+        assert_eq!(
+            gaps, 0,
+            "near-clipped line has {gaps} undrawn rows on screen"
+        );
     }
 
     #[test]
@@ -1623,7 +1670,10 @@ mod tests {
         });
         r.render();
         let center = (60 * 160 + 80) as usize;
-        assert!(r.canvas.zbuf[center].is_infinite(), "clipped cube should not draw");
+        assert!(
+            r.canvas.zbuf[center].is_infinite(),
+            "clipped cube should not draw"
+        );
     }
 
     #[test]
