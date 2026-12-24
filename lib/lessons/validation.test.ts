@@ -49,6 +49,41 @@ describe("lesson import validation", () => {
     expect(isLesson(mutate((draft) => void (draft.id = id)))).toBe(false);
   });
 
+  it.each([
+    "a\r=INERT_MARKER",
+    "a\n=1+1",
+    "a\tb",
+    "a\u0000b",
+    "a\u007fb",
+    "a\u0085b",
+    "toString",
+    "constructor",
+    "__proto__",
+    "valueOf",
+    "hasOwnProperty",
+  ])("rejects control characters and Object.prototype keys in lesson id %j", (id) => {
+    expect(isLesson(mutate((draft) => void (draft.id = id)))).toBe(false);
+  });
+
+  it.each([
+    "a\r=INERT_MARKER",
+    "step\n1",
+    "step\u00001",
+    "step\u009f1",
+    "toString",
+    "constructor",
+    "__proto__",
+  ])("rejects control characters and Object.prototype keys in step id %j", (id) => {
+    expect(isLesson(mutate((draft) => void (draft.steps[0]!.id = id)))).toBe(false);
+  });
+
+  it.each(["shapes-101", "custom_lesson 2", "Unit 3 - Intro"])(
+    "accepts printable non-prototype lesson id %j",
+    (id) => {
+      expect(isLesson(mutate((draft) => void (draft.id = id)))).toBe(true);
+    },
+  );
+
   it.each(["", "   "])("rejects blank lesson title %j", (title) => {
     expect(isLesson(mutate((draft) => void (draft.title = title)))).toBe(false);
   });

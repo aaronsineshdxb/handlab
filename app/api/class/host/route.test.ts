@@ -1,0 +1,60 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { POST } from "./route";
+
+let dir: string;
+const originalEnv = process.env.HANDLAB_CLASSROOM_DIR;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "handlab-host-route-"));
+  process.env.HANDLAB_CLASSROOM_DIR = dir;
+});
+
+afterEach(() => {
+  if (originalEnv === undefined) delete process.env.HANDLAB_CLASSROOM_DIR;
+  else process.env.HANDLAB_CLASSROOM_DIR = originalEnv;
+});
+
+function makeHostReq(lesson: unknown): Request {
+  return new Request("http://localhost/api/class/host", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "sec-fetch-site": "same-origin",
+    },
+    body: JSON.stringify({ lesson }),
+  });
+}
+
+const baseLesson = {
+  id: "valid-lesson-1",
+  title: "Valid Lesson",
+  level: "intro" as const,
+  objectives: ["Objective"],
+  steps: [
+    {
+      id: "step-1",
+      title: "Step 1",
+      prompt: "Do it.",
+      level: "intro" as const,
+      checks: [],
+    },
+  ],
+};
+
+describe("POST /api/class/host lesson ID validation", () => {
+  it.each(["a\r=INERT_MARKER", "a\n=1+1", "toString", "__proto__"])(
+    "returns 400 when lesson.id is %j",
+    async (id) => {
+      const res = await POST(makeHostReq({ ...baseLesson, id }));
+      expect(res.status).toBe(400);
+    },
+  );
+
+  it("returns 201 for a valid lesson", async () => {
+    const res = await POST(makeHostReq(baseLesson));
+    expect(res.status).toBe(201);
+  });
+});

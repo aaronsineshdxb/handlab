@@ -363,9 +363,10 @@ export default function TeacherPage() {
               </thead>
               <tbody>
                 {(state?.students ?? []).map((st) => {
-                  const p = state?.lesson
-                    ? st.progress[state.lesson.id]
-                    : undefined;
+                  const p =
+                    state?.lesson && Object.hasOwn(st.progress, state.lesson.id)
+                      ? st.progress[state.lesson.id]
+                      : undefined;
                   return (
                     <tr key={st.id}>
                       <th scope="row">{st.name}</th>
