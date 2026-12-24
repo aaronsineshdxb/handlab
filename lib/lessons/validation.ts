@@ -59,11 +59,18 @@ const isVarSpec = (value: unknown): value is VarSpec =>
       value.decimals >= 0 &&
       value.decimals <= 3));
 
+const BLOCKED_VAR_NAMES = new Set(["__proto__", "constructor", "prototype"]);
+
+const isSafeVarName = (name: string): boolean =>
+  /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name) &&
+  !BLOCKED_VAR_NAMES.has(name) &&
+  !Object.hasOwn(Object.prototype, name);
+
 const isVars = (value: unknown): value is Record<string, VarSpec> => {
   if (!isRecord(value)) return false;
   const entries = Object.entries(value);
   if (entries.length === 0 || entries.length > MAX_VARS) return false;
-  return entries.every(([name, spec]) => /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name) && isVarSpec(spec));
+  return entries.every(([name, spec]) => isSafeVarName(name) && isVarSpec(spec));
 };
 
 export const isLessonCheck = (
