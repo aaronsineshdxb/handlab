@@ -9,6 +9,7 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "lint": "eslint --max-warnings=0 .",
+    "audit": "npm audit --audit-level=high",
     "test": "vitest run",
     "perf": "next build && node scripts/perf-report.mjs",
     "e2e": "node scripts/e2e/smoke.mjs",
