@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fetchClassState } from "./client";
+import { fetchClassState, hostClass } from "./client";
 import type { ClassState } from "./types";
 
 const sampleState: ClassState = {
@@ -70,6 +70,29 @@ describe("fetchClassState", () => {
     await expect(fetchClassState("ABCDE", "bad-tok")).rejects.toMatchObject({
       message: "class not found",
       status: 404,
+    });
+  });
+});
+
+describe("hostClass", () => {
+  it("sends x-host-secret header with POST /api/class/host", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ code: "AB2CD", token: "tok-1" }), {
+        status: 201,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await hostClass(null, "  my-secret  ");
+    expect(res).toEqual({ code: "AB2CD", token: "tok-1" });
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("/api/class/host");
+    expect(init.method).toBe("POST");
+    expect(init.headers).toEqual({
+      "content-type": "application/json",
+      "x-host-secret": "my-secret",
     });
   });
 });
