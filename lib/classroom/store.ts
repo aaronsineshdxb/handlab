@@ -7,7 +7,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
 import { CODE_ALPHABET, CODE_LENGTH } from "./constants";
 import type { Lesson } from "../lessons/types";
@@ -58,10 +58,16 @@ function lessonPath(code: string): string {
 
 /** Uniformly random unambiguous class code; collisions retried by the
  *  caller. The alphabet (no 0/O/1/I/L/5/S) keeps codes readable aloud. */
-export function newCode(rng: () => number = Math.random): string {
+export function newCode(rng?: () => number): string {
   let code = "";
   for (let i = 0; i < CODE_LENGTH; i++) {
-    code += CODE_ALPHABET[Math.floor(rng() * CODE_ALPHABET.length)];
+    const idx = rng
+      ? Math.min(
+          CODE_ALPHABET.length - 1,
+          Math.max(0, Math.floor(rng() * CODE_ALPHABET.length)),
+        )
+      : randomInt(0, CODE_ALPHABET.length);
+    code += CODE_ALPHABET[idx];
   }
   return code;
 }
@@ -289,7 +295,7 @@ export function pruneExpired(now: number = Date.now()): number {
 
 export function hostSession(
   lesson: Lesson | null,
-  rng: () => number = Math.random,
+  rng?: () => number,
 ): { code: string; token: string } | { error: string } {
   // Closed classes keep their records for the teacher and do not count
   // toward the cap; everything else on disk does.

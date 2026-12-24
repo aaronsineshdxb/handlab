@@ -8,7 +8,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   closeSession,
   deleteSession,
@@ -24,7 +24,7 @@ import {
   sanitizeName,
   teacherState,
 } from "./store";
-import { CODE_LENGTH } from "./constants";
+import { CODE_ALPHABET, CODE_LENGTH } from "./constants";
 import { MAX_PROGRESS_ENTRIES, MAX_SESSIONS, type ClassSession } from "./types";
 
 const minimalLesson = {
@@ -63,6 +63,50 @@ describe("codes and names", () => {
       expect(code).toHaveLength(CODE_LENGTH);
       expect(isValidCode(code)).toBe(true);
     }
+  });
+
+  it("does not invoke Math.random by default in newCode and hostSession", () => {
+    const randomSpy = vi.spyOn(Math, "random");
+    try {
+      const code = newCode();
+      expect(code).toHaveLength(CODE_LENGTH);
+      expect(isValidCode(code)).toBe(true);
+
+      const hosted = hostSession(null);
+      expect("error" in hosted).toBe(false);
+      if ("error" in hosted) return unreachable();
+      expect(hosted.code).toHaveLength(CODE_LENGTH);
+      expect(isValidCode(hosted.code)).toBe(true);
+
+      expect(randomSpy).not.toHaveBeenCalled();
+    } finally {
+      randomSpy.mockRestore();
+    }
+  });
+
+  it("produces deterministic codes when a custom rng is provided", () => {
+    const seq = [0, 0.25, 0.5, 0.75, 1];
+    let idx = 0;
+    const deterministic = () => seq[idx++ % seq.length]!;
+    const expected = seq
+      .map(
+        (v) =>
+          CODE_ALPHABET[
+            Math.min(
+              CODE_ALPHABET.length - 1,
+              Math.max(0, Math.floor(v * CODE_ALPHABET.length)),
+            )
+          ],
+      )
+      .join("");
+
+    expect(newCode(deterministic)).toBe(expected);
+
+    idx = 0;
+    const hosted = hostSession(null, deterministic);
+    expect("error" in hosted).toBe(false);
+    if ("error" in hosted) return unreachable();
+    expect(hosted.code).toBe(expected);
   });
 
   it("accepts the code alphabet only", () => {
