@@ -525,6 +525,189 @@ fn unpack_rgb(hex: u32) -> [u8; 3] {
     ]
 }
 
+struct RasterParams {
+    min_x: usize,
+    max_x: usize,
+    min_y: usize,
+    max_y: usize,
+    width: usize,
+    w0_row: f32,
+    w1_row: f32,
+    w2_row: f32,
+    dw0_dx: f32,
+    dw0_dy: f32,
+    dw1_dx: f32,
+    dw1_dy: f32,
+    dw2_dx: f32,
+    dw2_dy: f32,
+    z_row: f32,
+    dz_dx: f32,
+    dz_dy: f32,
+    c_row: f32,
+    dc_dx: f32,
+    dc_dy: f32,
+    clip_pos: f32,
+    n0: Vec3,
+    n1: Vec3,
+    n2: Vec3,
+    key_light: Vec3,
+    rim_light: Vec3,
+    half_v: Vec3,
+    sel_boost: f32,
+    cr: f32,
+    cg: f32,
+    cb: f32,
+    flat_shaded: [u8; 3],
+}
+
+/// Specialized scanline triangle rasterizer.
+/// `MODE`: 0 = smooth standard (key + rim + hemi + specular),
+///         1 = smooth clay (key + hemi),
+///         2 = flat faceted.
+/// `CLIP`: true when the triangle straddles the active clip plane.
+#[inline]
+fn rasterize_tri<const MODE: u8, const CLIP: bool>(
+    fb: &mut [u8],
+    zbuf: &mut [f32],
+    p: &RasterParams,
+) {
+    let width = p.width;
+    let min_x = p.min_x;
+    let max_x = p.max_x;
+    let dw0_dx = p.dw0_dx;
+    let dw1_dx = p.dw1_dx;
+    let dw2_dx = p.dw2_dx;
+    let dz_dx = p.dz_dx;
+    let dc_dx = p.dc_dx;
+    let clip_pos = p.clip_pos;
+
+    let mut w0_row = p.w0_row;
+    let mut w1_row = p.w1_row;
+    let mut w2_row = p.w2_row;
+    let mut z_row = p.z_row;
+    let mut c_row = p.c_row;
+
+    let (dnx_dx, dny_dx, dnz_dx, dnx_dy, dny_dy, dnz_dy) = if MODE != 2 {
+        (
+            p.n0.x * dw0_dx + p.n1.x * dw1_dx + p.n2.x * dw2_dx,
+            p.n0.y * dw0_dx + p.n1.y * dw1_dx + p.n2.y * dw2_dx,
+            p.n0.z * dw0_dx + p.n1.z * dw1_dx + p.n2.z * dw2_dx,
+            p.n0.x * p.dw0_dy + p.n1.x * p.dw1_dy + p.n2.x * p.dw2_dy,
+            p.n0.y * p.dw0_dy + p.n1.y * p.dw1_dy + p.n2.y * p.dw2_dy,
+            p.n0.z * p.dw0_dy + p.n1.z * p.dw1_dy + p.n2.z * p.dw2_dy,
+        )
+    } else {
+        (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    };
+    let mut nx_row = if MODE != 2 {
+        p.n0.x * w0_row + p.n1.x * w1_row + p.n2.x * w2_row
+    } else {
+        0.0
+    };
+    let mut ny_row = if MODE != 2 {
+        p.n0.y * w0_row + p.n1.y * w1_row + p.n2.y * w2_row
+    } else {
+        0.0
+    };
+    let mut nz_row = if MODE != 2 {
+        p.n0.z * w0_row + p.n1.z * w1_row + p.n2.z * w2_row
+    } else {
+        0.0
+    };
+
+    let key = p.key_light;
+    let rim = p.rim_light;
+    let half_v = p.half_v;
+    let sel_boost = p.sel_boost;
+    let cr = p.cr;
+    let cg = p.cg;
+    let cb = p.cb;
+    let flat = p.flat_shaded;
+
+    for py in p.min_y..=p.max_y {
+        let mut w0 = w0_row;
+        let mut w1 = w1_row;
+        let mut w2 = w2_row;
+        let mut z = z_row;
+        let mut c = c_row;
+        let mut nx = nx_row;
+        let mut ny = ny_row;
+        let mut nz = nz_row;
+        let mut entered = false;
+
+        let row = py * width;
+        let z_span = &mut zbuf[row + min_x..=row + max_x];
+        let fb_span = &mut fb[(row + min_x) * 4..(row + max_x + 1) * 4];
+
+        for (z_cell, fb_px) in z_span.iter_mut().zip(fb_span.as_chunks_mut::<4>().0) {
+            if w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0 {
+                entered = true;
+                if (!CLIP || c <= clip_pos) && z < *z_cell {
+                    *z_cell = z;
+                    if MODE == 2 {
+                        fb_px[0] = flat[0];
+                        fb_px[1] = flat[1];
+                        fb_px[2] = flat[2];
+                        fb_px[3] = 255;
+                    } else {
+                        let inv_l = 1.0 / (nx * nx + ny * ny + nz * nz).sqrt().max(1e-6);
+                        let nnx = nx * inv_l;
+                        let nny = ny * inv_l;
+                        let nnz = nz * inv_l;
+                        let ndl = (nnx * key.x + nny * key.y + nnz * key.z).max(0.0);
+                        let hemi = 0.5 + 0.5 * nny;
+                        if MODE == 1 {
+                            let lum = 0.34 + 0.54 * ndl + 0.14 * hemi + sel_boost;
+                            fb_px[0] = (cr * lum).clamp(0.0, 255.0) as u8;
+                            fb_px[1] = (cg * lum).clamp(0.0, 255.0) as u8;
+                            fb_px[2] = (cb * lum).clamp(0.0, 255.0) as u8;
+                            fb_px[3] = 255;
+                        } else {
+                            let ndr = (nnx * rim.x + nny * rim.y + nnz * rim.z).max(0.0);
+                            let nh = (nnx * half_v.x + nny * half_v.y + nnz * half_v.z).max(0.0);
+                            let nh2 = nh * nh;
+                            let nh4 = nh2 * nh2;
+                            let nh16 = nh4 * nh4 * nh4 * nh4;
+                            let lum = 0.30 + 0.58 * ndl + 0.16 * ndr + 0.10 * hemi + sel_boost;
+                            let spec = nh16 * 64.0;
+                            fb_px[0] = (cr * lum + spec).clamp(0.0, 255.0) as u8;
+                            fb_px[1] = (cg * lum + spec).clamp(0.0, 255.0) as u8;
+                            fb_px[2] = (cb * lum + spec).clamp(0.0, 255.0) as u8;
+                            fb_px[3] = 255;
+                        }
+                    }
+                }
+            } else if entered {
+                break;
+            }
+            w0 += dw0_dx;
+            w1 += dw1_dx;
+            w2 += dw2_dx;
+            z += dz_dx;
+            if CLIP {
+                c += dc_dx;
+            }
+            if MODE != 2 {
+                nx += dnx_dx;
+                ny += dny_dx;
+                nz += dnz_dx;
+            }
+        }
+        w0_row += p.dw0_dy;
+        w1_row += p.dw1_dy;
+        w2_row += p.dw2_dy;
+        z_row += p.dz_dy;
+        if CLIP {
+            c_row += p.dc_dy;
+        }
+        if MODE != 2 {
+            nx_row += dnx_dy;
+            ny_row += dny_dy;
+            nz_row += dnz_dy;
+        }
+    }
+}
+
 struct Canvas {
     width: usize,
     height: usize,
@@ -556,6 +739,12 @@ struct Canvas {
 
     last_proj: [f32; 3],
     last_unproj: [f32; 2],
+
+    // Reusable per-mesh vertex transform scratch buffers (zero per-frame allocs)
+    v_world: Vec<Vec3>,
+    v_screen: Vec<[f32; 3]>,
+    v_valid: Vec<bool>,
+    v_norm: Vec<Vec3>,
 }
 
 impl Canvas {
@@ -587,6 +776,10 @@ impl Canvas {
             show_cursor: true,
             last_proj: [0.0; 3],
             last_unproj: [0.0; 2],
+            v_world: Vec::new(),
+            v_screen: Vec::new(),
+            v_valid: Vec::new(),
+            v_norm: Vec::new(),
         };
         c.update_camera();
         c
@@ -916,49 +1109,90 @@ impl Canvas {
             );
         }
 
+        let n_verts = mesh.verts.len();
+        self.v_world.clear();
+        self.v_screen.clear();
+        self.v_valid.clear();
+        self.v_world.reserve(n_verts);
+        self.v_screen.reserve(n_verts);
+        self.v_valid.reserve(n_verts);
+
+        let sx = obj.scale.x;
+        let sy = obj.scale.y;
+        let sz = obj.scale.z;
+        let pos = obj.pos;
+        let half_w = self.width as f32 * 0.5;
+        let half_h = self.height as f32 * 0.5;
+        let fov_scale = self.fov_scale;
+        let cam_pos = self.cam_pos;
+        let cam_right = self.cam_right;
+        let cam_up = self.cam_up;
+        let cam_fwd = self.cam_fwd;
+
+        for &v in &mesh.verts {
+            let s = Vec3::new(v.x * sx, v.y * sy, v.z * sz);
+            let wp = rot_xy(s, srx, crx, sry, cry).add(pos);
+            self.v_world.push(wp);
+            let rel = wp.sub(cam_pos);
+            let cz = rel.dot(cam_fwd);
+            if cz <= 0.15 {
+                self.v_screen.push([0.0, 0.0, 0.0]);
+                self.v_valid.push(false);
+            } else {
+                let cx = rel.dot(cam_right);
+                let cy = rel.dot(cam_up);
+                let inv_z = fov_scale / cz;
+                self.v_screen
+                    .push([half_w + cx * inv_z, half_h - cy * inv_z, cz]);
+                self.v_valid.push(true);
+            }
+        }
+
+        let smooth = self.mat_mode != 2;
+        self.v_norm.clear();
+        if !self.wireframe && smooth {
+            self.v_norm.reserve(mesh.norms.len());
+            for &n in &mesh.norms {
+                self.v_norm.push(rot_xy(n, srx, crx, sry, cry));
+            }
+        }
+
+        let sel_boost = if (obj.flags & 2) != 0 { 0.12_f32 } else { 0.0 };
+        let clip_axis = self.clip_axis;
+        let clip_pos = self.clip_pos;
+        let mat_mode = self.mat_mode;
+        let wireframe = self.wireframe;
+        let cr = obj.color[0] as f32;
+        let cg = obj.color[1] as f32;
+        let cb = obj.color[2] as f32;
+
         for tri in &mesh.tris {
             let i0 = tri[0] as usize;
             let i1 = tri[1] as usize;
             let i2 = tri[2] as usize;
 
-            let xform_p = |v: Vec3| -> Vec3 {
-                let s = Vec3::new(v.x * obj.scale.x, v.y * obj.scale.y, v.z * obj.scale.z);
-                rot_xy(s, srx, crx, sry, cry).add(obj.pos)
-            };
-            let wp0 = xform_p(mesh.verts[i0]);
-            let wp1 = xform_p(mesh.verts[i1]);
-            let wp2 = xform_p(mesh.verts[i2]);
-
-            if self.clip_axis != 0 && self.clipped(wp0) && self.clipped(wp1) && self.clipped(wp2) {
+            if !self.v_valid[i0] || !self.v_valid[i1] || !self.v_valid[i2] {
                 continue;
             }
 
-            let cp0 = self.world_to_cam(wp0);
-            let cp1 = self.world_to_cam(wp1);
-            let cp2 = self.world_to_cam(wp2);
-            if cp0.z <= 0.15 || cp1.z <= 0.15 || cp2.z <= 0.15 {
+            let wp0 = self.v_world[i0];
+            let wp1 = self.v_world[i1];
+            let wp2 = self.v_world[i2];
+
+            if clip_axis != 0 && self.clipped(wp0) && self.clipped(wp1) && self.clipped(wp2) {
                 continue;
             }
 
-            let (sx0, sy0, sz0) = match self.project_cam(cp0) {
-                Some(p) => p,
-                None => continue,
-            };
-            let (sx1, sy1, sz1) = match self.project_cam(cp1) {
-                Some(p) => p,
-                None => continue,
-            };
-            let (sx2, sy2, sz2) = match self.project_cam(cp2) {
-                Some(p) => p,
-                None => continue,
-            };
+            let [sx0, sy0, sz0] = self.v_screen[i0];
+            let [sx1, sy1, sz1] = self.v_screen[i1];
+            let [sx2, sy2, sz2] = self.v_screen[i2];
 
             let area = (sx1 - sx0) * (sy2 - sy0) - (sy1 - sy0) * (sx2 - sx0);
-            if !self.wireframe && self.clip_axis == 0 && area >= 0.0 {
+            if !wireframe && clip_axis == 0 && area >= 0.0 {
                 continue;
             }
 
-            if self.wireframe {
+            if wireframe {
                 self.draw_line_3d(wp0, wp1, obj.color, false);
                 self.draw_line_3d(wp1, wp2, obj.color, false);
                 self.draw_line_3d(wp2, wp0, obj.color, false);
@@ -978,32 +1212,6 @@ impl Canvas {
             }
 
             let flip = if area > 0.0 { -1.0_f32 } else { 1.0_f32 };
-            let sel_boost = if (obj.flags & 2) != 0 { 0.12_f32 } else { 0.0 };
-            let smooth = self.mat_mode != 2;
-
-            // Precompute world-space vertex normals & half-vector for smooth Phong shading
-            let n0 = rot_xy(mesh.norms[i0], srx, crx, sry, cry).scale(flip);
-            let n1 = rot_xy(mesh.norms[i1], srx, crx, sry, cry).scale(flip);
-            let n2 = rot_xy(mesh.norms[i2], srx, crx, sry, cry).scale(flip);
-            let center = wp0.add(wp1).add(wp2).scale(1.0 / 3.0);
-            let half_v = key_light
-                .add(self.cam_pos.sub(center).normalize())
-                .normalize();
-
-            // Precompute flat color for faceted mode (mat_mode == 2)
-            let flat_shaded = if !smooth {
-                let fnrm = wp1.sub(wp0).cross(wp2.sub(wp0)).normalize().scale(flip);
-                let ndl = fnrm.dot(key_light).max(0.0);
-                let ndr = fnrm.dot(rim_light).max(0.0);
-                let lum = 0.28 + 0.62 * ndl + 0.12 * ndr + sel_boost;
-                [
-                    ((obj.color[0] as f32 * lum).clamp(0.0, 255.0)) as u8,
-                    ((obj.color[1] as f32 * lum).clamp(0.0, 255.0)) as u8,
-                    ((obj.color[2] as f32 * lum).clamp(0.0, 255.0)) as u8,
-                ]
-            } else {
-                [0, 0, 0]
-            };
 
             let inv_area = 1.0 / area;
             let dw0_dx = (sy1 - sy2) * inv_area;
@@ -1015,100 +1223,110 @@ impl Canvas {
 
             let start_x = min_x as f32 + 0.5;
             let start_y = min_y as f32 + 0.5;
-            let mut w0_row =
+            let w0_row =
                 ((sx1 - start_x) * (sy2 - start_y) - (sy1 - start_y) * (sx2 - start_x)) * inv_area;
-            let mut w1_row =
+            let w1_row =
                 ((sx2 - start_x) * (sy0 - start_y) - (sy2 - start_y) * (sx0 - start_x)) * inv_area;
-            let mut w2_row = 1.0 - w0_row - w1_row;
+            let w2_row = 1.0 - w0_row - w1_row;
 
             let dz_dx = sz0 * dw0_dx + sz1 * dw1_dx + sz2 * dw2_dx;
             let dz_dy = sz0 * dw0_dy + sz1 * dw1_dy + sz2 * dw2_dy;
-            let mut z_row = sz0 * w0_row + sz1 * w1_row + sz2 * w2_row;
+            let z_row = sz0 * w0_row + sz1 * w1_row + sz2 * w2_row;
 
-            let do_clip = self.clip_axis != 0
-                && (self.clipped(wp0) || self.clipped(wp1) || self.clipped(wp2));
-            let is_clay = self.mat_mode == 1;
-            let cr = obj.color[0] as f32;
-            let cg = obj.color[1] as f32;
-            let cb = obj.color[2] as f32;
+            let do_clip =
+                clip_axis != 0 && (self.clipped(wp0) || self.clipped(wp1) || self.clipped(wp2));
+            let (c_row, dc_dx, dc_dy) = if do_clip {
+                let (c0, c1, c2) = match clip_axis {
+                    1 => (wp0.x, wp1.x, wp2.x),
+                    2 => (wp0.y, wp1.y, wp2.y),
+                    _ => (wp0.z, wp1.z, wp2.z),
+                };
+                (
+                    c0 * w0_row + c1 * w1_row + c2 * w2_row,
+                    c0 * dw0_dx + c1 * dw1_dx + c2 * dw2_dx,
+                    c0 * dw0_dy + c1 * dw1_dy + c2 * dw2_dy,
+                )
+            } else {
+                (0.0, 0.0, 0.0)
+            };
 
-            let width = self.width;
-            for py in min_y..=max_y {
-                let mut w0 = w0_row;
-                let mut w1 = w1_row;
-                let mut w2 = w2_row;
-                let mut z = z_row;
-                let row = py as usize * width;
-                for px in min_x..=max_x {
-                    if w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0 {
-                        let keep = if do_clip {
-                            let wx = wp0.x * w0 + wp1.x * w1 + wp2.x * w2;
-                            let wy = wp0.y * w0 + wp1.y * w1 + wp2.y * w2;
-                            let wz = wp0.z * w0 + wp1.z * w1 + wp2.z * w2;
-                            !self.clipped(Vec3::new(wx, wy, wz))
-                        } else {
-                            true
-                        };
-                        if keep {
-                            let idx_px = row + px as usize;
-                            if z < self.zbuf[idx_px] {
-                                self.zbuf[idx_px] = z;
-                                let o = idx_px * 4;
-                                if !smooth {
-                                    self.fb[o] = flat_shaded[0];
-                                    self.fb[o + 1] = flat_shaded[1];
-                                    self.fb[o + 2] = flat_shaded[2];
-                                    self.fb[o + 3] = 255;
-                                } else {
-                                    let nx = n0.x * w0 + n1.x * w1 + n2.x * w2;
-                                    let ny = n0.y * w0 + n1.y * w1 + n2.y * w2;
-                                    let nz = n0.z * w0 + n1.z * w1 + n2.z * w2;
-                                    let inv_l =
-                                        1.0 / (nx * nx + ny * ny + nz * nz).sqrt().max(1e-6);
-                                    let nnx = nx * inv_l;
-                                    let nny = ny * inv_l;
-                                    let nnz = nz * inv_l;
-                                    let ndl =
-                                        (nnx * key_light.x + nny * key_light.y + nnz * key_light.z)
-                                            .max(0.0);
-                                    let hemi = 0.5 + 0.5 * nny;
-                                    let (lum, spec) = if is_clay {
-                                        (0.34 + 0.54 * ndl + 0.14 * hemi + sel_boost, 0.0)
-                                    } else {
-                                        let ndr = (nnx * rim_light.x
-                                            + nny * rim_light.y
-                                            + nnz * rim_light.z)
-                                            .max(0.0);
-                                        let nh = (nnx * half_v.x + nny * half_v.y + nnz * half_v.z)
-                                            .max(0.0);
-                                        let nh2 = nh * nh;
-                                        let nh4 = nh2 * nh2;
-                                        let nh16 = nh4 * nh4 * nh4 * nh4;
-                                        (
-                                            0.30 + 0.58 * ndl
-                                                + 0.16 * ndr
-                                                + 0.10 * hemi
-                                                + sel_boost,
-                                            nh16 * 64.0,
-                                        )
-                                    };
-                                    self.fb[o] = (cr * lum + spec).clamp(0.0, 255.0) as u8;
-                                    self.fb[o + 1] = (cg * lum + spec).clamp(0.0, 255.0) as u8;
-                                    self.fb[o + 2] = (cb * lum + spec).clamp(0.0, 255.0) as u8;
-                                    self.fb[o + 3] = 255;
-                                }
-                            }
-                        }
-                    }
-                    w0 += dw0_dx;
-                    w1 += dw1_dx;
-                    w2 += dw2_dx;
-                    z += dz_dx;
+            let (n0, n1, n2) = if smooth {
+                if flip < 0.0 {
+                    (
+                        self.v_norm[i0].scale(-1.0),
+                        self.v_norm[i1].scale(-1.0),
+                        self.v_norm[i2].scale(-1.0),
+                    )
+                } else {
+                    (self.v_norm[i0], self.v_norm[i1], self.v_norm[i2])
                 }
-                w0_row += dw0_dy;
-                w1_row += dw1_dy;
-                w2_row += dw2_dy;
-                z_row += dz_dy;
+            } else {
+                (Vec3::default(), Vec3::default(), Vec3::default())
+            };
+
+            let half_v = if mat_mode == 0 {
+                let center = wp0.add(wp1).add(wp2).scale(1.0 / 3.0);
+                key_light.add(cam_pos.sub(center).normalize()).normalize()
+            } else {
+                Vec3::default()
+            };
+
+            let flat_shaded = if mat_mode == 2 {
+                let fnrm = wp1.sub(wp0).cross(wp2.sub(wp0)).normalize().scale(flip);
+                let ndl = fnrm.dot(key_light).max(0.0);
+                let ndr = fnrm.dot(rim_light).max(0.0);
+                let lum = 0.28 + 0.62 * ndl + 0.12 * ndr + sel_boost;
+                [
+                    ((cr * lum).clamp(0.0, 255.0)) as u8,
+                    ((cg * lum).clamp(0.0, 255.0)) as u8,
+                    ((cb * lum).clamp(0.0, 255.0)) as u8,
+                ]
+            } else {
+                [0, 0, 0]
+            };
+
+            let params = RasterParams {
+                min_x: min_x as usize,
+                max_x: max_x as usize,
+                min_y: min_y as usize,
+                max_y: max_y as usize,
+                width: self.width,
+                w0_row,
+                w1_row,
+                w2_row,
+                dw0_dx,
+                dw0_dy,
+                dw1_dx,
+                dw1_dy,
+                dw2_dx,
+                dw2_dy,
+                z_row,
+                dz_dx,
+                dz_dy,
+                c_row,
+                dc_dx,
+                dc_dy,
+                clip_pos,
+                n0,
+                n1,
+                n2,
+                key_light,
+                rim_light,
+                half_v,
+                sel_boost,
+                cr,
+                cg,
+                cb,
+                flat_shaded,
+            };
+
+            match (mat_mode, do_clip) {
+                (2, false) => rasterize_tri::<2, false>(&mut self.fb, &mut self.zbuf, &params),
+                (2, true) => rasterize_tri::<2, true>(&mut self.fb, &mut self.zbuf, &params),
+                (1, false) => rasterize_tri::<1, false>(&mut self.fb, &mut self.zbuf, &params),
+                (1, true) => rasterize_tri::<1, true>(&mut self.fb, &mut self.zbuf, &params),
+                (_, false) => rasterize_tri::<0, false>(&mut self.fb, &mut self.zbuf, &params),
+                (_, true) => rasterize_tri::<0, true>(&mut self.fb, &mut self.zbuf, &params),
             }
         }
 
@@ -1721,5 +1939,351 @@ mod tests {
         }
         let per_frame = t0.elapsed().as_secs_f64() * 1000.0 / frames as f64;
         println!("bench_render: {per_frame:.2} ms/frame at 1280x720, 3 objects");
+    }
+
+    /// Reference unoptimized per-triangle / per-pixel rasterizer matching the
+    /// original `draw_mesh` math for pixel-and-depth parity testing.
+    fn render_reference(
+        w: usize,
+        h: usize,
+        mat_mode: u8,
+        clip_axis: u8,
+        clip_pos: f32,
+        objs: &[SceneObj],
+    ) -> (Vec<u8>, Vec<f32>) {
+        let mut c = Canvas::new();
+        c.resize(w, h);
+        c.show_grid = false;
+        c.show_cursor = false;
+        c.mat_mode = mat_mode;
+        c.clip_axis = clip_axis;
+        c.clip_pos = clip_pos;
+        c.clear();
+
+        let key_light = Vec3::new(4.0, 7.0, 5.0).normalize();
+        let rim_light = Vec3::new(-5.0, 3.0, -4.0).normalize();
+        let w_f = c.width as i32;
+        let h_f = c.height as i32;
+
+        for obj in objs {
+            let mesh = build_shape_mesh(obj.shape_id, 1);
+            let (srx, crx) = obj.rot_x.sin_cos();
+            let (sry, cry) = obj.rot_y.sin_cos();
+
+            // Same floor shadow ring as draw_mesh
+            let floor_y = -2.59_f32;
+            let shadow_r = 0.35 * obj.scale.x.max(obj.scale.z);
+            let shadow_rgb = [
+                (c.bg_rgb[0] as f32 * 0.86) as u8,
+                (c.bg_rgb[1] as f32 * 0.86) as u8,
+                (c.bg_rgb[2] as f32 * 0.86) as u8,
+            ];
+            for i in 0..12 {
+                let a0 = (i as f32 / 12.0) * TAU;
+                let a1 = ((i + 1) as f32 / 12.0) * TAU;
+                c.draw_line_3d(
+                    Vec3::new(
+                        obj.pos.x + a0.cos() * shadow_r,
+                        floor_y,
+                        obj.pos.z + a0.sin() * shadow_r,
+                    ),
+                    Vec3::new(
+                        obj.pos.x + a1.cos() * shadow_r,
+                        floor_y,
+                        obj.pos.z + a1.sin() * shadow_r,
+                    ),
+                    shadow_rgb,
+                    false,
+                );
+            }
+
+            for tri in &mesh.tris {
+                let i0 = tri[0] as usize;
+                let i1 = tri[1] as usize;
+                let i2 = tri[2] as usize;
+                let xform = |v: Vec3| {
+                    let s = Vec3::new(v.x * obj.scale.x, v.y * obj.scale.y, v.z * obj.scale.z);
+                    rot_xy(s, srx, crx, sry, cry).add(obj.pos)
+                };
+                let (wp0, wp1, wp2) = (
+                    xform(mesh.verts[i0]),
+                    xform(mesh.verts[i1]),
+                    xform(mesh.verts[i2]),
+                );
+                if c.clip_axis != 0 && c.clipped(wp0) && c.clipped(wp1) && c.clipped(wp2) {
+                    continue;
+                }
+                let (cp0, cp1, cp2) = (
+                    c.world_to_cam(wp0),
+                    c.world_to_cam(wp1),
+                    c.world_to_cam(wp2),
+                );
+                if cp0.z <= 0.15 || cp1.z <= 0.15 || cp2.z <= 0.15 {
+                    continue;
+                }
+                let (Some((sx0, sy0, sz0)), Some((sx1, sy1, sz1)), Some((sx2, sy2, sz2))) =
+                    (c.project_cam(cp0), c.project_cam(cp1), c.project_cam(cp2))
+                else {
+                    continue;
+                };
+                let area = (sx1 - sx0) * (sy2 - sy0) - (sy1 - sy0) * (sx2 - sx0);
+                if c.clip_axis == 0 && area >= 0.0 {
+                    continue;
+                }
+                if area.abs() < 0.25 {
+                    continue;
+                }
+                let min_x = sx0.min(sx1).min(sx2).floor().max(0.0) as i32;
+                let max_x = sx0.max(sx1).max(sx2).ceil().min((w_f - 1) as f32) as i32;
+                let min_y = sy0.min(sy1).min(sy2).floor().max(0.0) as i32;
+                let max_y = sy0.max(sy1).max(sy2).ceil().min((h_f - 1) as f32) as i32;
+                if min_x > max_x || min_y > max_y {
+                    continue;
+                }
+                let flip = if area > 0.0 { -1.0_f32 } else { 1.0_f32 };
+                let sel_boost = if (obj.flags & 2) != 0 { 0.12_f32 } else { 0.0 };
+                let smooth = c.mat_mode != 2;
+                let n0 = rot_xy(mesh.norms[i0], srx, crx, sry, cry).scale(flip);
+                let n1 = rot_xy(mesh.norms[i1], srx, crx, sry, cry).scale(flip);
+                let n2 = rot_xy(mesh.norms[i2], srx, crx, sry, cry).scale(flip);
+                let center = wp0.add(wp1).add(wp2).scale(1.0 / 3.0);
+                let half_v = key_light.add(c.cam_pos.sub(center).normalize()).normalize();
+                let flat_shaded = if !smooth {
+                    let fnrm = wp1.sub(wp0).cross(wp2.sub(wp0)).normalize().scale(flip);
+                    let ndl = fnrm.dot(key_light).max(0.0);
+                    let ndr = fnrm.dot(rim_light).max(0.0);
+                    let lum = 0.28 + 0.62 * ndl + 0.12 * ndr + sel_boost;
+                    [
+                        ((obj.color[0] as f32 * lum).clamp(0.0, 255.0)) as u8,
+                        ((obj.color[1] as f32 * lum).clamp(0.0, 255.0)) as u8,
+                        ((obj.color[2] as f32 * lum).clamp(0.0, 255.0)) as u8,
+                    ]
+                } else {
+                    [0, 0, 0]
+                };
+                let inv_area = 1.0 / area;
+                let dw0_dx = (sy1 - sy2) * inv_area;
+                let dw0_dy = (sx2 - sx1) * inv_area;
+                let dw1_dx = (sy2 - sy0) * inv_area;
+                let dw1_dy = (sx0 - sx2) * inv_area;
+                let dw2_dx = -dw0_dx - dw1_dx;
+                let dw2_dy = -dw0_dy - dw1_dy;
+                let start_x = min_x as f32 + 0.5;
+                let start_y = min_y as f32 + 0.5;
+                let mut w0_row = ((sx1 - start_x) * (sy2 - start_y)
+                    - (sy1 - start_y) * (sx2 - start_x))
+                    * inv_area;
+                let mut w1_row = ((sx2 - start_x) * (sy0 - start_y)
+                    - (sy2 - start_y) * (sx0 - start_x))
+                    * inv_area;
+                let mut w2_row = 1.0 - w0_row - w1_row;
+                let dz_dx = sz0 * dw0_dx + sz1 * dw1_dx + sz2 * dw2_dx;
+                let dz_dy = sz0 * dw0_dy + sz1 * dw1_dy + sz2 * dw2_dy;
+                let mut z_row = sz0 * w0_row + sz1 * w1_row + sz2 * w2_row;
+                let do_clip =
+                    c.clip_axis != 0 && (c.clipped(wp0) || c.clipped(wp1) || c.clipped(wp2));
+                let is_clay = c.mat_mode == 1;
+                let (cr, cg, cb) = (
+                    obj.color[0] as f32,
+                    obj.color[1] as f32,
+                    obj.color[2] as f32,
+                );
+                for py in min_y..=max_y {
+                    let (mut w0, mut w1, mut w2, mut z) = (w0_row, w1_row, w2_row, z_row);
+                    let row = py as usize * w;
+                    for px in min_x..=max_x {
+                        if w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0 {
+                            let keep = if do_clip {
+                                let wx = wp0.x * w0 + wp1.x * w1 + wp2.x * w2;
+                                let wy = wp0.y * w0 + wp1.y * w1 + wp2.y * w2;
+                                let wz = wp0.z * w0 + wp1.z * w1 + wp2.z * w2;
+                                !c.clipped(Vec3::new(wx, wy, wz))
+                            } else {
+                                true
+                            };
+                            if keep {
+                                let idx = row + px as usize;
+                                if z < c.zbuf[idx] {
+                                    c.zbuf[idx] = z;
+                                    let o = idx * 4;
+                                    if !smooth {
+                                        c.fb[o] = flat_shaded[0];
+                                        c.fb[o + 1] = flat_shaded[1];
+                                        c.fb[o + 2] = flat_shaded[2];
+                                        c.fb[o + 3] = 255;
+                                    } else {
+                                        let nx = n0.x * w0 + n1.x * w1 + n2.x * w2;
+                                        let ny = n0.y * w0 + n1.y * w1 + n2.y * w2;
+                                        let nz = n0.z * w0 + n1.z * w1 + n2.z * w2;
+                                        let inv_l =
+                                            1.0 / (nx * nx + ny * ny + nz * nz).sqrt().max(1e-6);
+                                        let (nnx, nny, nnz) = (nx * inv_l, ny * inv_l, nz * inv_l);
+                                        let ndl = (nnx * key_light.x
+                                            + nny * key_light.y
+                                            + nnz * key_light.z)
+                                            .max(0.0);
+                                        let hemi = 0.5 + 0.5 * nny;
+                                        let (lum, spec) = if is_clay {
+                                            (0.34 + 0.54 * ndl + 0.14 * hemi + sel_boost, 0.0)
+                                        } else {
+                                            let ndr = (nnx * rim_light.x
+                                                + nny * rim_light.y
+                                                + nnz * rim_light.z)
+                                                .max(0.0);
+                                            let nh =
+                                                (nnx * half_v.x + nny * half_v.y + nnz * half_v.z)
+                                                    .max(0.0);
+                                            let nh2 = nh * nh;
+                                            let nh4 = nh2 * nh2;
+                                            let nh16 = nh4 * nh4 * nh4 * nh4;
+                                            (
+                                                0.30 + 0.58 * ndl
+                                                    + 0.16 * ndr
+                                                    + 0.10 * hemi
+                                                    + sel_boost,
+                                                nh16 * 64.0,
+                                            )
+                                        };
+                                        c.fb[o] = (cr * lum + spec).clamp(0.0, 255.0) as u8;
+                                        c.fb[o + 1] = (cg * lum + spec).clamp(0.0, 255.0) as u8;
+                                        c.fb[o + 2] = (cb * lum + spec).clamp(0.0, 255.0) as u8;
+                                        c.fb[o + 3] = 255;
+                                    }
+                                }
+                            }
+                        }
+                        w0 += dw0_dx;
+                        w1 += dw1_dx;
+                        w2 += dw2_dx;
+                        z += dz_dx;
+                    }
+                    w0_row += dw0_dy;
+                    w1_row += dw1_dy;
+                    w2_row += dw2_dy;
+                    z_row += dz_dy;
+                }
+            }
+
+            if obj.flags != 0 {
+                let ring_rgb = if (obj.flags & 2) != 0 {
+                    [255, 93, 122]
+                } else {
+                    [14, 165, 233]
+                };
+                let r = 0.62 * obj.scale.x.max(obj.scale.y).max(obj.scale.z);
+                let segs = 24;
+                for i in 0..segs {
+                    let a0 = (i as f32 / segs as f32) * TAU;
+                    let a1 = ((i + 1) as f32 / segs as f32) * TAU;
+                    let p0 = obj
+                        .pos
+                        .add(c.cam_right.scale(a0.cos() * r))
+                        .add(c.cam_up.scale(a0.sin() * r));
+                    let p1 = obj
+                        .pos
+                        .add(c.cam_right.scale(a1.cos() * r))
+                        .add(c.cam_up.scale(a1.sin() * r));
+                    c.draw_line_3d(p0, p1, ring_rgb, true);
+                }
+            }
+        }
+        (c.fb, c.zbuf)
+    }
+
+    #[test]
+    fn rasterizer_parity_across_flat_clay_smooth_and_clipped_modes() {
+        let w = 240;
+        let h = 180;
+        let objs = vec![
+            // Sphere (smooth indexed mesh)
+            SceneObj {
+                shape_id: 1,
+                pos: Vec3::new(-1.1, 0.2, 0.0),
+                scale: Vec3::new(1.8, 1.8, 1.8),
+                rot_y: 0.4,
+                rot_x: 0.25,
+                color: [14, 165, 233],
+                flags: 0,
+            },
+            // Torus (selected boost + shared vertices)
+            SceneObj {
+                shape_id: 3,
+                pos: Vec3::new(1.1, -0.1, 0.2),
+                scale: Vec3::new(1.6, 1.6, 1.6),
+                rot_y: -0.6,
+                rot_x: 0.35,
+                color: [236, 72, 153],
+                flags: 2,
+            },
+            // Object partially behind the camera near plane (tests v_valid skipping)
+            SceneObj {
+                shape_id: 0,
+                pos: Vec3::new(0.0, 2.2, 8.5),
+                scale: Vec3::new(1.0, 1.0, 1.0),
+                rot_y: 0.2,
+                rot_x: 0.1,
+                color: [34, 197, 94],
+                flags: 0,
+            },
+        ];
+
+        let configs: &[(u8, u8, f32, &str)] = &[
+            (0, 0, 0.0, "smooth standard"),
+            (1, 0, 0.0, "smooth clay"),
+            (2, 0, 0.0, "flat faceted"),
+            (0, 1, 0.0, "smooth clipped x"),
+            (1, 2, 0.1, "clay clipped y"),
+            (2, 3, 0.0, "flat clipped z"),
+        ];
+
+        for &(mat_mode, clip_axis, clip_pos, label) in configs {
+            let mut r = Renderer::new();
+            r.canvas.resize(w, h);
+            r.canvas.show_grid = false;
+            r.canvas.show_cursor = false;
+            r.canvas.mat_mode = mat_mode;
+            r.canvas.clip_axis = clip_axis;
+            r.canvas.clip_pos = clip_pos;
+            // Clear flags/draw_mesh directly (without bounds/slice lines) to match reference
+            r.canvas.clear();
+            for obj in &objs {
+                let mesh = build_shape_mesh(obj.shape_id, 1);
+                r.canvas.draw_mesh(obj, &mesh);
+            }
+
+            let (ref_fb, ref_z) = render_reference(w, h, mat_mode, clip_axis, clip_pos, &objs);
+
+            let mut drawn_pixels = 0usize;
+            for i in 0..(w * h) {
+                let z_actual = r.canvas.zbuf[i];
+                let z_ref = ref_z[i];
+                if z_ref.is_infinite() {
+                    assert!(
+                        z_actual.is_infinite(),
+                        "{label}: pixel {i} unexpectedly drawn (z={z_actual})"
+                    );
+                } else {
+                    drawn_pixels += 1;
+                    assert!(
+                        (z_actual - z_ref).abs() < 1e-4,
+                        "{label}: pixel {i} depth mismatch actual={z_actual} ref={z_ref}"
+                    );
+                    let o = i * 4;
+                    for ch in 0..4 {
+                        let diff = (r.canvas.fb[o + ch] as i32 - ref_fb[o + ch] as i32).abs();
+                        assert!(
+                            diff <= 1,
+                            "{label}: pixel {i} ch {ch} mismatch actual={} ref={}",
+                            r.canvas.fb[o + ch],
+                            ref_fb[o + ch]
+                        );
+                    }
+                }
+            }
+            assert!(
+                drawn_pixels > 500,
+                "{label}: expected >500 drawn pixels, got {drawn_pixels}"
+            );
+        }
     }
 }
