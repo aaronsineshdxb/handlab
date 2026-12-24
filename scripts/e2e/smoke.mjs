@@ -368,7 +368,7 @@ if (part === "all" || part === "lessons") {
     const { context, page, pageErrors } = await openPage({
       viewport: { width: 1280, height: 720 },
     });
-    const rail = 'nav.sc-rail button[aria-controls="sc-drawer-lessons"]';
+    const rail = 'nav.sc-rail button[aria-label="Learn lessons"]';
     const joined = () =>
       page.waitForFunction(
         () =>
