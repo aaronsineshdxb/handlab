@@ -91,6 +91,7 @@ export class DepthAnythingV2Provider implements DepthProvider {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private scratch: HTMLCanvasElement | null = null;
   private scratchCtx: CanvasRenderingContext2D | null = null;
+  private directBitmapResize = true;
   private infers = 0;
   private inferErrors = 0;
   private fpsT0 = 0;
@@ -305,31 +306,72 @@ export class DepthAnythingV2Provider implements DepthProvider {
     this.paused = paused;
   }
 
-  /** Returns true when a frame was posted to the worker (reply reschedules). */
-  private async inferOnce(): Promise<boolean> {
-    const video = this.video;
-    if (!video || video.readyState < 2 || video.videoWidth === 0) return false;
+  private drawToScratch(
+    video: HTMLVideoElement,
+    w: number,
+    h: number,
+  ): HTMLCanvasElement | null {
     if (!this.scratch) {
       this.scratch = document.createElement("canvas");
       this.scratchCtx = this.scratch.getContext("2d", {
         willReadFrequently: true,
       });
-      if (!this.scratchCtx) return false;
+      if (!this.scratchCtx) {
+        this.scratch = null;
+        return null;
+      }
     }
-    const scale = INFER_W / video.videoWidth;
-    const w = INFER_W;
-    const h = Math.max(16, Math.round(video.videoHeight * scale));
     if (this.scratch.width !== w || this.scratch.height !== h) {
       this.scratch.width = w;
       this.scratch.height = h;
     }
     const g = this.scratchCtx;
-    if (!g) return false;
+    if (!g) return null;
     g.drawImage(video, 0, 0, w, h);
+    return this.scratch;
+  }
+
+  /** Returns true when a frame was posted to the worker (reply reschedules). */
+  private async inferOnce(): Promise<boolean> {
+    const video = this.video;
+    if (!video || video.readyState < 2 || video.videoWidth === 0) return false;
+    const scale = INFER_W / video.videoWidth;
+    const w = INFER_W;
+    const h = Math.max(16, Math.round(video.videoHeight * scale));
     this.lastInferStart = performance.now();
     if (this.worker) {
       this.inFlight = true;
-      const bmp = await createImageBitmap(this.scratch);
+      let bmp: ImageBitmap;
+      if (this.directBitmapResize) {
+        try {
+          bmp = await createImageBitmap(video, {
+            resizeWidth: w,
+            resizeHeight: h,
+            resizeQuality: "low",
+          });
+        } catch {
+          if (!this.worker || !this.running) {
+            this.inFlight = false;
+            return false;
+          }
+          // Older browsers may reject resize options; fall back to scratch
+          // canvas for the remainder of the session.
+          this.directBitmapResize = false;
+          const scratch = this.drawToScratch(video, w, h);
+          if (!scratch) {
+            this.inFlight = false;
+            return false;
+          }
+          bmp = await createImageBitmap(scratch);
+        }
+      } else {
+        const scratch = this.drawToScratch(video, w, h);
+        if (!scratch) {
+          this.inFlight = false;
+          return false;
+        }
+        bmp = await createImageBitmap(scratch);
+      }
       if (!this.worker || !this.running) {
         bmp.close();
         this.inFlight = false;
@@ -340,9 +382,11 @@ export class DepthAnythingV2Provider implements DepthProvider {
     }
     const est = this.estimator;
     if (!est) return false;
+    const scratch = this.drawToScratch(video, w, h);
+    if (!scratch) return false;
     this.inFlight = true;
     try {
-      this.map = { ...packDepth(await est(this.scratch)), t: performance.now() };
+      this.map = { ...packDepth(await est(scratch)), t: performance.now() };
       this.inferErrors = 0;
       this.infers++;
       if (this.infers % 8 === 1) this.fpsT0 = this.map.t;
@@ -405,6 +449,7 @@ export class DepthAnythingV2Provider implements DepthProvider {
     this.video = null;
     this.scratch = null;
     this.scratchCtx = null;
+    this.directBitmapResize = true;
     this.setStatus("off", "");
   }
 }
