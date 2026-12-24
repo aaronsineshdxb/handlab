@@ -115,7 +115,9 @@ function substitute(
     if (!Object.hasOwn(rolls, name)) return whole;
     const rolled = rolls[name];
     if (typeof rolled !== "number" || !Number.isFinite(rolled)) return whole;
-    const decimals = Object.hasOwn(specs, name) ? specs[name]?.decimals ?? 2 : 2;
+    const decimals = Object.hasOwn(specs, name)
+      ? (specs[name]?.decimals ?? 2)
+      : 2;
     return formatNum(rolled, decimals);
   });
 }
@@ -234,7 +236,9 @@ function writeRollStore(store: RollStore): void {
 export function ensureRolls(lesson: Lesson): VarRolls {
   if (!lesson.vars || Object.keys(lesson.vars).length === 0) return {};
   const store = readRollStore();
-  const existing = Object.hasOwn(store, lesson.id) ? store[lesson.id] : undefined;
+  const existing = Object.hasOwn(store, lesson.id)
+    ? store[lesson.id]
+    : undefined;
   if (existing?.rolls) return existing.rolls;
   const rolls = rollVars(lesson.vars);
   Object.defineProperty(store, lesson.id, {

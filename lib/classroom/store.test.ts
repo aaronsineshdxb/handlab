@@ -724,7 +724,9 @@ describe("closed-session eviction and disk cap", () => {
     const baseTime = Date.now() - 60_000;
     const codes: string[] = [];
     for (let i = 0; i < MAX_SESSIONS; i++) {
-      const code = `C${String(i).padStart(4, "2")}`.replace(/0/g, "2").replace(/1/g, "3");
+      const code = `C${String(i).padStart(4, "2")}`
+        .replace(/0/g, "2")
+        .replace(/1/g, "3");
       const fileStem = `${code}-${i}`;
       codes.push(fileStem);
       const session: ClassSession = {
@@ -766,7 +768,9 @@ describe("closed-session eviction and disk cap", () => {
       const file = join(dir, `LIVE-${i}.json`);
       liveFiles.push(file);
       const session: ClassSession = {
-        code: `L${String(i).padStart(4, "2")}`.replace(/0/g, "2").replace(/1/g, "3"),
+        code: `L${String(i).padStart(4, "2")}`
+          .replace(/0/g, "2")
+          .replace(/1/g, "3"),
         token: `tok-${i}`,
         createdAt: Date.now() - (MAX_SESSIONS - i) * 10,
         closed: false,

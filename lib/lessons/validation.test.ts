@@ -69,9 +69,12 @@ describe("lesson import validation", () => {
     "__proto__",
     "valueOf",
     "hasOwnProperty",
-  ])("rejects control characters and Object.prototype keys in lesson id %j", (id) => {
-    expect(isLesson(mutate((draft) => void (draft.id = id)))).toBe(false);
-  });
+  ])(
+    "rejects control characters and Object.prototype keys in lesson id %j",
+    (id) => {
+      expect(isLesson(mutate((draft) => void (draft.id = id)))).toBe(false);
+    },
+  );
 
   it.each([
     "a\r=INERT_MARKER",
@@ -81,9 +84,14 @@ describe("lesson import validation", () => {
     "toString",
     "constructor",
     "__proto__",
-  ])("rejects control characters and Object.prototype keys in step id %j", (id) => {
-    expect(isLesson(mutate((draft) => void (draft.steps[0]!.id = id)))).toBe(false);
-  });
+  ])(
+    "rejects control characters and Object.prototype keys in step id %j",
+    (id) => {
+      expect(isLesson(mutate((draft) => void (draft.steps[0]!.id = id)))).toBe(
+        false,
+      );
+    },
+  );
 
   it.each(["shapes-101", "custom_lesson 2", "Unit 3 - Intro"])(
     "accepts printable non-prototype lesson id %j",
@@ -327,7 +335,9 @@ describe("lesson template vars", () => {
     "rejects prototype key %j in vars",
     (key) => {
       const crafted = mutate((draft) => {
-        draft.vars = JSON.parse(`{"${key}":{"min":1,"max":5,"step":1,"decimals":0}}`);
+        draft.vars = JSON.parse(
+          `{"${key}":{"min":1,"max":5,"step":1,"decimals":0}}`,
+        );
         draft.steps[0]!.prompt = `Value is {{${key}}}`;
       });
       expect(isLesson(crafted)).toBe(false);
@@ -378,7 +388,15 @@ describe("solution scene ghosts", () => {
     const badScale = mutate((draft) => {
       draft.steps[0]!.solution = {
         version: 1,
-        objects: [{ s: "cube", c: "#0D9488", p: [0, 0, 0], r: [0, 0, 0], k: [1e300, 1, 1] }],
+        objects: [
+          {
+            s: "cube",
+            c: "#0D9488",
+            p: [0, 0, 0],
+            r: [0, 0, 0],
+            k: [1e300, 1, 1],
+          },
+        ],
         chains: [],
       };
     });
@@ -427,10 +445,20 @@ describe("sanitizeLesson", () => {
                 r: [0, 1, 0],
               },
             ],
-            chains: [[[0, 0, 0], [1, 0, 0]]],
+            chains: [
+              [
+                [0, 0, 0],
+                [1, 0, 0],
+              ],
+            ],
           },
           checks: [
-            { kind: "place-count", shape: "cube", count: "{{n}}", checkMarker: "drop-me" },
+            {
+              kind: "place-count",
+              shape: "cube",
+              count: "{{n}}",
+              checkMarker: "drop-me",
+            },
             { kind: "chain-closed", minPoints: 3, checkMarker: "drop-me" },
             { kind: "area-gt", min: 2, checkMarker: "drop-me" },
             { kind: "angle-at", min: 45, max: 90, checkMarker: "drop-me" },
@@ -475,10 +503,21 @@ describe("sanitizeLesson", () => {
           solution: {
             version: 1,
             objects: [
-              { s: "cube", c: "#0D9488", p: [0, 0, 0], r: [0, 0, 0], k: [1, 2, 3] },
+              {
+                s: "cube",
+                c: "#0D9488",
+                p: [0, 0, 0],
+                r: [0, 0, 0],
+                k: [1, 2, 3],
+              },
               { s: "sphere", c: "#112233", p: [1, 0, 0], r: [0, 1, 0] },
             ],
-            chains: [[[0, 0, 0], [1, 0, 0]]],
+            chains: [
+              [
+                [0, 0, 0],
+                [1, 0, 0],
+              ],
+            ],
           },
           checks: [
             { kind: "place-count", shape: "cube", count: "{{n}}" },
@@ -486,13 +525,25 @@ describe("sanitizeLesson", () => {
             { kind: "area-gt", min: 2 },
             { kind: "angle-at", min: 45, max: 90 },
             { kind: "length-range", min: 1, max: 4 },
-            { kind: "numeric", question: "How many?", answer: "{{n}}", tolerance: 0.1 },
-            { kind: "quiz", question: "Pick one", options: ["A", "B"], answer: 0 },
+            {
+              kind: "numeric",
+              question: "How many?",
+              answer: "{{n}}",
+              tolerance: 0.1,
+            },
+            {
+              kind: "quiz",
+              question: "Pick one",
+              options: ["A", "B"],
+              answer: 0,
+            },
           ],
         },
       ],
     });
-    expect("extraMarker" in (clean as unknown as Record<string, unknown>)).toBe(false);
+    expect("extraMarker" in (clean as unknown as Record<string, unknown>)).toBe(
+      false,
+    );
     expect("k" in clean!.steps[0]!.solution!.objects[1]!).toBe(false);
     expect(clean).not.toBe(raw);
   });
@@ -506,15 +557,29 @@ describe("sanitizeLesson", () => {
         {
           ...structuredClone(lesson.steps[0]!),
           stepMarker: "drop-me",
-          checks: [{ kind: "place-count", shape: "cube", count: 3, checkMarker: "drop-me" }],
+          checks: [
+            {
+              kind: "place-count",
+              shape: "cube",
+              count: 3,
+              checkMarker: "drop-me",
+            },
+          ],
         },
       ],
     };
     const next = addImportedLesson([lesson], imported);
     expect(next).toHaveLength(2);
     const added = next[1]!;
-    expect("extraMarker" in (added as unknown as Record<string, unknown>)).toBe(false);
-    expect("stepMarker" in (added.steps[0] as unknown as Record<string, unknown>)).toBe(false);
-    expect("checkMarker" in (added.steps[0]!.checks[0] as unknown as Record<string, unknown>)).toBe(false);
+    expect("extraMarker" in (added as unknown as Record<string, unknown>)).toBe(
+      false,
+    );
+    expect(
+      "stepMarker" in (added.steps[0] as unknown as Record<string, unknown>),
+    ).toBe(false);
+    expect(
+      "checkMarker" in
+        (added.steps[0]!.checks[0] as unknown as Record<string, unknown>),
+    ).toBe(false);
   });
 });

@@ -12,15 +12,22 @@ import TeacherPage from "./page";
 
 const clientMocks = vi.hoisted(() => ({
   closeClass: vi.fn(),
-  fetchClassState: vi.fn<
-    (code: string, token: string, etag?: string | null) => Promise<ClassStateFetchResult>
-  >(),
+  fetchClassState:
+    vi.fn<
+      (
+        code: string,
+        token: string,
+        etag?: string | null,
+      ) => Promise<ClassStateFetchResult>
+    >(),
   hostClass: vi.fn(),
 }));
 
 vi.mock("../../lib/classroom/client", () => clientMocks);
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+(
+  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
 
 const HOSTING_KEY = "handlab.teacher.v1";
 
@@ -103,12 +110,20 @@ describe("TeacherPage roster keyboard scroll region accessibility", () => {
 
     const table = wrap?.querySelector("table.teacher-table");
     expect(table).not.toBeNull();
-    expect(table?.querySelector("caption.sr-only")?.textContent).toBe("Student progress roster");
-
-    const colHeaders = Array.from(table?.querySelectorAll('thead th[scope="col"]') ?? []).map(
-      (th) => th.textContent,
+    expect(table?.querySelector("caption.sr-only")?.textContent).toBe(
+      "Student progress roster",
     );
-    expect(colHeaders).toEqual(["Student", "Step", "Score", "Hints", "Last seen"]);
+
+    const colHeaders = Array.from(
+      table?.querySelectorAll('thead th[scope="col"]') ?? [],
+    ).map((th) => th.textContent);
+    expect(colHeaders).toEqual([
+      "Student",
+      "Step",
+      "Score",
+      "Hints",
+      "Last seen",
+    ]);
 
     const rowHeader = table?.querySelector('tbody th[scope="row"]');
     expect(rowHeader?.textContent).toBe("Maya Chen");
@@ -116,8 +131,12 @@ describe("TeacherPage roster keyboard scroll region accessibility", () => {
 
   it("defines a visible :focus-visible outline rule on .teacher-table-wrap for keyboard and forced-colors users", () => {
     const css = readFileSync(resolve(__dirname, "teacher.css"), "utf8");
-    expect(css).toMatch(/\.teacher-table-wrap:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--color-focus\)/);
-    expect(css).toMatch(/\.teacher-table-wrap:focus-visible\s*\{[^}]*outline-offset:\s*2px/);
+    expect(css).toMatch(
+      /\.teacher-table-wrap:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--color-focus\)/,
+    );
+    expect(css).toMatch(
+      /\.teacher-table-wrap:focus-visible\s*\{[^}]*outline-offset:\s*2px/,
+    );
   });
 });
 

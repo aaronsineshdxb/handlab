@@ -52,11 +52,9 @@ const isNumField = (
     isTemplateRef(value) &&
     varNames.has(templateName(value) ?? ""));
 
-const copyNum3 = (v: readonly [number, number, number]): [number, number, number] => [
-  v[0],
-  v[1],
-  v[2],
-];
+const copyNum3 = (
+  v: readonly [number, number, number],
+): [number, number, number] => [v[0], v[1], v[2]];
 
 /** Validate and rebuild a SceneData object from an explicit field allow-list. */
 const sanitizeSceneData = (value: unknown): SceneData | null => {
@@ -175,12 +173,11 @@ const sanitizeLessonCheck = (
       }
       return { kind: "place-count", shape: value.shape, count: value.count };
     case "chain-closed":
-      if (
-        !(
-          isNonNegativeInteger(value.minPoints) ||
-          (typeof value.minPoints === "string" && isNumField(value.minPoints, varNames))
-        )
-      ) {
+      if (!(
+        isNonNegativeInteger(value.minPoints) ||
+        (typeof value.minPoints === "string" &&
+          isNumField(value.minPoints, varNames))
+      )) {
         return null;
       }
       return { kind: "chain-closed", minPoints: value.minPoints };
@@ -204,7 +201,10 @@ const sanitizeLessonCheck = (
         }
         return { kind: "angle-at", min: value.min, max: value.max };
       }
-      if (!isNumField(value.min, varNames) || !isNumField(value.max, varNames)) {
+      if (
+        !isNumField(value.min, varNames) ||
+        !isNumField(value.max, varNames)
+      ) {
         return null;
       }
       return { kind: "angle-at", min: value.min, max: value.max };
@@ -220,7 +220,10 @@ const sanitizeLessonCheck = (
         }
         return { kind: "length-range", min: value.min, max: value.max };
       }
-      if (!isNumField(value.min, varNames) || !isNumField(value.max, varNames)) {
+      if (
+        !isNumField(value.min, varNames) ||
+        !isNumField(value.max, varNames)
+      ) {
         return null;
       }
       return { kind: "length-range", min: value.min, max: value.max };

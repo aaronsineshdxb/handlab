@@ -276,7 +276,6 @@ export default function TeacherPage() {
         </header>
       }
     >
-
       {!hosting && (
         <section className="teacher-card" aria-label="Host a class">
           <h2 className="teacher-card__label">1 · Assign a lesson</h2>

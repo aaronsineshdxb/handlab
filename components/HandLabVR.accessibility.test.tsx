@@ -4,7 +4,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+(
+  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
 
 vi.mock("../lib/vr-engine", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../lib/vr-engine")>();
@@ -101,7 +103,10 @@ describe("HandLabVR mobile drawer focus and Escape handling", () => {
   let root: Root | null = null;
 
   function mockViewport(width: number): void {
-    Object.defineProperty(window, "innerWidth", { value: width, configurable: true });
+    Object.defineProperty(window, "innerWidth", {
+      value: width,
+      configurable: true,
+    });
     Object.defineProperty(window, "matchMedia", {
       writable: true,
       configurable: true,
@@ -146,8 +151,10 @@ describe("HandLabVR mobile drawer focus and Escape handling", () => {
     mockViewport(720);
     const container = await mountVr();
 
-    const toolsToggle = container.querySelector<HTMLButtonElement>(".vr-tools-toggle");
-    const hintToggle = container.querySelector<HTMLButtonElement>(".vr-hint-toggle");
+    const toolsToggle =
+      container.querySelector<HTMLButtonElement>(".vr-tools-toggle");
+    const hintToggle =
+      container.querySelector<HTMLButtonElement>(".vr-hint-toggle");
     const toolbar = container.querySelector<HTMLElement>("#vr-toolbar");
     const hint = container.querySelector<HTMLElement>("#vr-controls-hint");
 
@@ -167,7 +174,9 @@ describe("HandLabVR mobile drawer focus and Escape handling", () => {
 
     // Escape closes #vr-toolbar and restores focus to .vr-tools-toggle.
     await act(async () => {
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
       await Promise.resolve();
       await Promise.resolve();
     });
@@ -186,7 +195,9 @@ describe("HandLabVR mobile drawer focus and Escape handling", () => {
 
     // Escape closes #vr-controls-hint and restores focus to .vr-hint-toggle.
     await act(async () => {
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
       await Promise.resolve();
       await Promise.resolve();
     });
@@ -210,7 +221,9 @@ describe("HandLabVR mobile drawer focus and Escape handling", () => {
     expect(document.activeElement).toBe(canvas);
 
     await act(async () => {
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
       await Promise.resolve();
       await Promise.resolve();
     });

@@ -7,7 +7,12 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { createHash, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
+import {
+  createHash,
+  randomInt,
+  randomUUID,
+  timingSafeEqual,
+} from "node:crypto";
 import { join } from "node:path";
 import { CODE_ALPHABET, CODE_LENGTH } from "./constants";
 import type { Lesson } from "../lessons/types";
@@ -334,7 +339,10 @@ export function pruneExpired(
     }
   }
   const maxTotal = options.reserveSlot ? MAX_SESSIONS - 1 : MAX_SESSIONS;
-  if (occupying < MAX_SESSIONS && occupying + closedSessions.length > maxTotal) {
+  if (
+    occupying < MAX_SESSIONS &&
+    occupying + closedSessions.length > maxTotal
+  ) {
     closedSessions.sort(
       (a, b) =>
         a.createdAt - b.createdAt || a.sessionPath.localeCompare(b.sessionPath),

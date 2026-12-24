@@ -87,7 +87,10 @@ function getClientIp(req: Request): string {
   return "local";
 }
 
-function checkRateLimit(ip: string, now: number = Date.now()): { allowed: true } | { allowed: false; retryAfterSec: number } {
+function checkRateLimit(
+  ip: string,
+  now: number = Date.now(),
+): { allowed: true } | { allowed: false; retryAfterSec: number } {
   const cutoff = now - RATE_LIMIT_WINDOW_MS;
 
   if (rateLimitHits.size >= RATE_LIMIT_MAX_KEYS && !rateLimitHits.has(ip)) {
@@ -106,7 +109,10 @@ function checkRateLimit(ip: string, now: number = Date.now()): { allowed: true }
   const recent = (rateLimitHits.get(ip) ?? []).filter((t) => t > cutoff);
   if (recent.length >= RATE_LIMIT_MAX_REQUESTS) {
     const oldest = recent[0] ?? now;
-    const retryAfterSec = Math.max(1, Math.ceil((oldest + RATE_LIMIT_WINDOW_MS - now) / 1000));
+    const retryAfterSec = Math.max(
+      1,
+      Math.ceil((oldest + RATE_LIMIT_WINDOW_MS - now) / 1000),
+    );
     rateLimitHits.set(ip, recent);
     return { allowed: false, retryAfterSec };
   }

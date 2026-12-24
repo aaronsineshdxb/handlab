@@ -9,7 +9,9 @@ vi.mock("../lib/caps", () => ({
 
 import VrEntry from "./VrEntry";
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+(
+  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
 
 let root: Root | null = null;
 let container: HTMLElement | null = null;
@@ -40,9 +42,15 @@ describe("VrEntry iPadOS fallback accessibility", () => {
       );
     });
 
-    const skipLink = container.querySelector('a.skip-link[href="#main-content"]') as HTMLAnchorElement | null;
-    const main = container.querySelector("main#main-content.vr-fatal") as HTMLElement | null;
-    const backLink = main?.querySelector('a[href="/"]') as HTMLAnchorElement | null;
+    const skipLink = container.querySelector(
+      'a.skip-link[href="#main-content"]',
+    ) as HTMLAnchorElement | null;
+    const main = container.querySelector(
+      "main#main-content.vr-fatal",
+    ) as HTMLElement | null;
+    const backLink = main?.querySelector(
+      'a[href="/"]',
+    ) as HTMLAnchorElement | null;
 
     expect(skipLink).not.toBeNull();
     expect(main).not.toBeNull();

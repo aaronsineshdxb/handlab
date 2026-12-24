@@ -1,6 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { AnimatePresence, useReducedMotion } from "motion/react";
 import {
   HandLabEngine,
@@ -78,9 +85,17 @@ import ClassCard from "./ClassCard";
 import { createSceneSync } from "../lib/sceneSync";
 import { loadShortcutsEnabled, saveShortcutsEnabled } from "../lib/shortcuts";
 
-const FOUNDATIONS: ShapeName[] = ["cube", "prism", "sphere", "cylinder", "cone", "pyramid"];
+const FOUNDATIONS: ShapeName[] = [
+  "cube",
+  "prism",
+  "sphere",
+  "cylinder",
+  "cone",
+  "pyramid",
+];
 
-type DrawerId = "shapes" | "line" | "controls" | "settings" | "help" | "lessons";
+type DrawerId =
+  "shapes" | "line" | "controls" | "settings" | "help" | "lessons";
 type LabMode = "learn" | "studio";
 
 const MODE_OPTIONS: readonly { id: LabMode; label: string }[] = [
@@ -98,8 +113,15 @@ const DEFAULT_STUDIO: StudioState = {
 
 const EMPTY_SCENE_OBJECTS: SceneObjectSummary[] = [];
 
-function sliderTrackStyle(value: number, min: number, max: number): CSSProperties {
-  const pct = max > min ? Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100)) : 0;
+function sliderTrackStyle(
+  value: number,
+  min: number,
+  max: number,
+): CSSProperties {
+  const pct =
+    max > min
+      ? Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100))
+      : 0;
   return { "--pct": `${pct.toFixed(1)}%` } as CSSProperties;
 }
 
@@ -117,7 +139,9 @@ function UnifiedLab() {
   const reduceMotion = useReducedMotion();
   const [narrow, setNarrow] = useState(() => isNarrowViewport());
   const [ui, setUi] = useState<UiState>(initialUiState);
-  const [dims, setDims] = useState<ShapeDims>({ ...SHAPE_DEFS.cylinder.defaults });
+  const [dims, setDims] = useState<ShapeDims>({
+    ...SHAPE_DEFS.cylinder.defaults,
+  });
   const [studio, setStudio] = useState(false);
   const [studioState, setStudioState] = useState<StudioState>(DEFAULT_STUDIO);
   const [shortcutsOn, setShortcutsOn] = useState(() => loadShortcutsEnabled());
@@ -152,7 +176,9 @@ function UnifiedLab() {
   const [rollsVersion, setRollsVersion] = useState(0);
   // Classroom (#13): joined class + per-lesson hint-ladder usage that rides
   // along with classroom progress uploads.
-  const [classState, setClassState] = useState<JoinState | null>(() => loadJoinState());
+  const [classState, setClassState] = useState<JoinState | null>(() =>
+    loadJoinState(),
+  );
   const hintsRef = useRef<Record<string, number>>({});
   // The class assignment already started on this page (`code:lessonId`).
   const appliedClassRef = useRef<string | null>(null);
@@ -206,32 +232,55 @@ function UnifiedLab() {
   // ---- engine lifecycle (sandbox scene, hand tracking, lines, depth) ----
   useEffect(() => {
     if (
-      !canvasRef.current || !videoRef.current || !skelRef.current ||
-      !cursor2dRef.current || !toastRef.current || !dHandRef.current ||
-      !tHandRef.current || !tPinchRef.current || !tXyzRef.current ||
-      !tCountRef.current || !tModelRef.current || !tFpsRef.current ||
+      !canvasRef.current ||
+      !videoRef.current ||
+      !skelRef.current ||
+      !cursor2dRef.current ||
+      !toastRef.current ||
+      !dHandRef.current ||
+      !tHandRef.current ||
+      !tPinchRef.current ||
+      !tXyzRef.current ||
+      !tCountRef.current ||
+      !tModelRef.current ||
+      !tFpsRef.current ||
       !tDetectRef.current ||
-      !tPrRef.current || !tZRef.current || !depthiRef.current
+      !tPrRef.current ||
+      !tZRef.current ||
+      !depthiRef.current
     )
       return;
     const toastEl = toastRef.current;
     const hud: HudNodes = {
-      "d-hand": dHandRef.current, "t-hand": tHandRef.current,
-      "t-pinch": tPinchRef.current, "t-xyz": tXyzRef.current,
-      "t-count": tCountRef.current, "t-model": tModelRef.current,
-      "t-fps": tFpsRef.current, "t-detect": tDetectRef.current,
+      "d-hand": dHandRef.current,
+      "t-hand": tHandRef.current,
+      "t-pinch": tPinchRef.current,
+      "t-xyz": tXyzRef.current,
+      "t-count": tCountRef.current,
+      "t-model": tModelRef.current,
+      "t-fps": tFpsRef.current,
+      "t-detect": tDetectRef.current,
       "t-pr": tPrRef.current,
-      "t-z": tZRef.current, depthi: depthiRef.current,
+      "t-z": tZRef.current,
+      depthi: depthiRef.current,
     };
     let engine: LabEngine | null = null;
     let disposed = false;
     const sceneSync = createSceneSync(() => setSceneTick((t) => t + 1));
     const opts = {
-      canvas: canvasRef.current, video: videoRef.current, skel: skelRef.current,
-      cursor2d: cursor2dRef.current, toast: toastEl, hud,
+      canvas: canvasRef.current,
+      video: videoRef.current,
+      skel: skelRef.current,
+      cursor2d: cursor2dRef.current,
+      toast: toastEl,
+      hud,
       emit: setUi,
       onCamLive: () => {
-        if (isNarrowViewport()) { setDrawer(null); setMathOpen(false); } setPreviewOpen(true);
+        if (isNarrowViewport()) {
+          setDrawer(null);
+          setMathOpen(false);
+        }
+        setPreviewOpen(true);
       },
       // A fatal engine (lost WebGL context) is replaced by the fatal view:
       // stop its loops and listeners now rather than at unmount.
@@ -264,7 +313,8 @@ function UnifiedLab() {
       } catch (webglErr) {
         if (disposed) return;
         try {
-          const { HandLabFallbackEngine: Fallback } = await import("../lib/fallback2d");
+          const { HandLabFallbackEngine: Fallback } =
+            await import("../lib/fallback2d");
           if (disposed) return;
           engine = new Fallback(opts);
           setIs2D(true);
@@ -445,25 +495,31 @@ function UnifiedLab() {
     });
   }, []);
 
-  const selectShape = useCallback((s: ShapeName) => {
-    engineRef.current?.setShape(s);
-    closeDrawer(true);
-  }, [closeDrawer]);
+  const selectShape = useCallback(
+    (s: ShapeName) => {
+      engineRef.current?.setShape(s);
+      closeDrawer(true);
+    },
+    [closeDrawer],
+  );
 
-  const setMode = useCallback((next: LabMode) => {
-    const isStudio = next === "studio";
-    setStudio(isStudio);
-    const activeDrawerId = lastDrawerRef.current;
-    const activeDrawerEl = activeDrawerId
-      ? document.getElementById(`sc-drawer-${activeDrawerId}`)
-      : null;
-    const fromInsideDrawer =
-      !!activeDrawerEl && activeDrawerEl.contains(document.activeElement);
-    closeDrawer(fromInsideDrawer);
-    if (!isStudio) {
-      setStudioState(DEFAULT_STUDIO);
-    }
-  }, [closeDrawer]);
+  const setMode = useCallback(
+    (next: LabMode) => {
+      const isStudio = next === "studio";
+      setStudio(isStudio);
+      const activeDrawerId = lastDrawerRef.current;
+      const activeDrawerEl = activeDrawerId
+        ? document.getElementById(`sc-drawer-${activeDrawerId}`)
+        : null;
+      const fromInsideDrawer =
+        !!activeDrawerEl && activeDrawerEl.contains(document.activeElement);
+      closeDrawer(fromInsideDrawer);
+      if (!isStudio) {
+        setStudioState(DEFAULT_STUDIO);
+      }
+    },
+    [closeDrawer],
+  );
 
   const download = (name: string, url: string) => {
     const a = document.createElement("a");
@@ -482,23 +538,28 @@ function UnifiedLab() {
   const onExportFile = useCallback(() => {
     const data = engineRef.current?.exportScene();
     if (!data) return;
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    const blob = new Blob([JSON.stringify(data, null, 2)], {
+      type: "application/json",
+    });
     const url = URL.createObjectURL(blob);
     download(`handlab-scene-${Date.now()}.json`, url);
     setTimeout(() => URL.revokeObjectURL(url), 5000);
   }, []);
 
-  const onImportFile = useCallback(async (f: File) => {
-    try {
-      const text = await f.text();
-      const ok = engineRef.current?.importSceneJson(text);
-      if (ok === false) {
-        showToast("Invalid scene JSON file");
+  const onImportFile = useCallback(
+    async (f: File) => {
+      try {
+        const text = await f.text();
+        const ok = engineRef.current?.importSceneJson(text);
+        if (ok === false) {
+          showToast("Invalid scene JSON file");
+        }
+      } catch {
+        showToast("Could not read selected scene file");
       }
-    } catch {
-      showToast("Could not read selected scene file");
-    }
-  }, [showToast]);
+    },
+    [showToast],
+  );
 
   // ---- ghost overlay (#8): translucent target-scene diff in the viewport ----
   const onGhostImport = useCallback(
@@ -671,13 +732,22 @@ function UnifiedLab() {
   // the last step of "Estimate Then Verify" could not be completed at all.
   useEffect(() => {
     if (!lessonId || !engineSnap) return;
-    const step = rolledLessons.find(({ id }) => id === lessonId)?.steps[lessonStep];
+    const step = rolledLessons.find(({ id }) => id === lessonId)?.steps[
+      lessonStep
+    ];
     if (!step || step.checks.length === 0) return;
     // Already at or past this step (resumed, or revisited via Back).
     if ((progressMap[lessonId]?.stepIdx ?? -1) >= lessonStep) return;
     if (!evalChecks(step.checks, engineSnap)) return;
     bumpProgress(lessonStep);
-  }, [lessonId, lessonStep, engineSnap, rolledLessons, progressMap, bumpProgress]);
+  }, [
+    lessonId,
+    lessonStep,
+    engineSnap,
+    rolledLessons,
+    progressMap,
+    bumpProgress,
+  ]);
 
   // Answers only land in the snapshot; the effect above records the step.
   const handleQuizAnswer = useCallback(
@@ -708,29 +778,29 @@ function UnifiedLab() {
     setTimeout(() => URL.revokeObjectURL(url), 5000);
   }, [lessonId, lessons]);
 
-  const onLessonImport = useCallback(async (f: File) => {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(await f.text()) as unknown;
-    } catch {
-      showToast("Invalid lesson JSON file");
-      return;
-    }
-    const cur = lessonsRef.current;
-    const next = addImportedLesson(cur, parsed);
-    if (next === cur) {
-      showToast("Lesson file was invalid or already imported");
-      return;
-    }
-    lessonsRef.current = next;
-    setLessons(next);
-    showToast("Lesson imported");
-  }, [showToast]);
-
-  const shapes = useMemo(
-    () => (studio ? [...SHAPES] : FOUNDATIONS),
-    [studio],
+  const onLessonImport = useCallback(
+    async (f: File) => {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(await f.text()) as unknown;
+      } catch {
+        showToast("Invalid lesson JSON file");
+        return;
+      }
+      const cur = lessonsRef.current;
+      const next = addImportedLesson(cur, parsed);
+      if (next === cur) {
+        showToast("Lesson file was invalid or already imported");
+        return;
+      }
+      lessonsRef.current = next;
+      setLessons(next);
+      showToast("Lesson imported");
+    },
+    [showToast],
   );
+
+  const shapes = useMemo(() => (studio ? [...SHAPES] : FOUNDATIONS), [studio]);
 
   const mid = mathIdFor(ui.shape);
   const shapeLabel = SHAPE_LABELS[ui.shape];
@@ -743,13 +813,21 @@ function UnifiedLab() {
         initial: reduceMotion ? false : { opacity: 0, y: 12 },
         animate: { opacity: 1, y: 0 },
         exit: reduceMotion ? { opacity: 0 } : { opacity: 0, y: 12 },
-        transition: { duration: reduceMotion ? 0 : 0.18, ease: [0.16, 1, 0.3, 1] as const },
+        transition: {
+          duration: reduceMotion ? 0 : 0.18,
+          ease: [0.16, 1, 0.3, 1] as const,
+        },
       }
     : {
         initial: reduceMotion ? false : { opacity: 0, x: -12, scale: 0.985 },
         animate: { opacity: 1, x: 0, scale: 1 },
-        exit: reduceMotion ? { opacity: 0 } : { opacity: 0, x: -12, scale: 0.985 },
-        transition: { duration: reduceMotion ? 0 : 0.18, ease: [0.16, 1, 0.3, 1] as const },
+        exit: reduceMotion
+          ? { opacity: 0 }
+          : { opacity: 0, x: -12, scale: 0.985 },
+        transition: {
+          duration: reduceMotion ? 0 : 0.18,
+          ease: [0.16, 1, 0.3, 1] as const,
+        },
       };
 
   const drawerClass = "sc-drawer" + (previewOpen ? " sc-drawer--compact" : "");
@@ -796,10 +874,16 @@ function UnifiedLab() {
     return (
       <PageShell mainClassName="vr-fatal">
         <div role="alert">
-          <h1>hand<span>lab</span></h1>
+          <h1>
+            hand<span>lab</span>
+          </h1>
           <p>{fatal}</p>
           <p>
-            <button type="button" className="btn" onClick={() => window.location.reload()}>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => window.location.reload()}
+            >
               Retry
             </button>
           </p>
@@ -816,9 +900,13 @@ function UnifiedLab() {
         <div className="sc-top-stack">
           <header className="sc-header">
             <div className="sc-brand">
-              <h1>handlab <span>· geometry</span></h1>
+              <h1>
+                handlab <span>· geometry</span>
+              </h1>
               <i>interactive 3D geometry workbench</i>
-              <div className="sc-domains"><DomainSwitcher active="geometry" /></div>
+              <div className="sc-domains">
+                <DomainSwitcher active="geometry" />
+              </div>
             </div>
             <div className="sc-mode-slot">
               <SegmentedControl
@@ -840,7 +928,8 @@ function UnifiedLab() {
                   if (ui.cam === "loading") {
                     // The label flips to "Cancel" the moment a start begins, so
                     // the second click of a double-click cancelled its own start.
-                    if (performance.now() - camLoadingAtRef.current < 500) return;
+                    if (performance.now() - camLoadingAtRef.current < 500)
+                      return;
                     engineRef.current?.cancelWebcamLoad();
                   } else {
                     camLoadingAtRef.current = performance.now();
@@ -848,20 +937,39 @@ function UnifiedLab() {
                   }
                 }}
               >
-                {ui.cam === "live" ? "Restart camera" : ui.cam === "loading" ? "Cancel" : "Enable hand tracking"}
+                {ui.cam === "live"
+                  ? "Restart camera"
+                  : ui.cam === "loading"
+                    ? "Cancel"
+                    : "Enable hand tracking"}
               </button>
-              <button type="button" className="sc-btn ghost" onClick={onPhoto}>Export PNG</button>
+              <button type="button" className="sc-btn ghost" onClick={onPhoto}>
+                Export PNG
+              </button>
             </div>
           </header>
 
-          <div className="sc-status-wrap" role="region" aria-label="Hand status">
+          <div
+            className="sc-status-wrap"
+            role="region"
+            aria-label="Hand status"
+          >
             <div className="sc-status" role="status" aria-label="Hand status">
               <span id="d-hand" className="dot off" ref={dHandRef}></span>
-              <span id="t-hand" ref={tHandRef}>none</span>
+              <span id="t-hand" ref={tHandRef}>
+                none
+              </span>
               <span aria-hidden="true">·</span>
-              <span id="t-pinch" ref={tPinchRef}>open</span>
+              <span id="t-pinch" ref={tPinchRef}>
+                open
+              </span>
               <span aria-hidden="true">·</span>
-              <span><b id="t-count" ref={tCountRef}>0</b> placed</span>
+              <span>
+                <b id="t-count" ref={tCountRef}>
+                  0
+                </b>{" "}
+                placed
+              </span>
               {is2D && (
                 <>
                   <span aria-hidden="true">·</span>
@@ -869,7 +977,10 @@ function UnifiedLab() {
                     className="sc-fallback-badge"
                     title="Running in 2D / software fallback mode (hardware WebGL unavailable)"
                   >
-                    <span className="sc-fallback-badge__dot" aria-hidden="true" />
+                    <span
+                      className="sc-fallback-badge__dot"
+                      aria-hidden="true"
+                    />
                     2D fallback
                   </span>
                 </>
@@ -879,7 +990,7 @@ function UnifiedLab() {
         </div>
       }
     >
-        <div className="sc-stage">
+      <div className="sc-stage">
         <canvas
           ref={canvasRef}
           id="scene"
@@ -892,15 +1003,16 @@ function UnifiedLab() {
           onPointerDown={(e) => e.currentTarget.focus({ preventScroll: true })}
         />
         <p id="scene-description" className="sr-only">
-          Interactive 3D geometry workspace. Focus this canvas to place shapes or drop line points
-          with Space, cycle placed solids with left and right brackets, move with Arrow keys and
-          PageUp or PageDown, delete with Delete or Backspace, and orbit, zoom, or reset the camera
-          with W, A, S, D, plus, minus, and 0. Single-pointer buttons are also available in the
-          Scene controller drawer.
+          Interactive 3D geometry workspace. Focus this canvas to place shapes
+          or drop line points with Space, cycle placed solids with left and
+          right brackets, move with Arrow keys and PageUp or PageDown, delete
+          with Delete or Backspace, and orbit, zoom, or reset the camera with W,
+          A, S, D, plus, minus, and 0. Single-pointer buttons are also available
+          in the Scene controller drawer.
         </p>
-          <div className="sc-grid-overlay" aria-hidden="true" />
-        </div>
-        <div id="cursor2d" ref={cursor2dRef}></div>
+        <div className="sc-grid-overlay" aria-hidden="true" />
+      </div>
+      <div id="cursor2d" ref={cursor2dRef}></div>
 
       <div className="sc-hud-body">
         <AnimatePresence mode="wait">
@@ -931,18 +1043,35 @@ function UnifiedLab() {
                 ))}
               </div>
               <h3 className="solid-math__h">Color</h3>
-              <ColorWell color={ui.color} onChange={(c) => engineRef.current?.setColor(c)} />
+              <ColorWell
+                color={ui.color}
+                onChange={(c) => engineRef.current?.setColor(c)}
+              />
               <h3 className="solid-math__h">View</h3>
               <div className="sc-chips">
-                <button type="button" className={"sc-chip" + (ui.spin ? " on" : "")} aria-pressed={ui.spin} onClick={() => engineRef.current?.toggleSpin()}>
+                <button
+                  type="button"
+                  className={"sc-chip" + (ui.spin ? " on" : "")}
+                  aria-pressed={ui.spin}
+                  onClick={() => engineRef.current?.toggleSpin()}
+                >
                   <RotateCwIcon size={13} />
                   <span>Spin</span>
                 </button>
-                <button type="button" className={"sc-chip" + (ui.grid ? " on" : "")} aria-pressed={ui.grid} onClick={() => engineRef.current?.toggleGrid()}>
+                <button
+                  type="button"
+                  className={"sc-chip" + (ui.grid ? " on" : "")}
+                  aria-pressed={ui.grid}
+                  onClick={() => engineRef.current?.toggleGrid()}
+                >
                   <GridIcon size={13} />
                   <span>Grid</span>
                 </button>
-                <button type="button" className="sc-chip" onClick={() => engineRef.current?.recenter()}>
+                <button
+                  type="button"
+                  className="sc-chip"
+                  onClick={() => engineRef.current?.recenter()}
+                >
                   <CrosshairIcon size={13} />
                   <span>Recenter</span>
                 </button>
@@ -1010,35 +1139,82 @@ function UnifiedLab() {
               </p>
               <h3 className="solid-math__h">Scene</h3>
               <div className="sc-chips">
-                <button type="button" className="sc-chip" onClick={() => engineRef.current?.saveToStorage()}>
+                <button
+                  type="button"
+                  className="sc-chip"
+                  onClick={() => engineRef.current?.saveToStorage()}
+                >
                   <SaveIcon size={13} />
                   <span>Save</span>
                 </button>
-                <button type="button" className="sc-chip" onClick={() => engineRef.current?.loadFromStorage()}>
+                <button
+                  type="button"
+                  className="sc-chip"
+                  onClick={() => engineRef.current?.loadFromStorage()}
+                >
                   <FolderOpenIcon size={13} />
                   <span>Load</span>
                 </button>
-                <button type="button" className="sc-chip" onClick={onExportFile}>
+                <button
+                  type="button"
+                  className="sc-chip"
+                  onClick={onExportFile}
+                >
                   <DownloadIcon size={13} />
                   <span>Export JSON</span>
                 </button>
-                <button type="button" className="sc-chip" onClick={() => fileRef.current?.click()}>
+                <button
+                  type="button"
+                  className="sc-chip"
+                  onClick={() => fileRef.current?.click()}
+                >
                   <UploadIcon size={13} />
                   <span>Import JSON</span>
                 </button>
               </div>
-              <input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void onImportFile(f); e.target.value = ""; }} />
+              <input
+                ref={fileRef}
+                type="file"
+                accept="application/json,.json"
+                hidden
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void onImportFile(f);
+                  e.target.value = "";
+                }}
+              />
               <h3 className="solid-math__h">Ghost overlay</h3>
               <div className="sc-chips">
-                <button type="button" className="sc-chip" onClick={() => ghostFileRef.current?.click()}>
+                <button
+                  type="button"
+                  className="sc-chip"
+                  onClick={() => ghostFileRef.current?.click()}
+                >
                   Import ghost
                 </button>
-                <button type="button" className="sc-chip" onClick={onGhostClear}>
+                <button
+                  type="button"
+                  className="sc-chip"
+                  onClick={onGhostClear}
+                >
                   Clear ghost
                 </button>
               </div>
-              <p className="sc-note">Load a target scene as a translucent ghost to match — ghosts ignore checks, picking, and exports.</p>
-              <input ref={ghostFileRef} type="file" accept="application/json,.json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void onGhostImport(f); e.target.value = ""; }} />
+              <p className="sc-note">
+                Load a target scene as a translucent ghost to match — ghosts
+                ignore checks, picking, and exports.
+              </p>
+              <input
+                ref={ghostFileRef}
+                type="file"
+                accept="application/json,.json"
+                hidden
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void onGhostImport(f);
+                  e.target.value = "";
+                }}
+              />
             </DrawerPanel>
           )}
 
@@ -1053,29 +1229,71 @@ function UnifiedLab() {
               motionProps={drawerMotion}
             >
               <div className="sc-chips">
-                <button type="button" className={"sc-chip" + (ui.lineMode ? " on" : "")} aria-pressed={ui.lineMode} onClick={() => engineRef.current?.setLineMode(!ui.lineMode)}>
+                <button
+                  type="button"
+                  className={"sc-chip" + (ui.lineMode ? " on" : "")}
+                  aria-pressed={ui.lineMode}
+                  onClick={() => engineRef.current?.setLineMode(!ui.lineMode)}
+                >
                   Line: {ui.lineMode ? "On" : "Off"}
                 </button>
-                <button type="button" className={"sc-chip" + (ui.snapOn ? " on" : "")} aria-pressed={ui.snapOn} onClick={() => engineRef.current?.toggleSnap()}>Snap</button>
+                <button
+                  type="button"
+                  className={"sc-chip" + (ui.snapOn ? " on" : "")}
+                  aria-pressed={ui.snapOn}
+                  onClick={() => engineRef.current?.toggleSnap()}
+                >
+                  Snap
+                </button>
               </div>
               <div className="sc-chips">
-                <button type="button" className="sc-chip" onClick={() => engineRef.current?.undo()}>Undo</button>
-                <button type="button" className="sc-chip" onClick={() => engineRef.current?.clearLines()}>Clear lines</button>
-                <button type="button" className="sc-chip" onClick={() => engineRef.current?.clearAll()}>Clear solids</button>
+                <button
+                  type="button"
+                  className="sc-chip"
+                  onClick={() => engineRef.current?.undo()}
+                >
+                  Undo
+                </button>
+                <button
+                  type="button"
+                  className="sc-chip"
+                  onClick={() => engineRef.current?.clearLines()}
+                >
+                  Clear lines
+                </button>
+                <button
+                  type="button"
+                  className="sc-chip"
+                  onClick={() => engineRef.current?.clearAll()}
+                >
+                  Clear solids
+                </button>
               </div>
               <div className="sc-chips">
                 <button
                   type="button"
                   className={"sc-chip" + (angleSumChip ? " on" : "")}
                   aria-pressed={angleSumChip}
-                  onClick={() => { const on = !angleSumChip; setAngleSumChip(on); engineRef.current?.setChainMathMode?.("angleSum", on); }}
-                >Σ angles</button>
+                  onClick={() => {
+                    const on = !angleSumChip;
+                    setAngleSumChip(on);
+                    engineRef.current?.setChainMathMode?.("angleSum", on);
+                  }}
+                >
+                  Σ angles
+                </button>
                 <button
                   type="button"
                   className={"sc-chip" + (pythagChip ? " on" : "")}
                   aria-pressed={pythagChip}
-                  onClick={() => { const on = !pythagChip; setPythagChip(on); engineRef.current?.setChainMathMode?.("pythag", on); }}
-                >a²+b²=c²</button>
+                  onClick={() => {
+                    const on = !pythagChip;
+                    setPythagChip(on);
+                    engineRef.current?.setChainMathMode?.("pythag", on);
+                  }}
+                >
+                  a²+b²=c²
+                </button>
               </div>
               <div className="sc-chips">
                 <button
@@ -1087,10 +1305,15 @@ function UnifiedLab() {
                     setRulerChip(on);
                     if (on) engineRef.current?.setRulerSpanCm(spanCm);
                   }}
-                >Ruler</button>
+                >
+                  Ruler
+                </button>
               </div>
               <label className="sc-slider">
-                <span className="sc-slider__head"><span>Hand span</span><b>{spanCm.toFixed(0)} cm</b></span>
+                <span className="sc-slider__head">
+                  <span>Hand span</span>
+                  <b>{spanCm.toFixed(0)} cm</b>
+                </span>
                 <input
                   type="range"
                   min={10}
@@ -1106,7 +1329,11 @@ function UnifiedLab() {
                   aria-label="My hand span in centimeters"
                 />
               </label>
-              <p className="sc-note">Ruler: pinch both hands to measure the distance between pinch points. Set your real span above, then pinch that span to calibrate readouts in ≈ cm.</p>
+              <p className="sc-note">
+                Ruler: pinch both hands to measure the distance between pinch
+                points. Set your real span above, then pinch that span to
+                calibrate readouts in ≈ cm.
+              </p>
               <div className="sc-chips">
                 <button
                   type="button"
@@ -1143,9 +1370,15 @@ function UnifiedLab() {
                 )}
               </div>
               <p className="sc-note">
-                Tap points, press <kbd>Space</kbd> on the canvas, or click Drop line point to measure — lengths, angles, and area update live. Finish with <kbd>Enter</kbd>. Solids stay creatable in line mode via Place
+                Tap points, press <kbd>Space</kbd> on the canvas, or click Drop
+                line point to measure — lengths, angles, and area update live.
+                Finish with <kbd>Enter</kbd>. Solids stay creatable in line mode
+                via Place
                 {shortcutsOn ? (
-                  <> / <kbd>P</kbd> (with canvas focus)</>
+                  <>
+                    {" "}
+                    / <kbd>P</kbd> (with canvas focus)
+                  </>
                 ) : null}
                 {" / Shift+click. "}
                 {shortcutsOn
@@ -1165,14 +1398,32 @@ function UnifiedLab() {
               onClose={() => closeDrawer(true)}
               motionProps={drawerMotion}
             >
-              <p className="sc-note"><kbd>Tab</kbd> focus canvas · <kbd>Space</kbd> place solid / drop line point</p>
-              <p className="sc-note"><kbd>[</kbd> <kbd>]</kbd> select solid · <kbd>Arrows</kbd> / <kbd>PgUp</kbd> <kbd>PgDn</kbd> move X/Y/Z (<kbd>Shift</kbd> fine)</p>
-              <p className="sc-note"><kbd>Del</kbd> delete selected · <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> orbit · <kbd>+</kbd> <kbd>-</kbd> zoom · <kbd>0</kbd> reset view</p>
+              <p className="sc-note">
+                <kbd>Tab</kbd> focus canvas · <kbd>Space</kbd> place solid /
+                drop line point
+              </p>
+              <p className="sc-note">
+                <kbd>[</kbd> <kbd>]</kbd> select solid · <kbd>Arrows</kbd> /{" "}
+                <kbd>PgUp</kbd> <kbd>PgDn</kbd> move X/Y/Z (<kbd>Shift</kbd>{" "}
+                fine)
+              </p>
+              <p className="sc-note">
+                <kbd>Del</kbd> delete selected · <kbd>W</kbd>
+                <kbd>A</kbd>
+                <kbd>S</kbd>
+                <kbd>D</kbd> orbit · <kbd>+</kbd> <kbd>-</kbd> zoom ·{" "}
+                <kbd>0</kbd> reset view
+              </p>
               <p className="sc-note">
                 {shortcutsOn ? (
-                  <><kbd>L</kbd> line mode · <kbd>Enter</kbd> finish line · <kbd>P</kbd> place shape · <kbd>R</kbd> recenter</>
+                  <>
+                    <kbd>L</kbd> line mode · <kbd>Enter</kbd> finish line ·{" "}
+                    <kbd>P</kbd> place shape · <kbd>R</kbd> recenter
+                  </>
                 ) : (
-                  <><kbd>Enter</kbd> finish line</>
+                  <>
+                    <kbd>Enter</kbd> finish line
+                  </>
                 )}
               </p>
               <p className="sc-note">
@@ -1180,8 +1431,14 @@ function UnifiedLab() {
                   ? "Single-key shortcuts (1–9, Shift+1–5, L, P, R) work when the canvas has focus and can be turned off in Settings."
                   : "Single-key shortcuts are turned off in Settings."}
               </p>
-              <p className="sc-note">No dragging? Open the <b>Control</b> drawer for single-pointer object, nudge, line, and camera buttons.</p>
-              <p className="sc-note">Webcam: <kbd>pinch tap</kbd> place / select · <kbd>hold</kbd> grab + drag · <kbd>fist 0.6s</kbd> delete hovered.</p>
+              <p className="sc-note">
+                No dragging? Open the <b>Control</b> drawer for single-pointer
+                object, nudge, line, and camera buttons.
+              </p>
+              <p className="sc-note">
+                Webcam: <kbd>pinch tap</kbd> place / select · <kbd>hold</kbd>{" "}
+                grab + drag · <kbd>fist 0.6s</kbd> delete hovered.
+              </p>
             </DrawerPanel>
           )}
 
@@ -1222,11 +1479,20 @@ function UnifiedLab() {
                 onLeft={handleClassLeft}
               />
               <div className="sc-chips sc-chips--lessons">
-                <button type="button" className="sc-chip" disabled={!lessonId} onClick={onLessonExport}>
+                <button
+                  type="button"
+                  className="sc-chip"
+                  disabled={!lessonId}
+                  onClick={onLessonExport}
+                >
                   <DownloadIcon size={13} />
                   <span>Export lesson</span>
                 </button>
-                <button type="button" className="sc-chip" onClick={() => lessonFileRef.current?.click()}>
+                <button
+                  type="button"
+                  className="sc-chip"
+                  onClick={() => lessonFileRef.current?.click()}
+                >
                   <UploadIcon size={13} />
                   <span>Import lesson</span>
                 </button>
@@ -1234,7 +1500,17 @@ function UnifiedLab() {
                   Teacher desk
                 </a>
               </div>
-              <input ref={lessonFileRef} type="file" accept="application/json,.json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void onLessonImport(f); e.target.value = ""; }} />
+              <input
+                ref={lessonFileRef}
+                type="file"
+                accept="application/json,.json"
+                hidden
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void onLessonImport(f);
+                  e.target.value = "";
+                }}
+              />
             </DrawerPanel>
           )}
         </AnimatePresence>
@@ -1260,16 +1536,44 @@ function UnifiedLab() {
           )}
         </AnimatePresence>
 
-        <div id="video-dock" className={"video-dock sc-viddock" + (previewOpen ? "" : " is-collapsed")} aria-hidden={!previewOpen}>
+        <div
+          id="video-dock"
+          className={
+            "video-dock sc-viddock" + (previewOpen ? "" : " is-collapsed")
+          }
+          aria-hidden={!previewOpen}
+        >
           <div className="bar">
-            <span id="t-model" ref={tModelRef}>hand model: loading…</span>
-            <span id="t-fps" ref={tFpsRef}>— fps</span>
-            <span id="t-detect" ref={tDetectRef}>— ms</span>
-            <span id="t-pr" ref={tPrRef}>render —</span>
+            <span id="t-model" ref={tModelRef}>
+              hand model: loading…
+            </span>
+            <span id="t-fps" ref={tFpsRef}>
+              — fps
+            </span>
+            <span id="t-detect" ref={tDetectRef}>
+              — ms
+            </span>
+            <span id="t-pr" ref={tPrRef}>
+              render —
+            </span>
           </div>
           <div className="video-dock__media">
-            <video id="cam" ref={videoRef} playsInline muted autoPlay disablePictureInPicture aria-label="Webcam preview"></video>
-            <canvas id="skel" ref={skelRef} width={248} height={140} aria-hidden="true"></canvas>
+            <video
+              id="cam"
+              ref={videoRef}
+              playsInline
+              muted
+              autoPlay
+              disablePictureInPicture
+              aria-label="Webcam preview"
+            ></video>
+            <canvas
+              id="skel"
+              ref={skelRef}
+              width={248}
+              height={140}
+              aria-hidden="true"
+            ></canvas>
           </div>
         </div>
       </div>
@@ -1279,7 +1583,10 @@ function UnifiedLab() {
           <b className="sc-params__shape">{shapeLabel}</b>
           {mid === "knot" ? (
             <label className="sc-slider">
-              <span className="sc-slider__head"><span>Size</span><b>{(dims.a ?? 1).toFixed(2)}×</b></span>
+              <span className="sc-slider__head">
+                <span>Size</span>
+                <b>{(dims.a ?? 1).toFixed(2)}×</b>
+              </span>
               <input
                 type="range"
                 min={0.4}
@@ -1296,7 +1603,10 @@ function UnifiedLab() {
               const v = Number(dims[p.key] ?? paramDefault(p.key));
               return (
                 <label className="sc-slider" key={p.key}>
-                  <span className="sc-slider__head"><span>{p.label}</span><b>{v.toFixed(2)}&nbsp;cm</b></span>
+                  <span className="sc-slider__head">
+                    <span>{p.label}</span>
+                    <b>{v.toFixed(2)}&nbsp;cm</b>
+                  </span>
                   <input
                     type="range"
                     min={p.min}
@@ -1319,14 +1629,23 @@ function UnifiedLab() {
             aria-valuemax={4}
             aria-valuenow={0}
           >
-            <span className="sc-slider__head"><span>depth&nbsp;(z)</span><b id="t-z" ref={tZRef}>0.0</b></span>
-            <div id="depthfill" aria-hidden="true"><i id="depthi" ref={depthiRef}></i></div>
+            <span className="sc-slider__head">
+              <span>depth&nbsp;(z)</span>
+              <b id="t-z" ref={tZRef}>
+                0.0
+              </b>
+            </span>
+            <div id="depthfill" aria-hidden="true">
+              <i id="depthi" ref={depthiRef}></i>
+            </div>
           </div>
         </section>
 
         <nav className="sc-rail" aria-label="Showcase controls">
           <button
-            ref={(el) => { drawerTriggerRefs.current.shapes = el; }}
+            ref={(el) => {
+              drawerTriggerRefs.current.shapes = el;
+            }}
             type="button"
             className={"sc-fab" + (drawer === "shapes" ? " active" : "")}
             aria-expanded={drawer === "shapes"}
@@ -1335,10 +1654,15 @@ function UnifiedLab() {
             title="Shape library"
             onClick={() => toggleDrawer("shapes")}
           >
-            <span><ShapesIcon size={18} /></span><i>shapes</i>
+            <span>
+              <ShapesIcon size={18} />
+            </span>
+            <i>shapes</i>
           </button>
           <button
-            ref={(el) => { drawerTriggerRefs.current.line = el; }}
+            ref={(el) => {
+              drawerTriggerRefs.current.line = el;
+            }}
             type="button"
             className={"sc-fab" + (drawer === "line" ? " active" : "")}
             aria-expanded={drawer === "line"}
@@ -1347,19 +1671,29 @@ function UnifiedLab() {
             title="Line + measure tools"
             onClick={() => toggleDrawer("line")}
           >
-            <span><LineToolIcon size={18} /></span><i>lines</i>
+            <span>
+              <LineToolIcon size={18} />
+            </span>
+            <i>lines</i>
           </button>
           <button
-            ref={(el) => { drawerTriggerRefs.current.controls = el; }}
+            ref={(el) => {
+              drawerTriggerRefs.current.controls = el;
+            }}
             type="button"
             className={"sc-fab" + (drawer === "controls" ? " active" : "")}
             aria-expanded={drawer === "controls"}
-            aria-controls={drawer === "controls" ? "sc-drawer-controls" : undefined}
+            aria-controls={
+              drawer === "controls" ? "sc-drawer-controls" : undefined
+            }
             aria-label="Control scene"
             title="Keyboard & single-pointer scene controller"
             onClick={() => toggleDrawer("controls")}
           >
-            <span><SceneControlIcon size={18} /></span><i>control</i>
+            <span>
+              <SceneControlIcon size={18} />
+            </span>
+            <i>control</i>
           </button>
           <button
             type="button"
@@ -1369,7 +1703,10 @@ function UnifiedLab() {
             title="Webcam preview"
             onClick={togglePreview}
           >
-            <span><CameraIcon size={18} /></span><i>camera</i>
+            <span>
+              <CameraIcon size={18} />
+            </span>
+            <i>camera</i>
           </button>
           <button
             ref={mathTriggerRef}
@@ -1381,34 +1718,53 @@ function UnifiedLab() {
             title="Live mathematics"
             onClick={toggleMath}
           >
-            <span><MathSigmaIcon size={18} /></span><i>math</i>
+            <span>
+              <MathSigmaIcon size={18} />
+            </span>
+            <i>math</i>
           </button>
           <button
-            ref={(el) => { drawerTriggerRefs.current.lessons = el; }}
+            ref={(el) => {
+              drawerTriggerRefs.current.lessons = el;
+            }}
             type="button"
             className={"sc-fab" + (drawer === "lessons" ? " active" : "")}
             aria-expanded={drawer === "lessons"}
-            aria-controls={drawer === "lessons" ? "sc-drawer-lessons" : undefined}
+            aria-controls={
+              drawer === "lessons" ? "sc-drawer-lessons" : undefined
+            }
             aria-label="Learn lessons"
             title="Guided lessons"
             onClick={() => toggleDrawer("lessons")}
           >
-            <span><LessonsIcon size={18} /></span><i>learn</i>
+            <span>
+              <LessonsIcon size={18} />
+            </span>
+            <i>learn</i>
           </button>
           <button
-            ref={(el) => { drawerTriggerRefs.current.settings = el; }}
+            ref={(el) => {
+              drawerTriggerRefs.current.settings = el;
+            }}
             type="button"
             className={"sc-fab" + (drawer === "settings" ? " active" : "")}
             aria-expanded={drawer === "settings"}
-            aria-controls={drawer === "settings" ? "sc-drawer-settings" : undefined}
+            aria-controls={
+              drawer === "settings" ? "sc-drawer-settings" : undefined
+            }
             aria-label="Scene and settings"
             title="Settings & scene"
             onClick={() => toggleDrawer("settings")}
           >
-            <span><SettingsIcon size={18} /></span><i>scene</i>
+            <span>
+              <SettingsIcon size={18} />
+            </span>
+            <i>scene</i>
           </button>
           <button
-            ref={(el) => { drawerTriggerRefs.current.help = el; }}
+            ref={(el) => {
+              drawerTriggerRefs.current.help = el;
+            }}
             type="button"
             className={"sc-fab" + (drawer === "help" ? " active" : "")}
             aria-expanded={drawer === "help"}
@@ -1417,13 +1773,24 @@ function UnifiedLab() {
             title="Gesture map"
             onClick={() => toggleDrawer("help")}
           >
-            <span><HelpIcon size={18} /></span><i>help</i>
+            <span>
+              <HelpIcon size={18} />
+            </span>
+            <i>help</i>
           </button>
         </nav>
       </div>
 
-      <span id="t-xyz" ref={tXyzRef} className="sr-only">0, 0, 0</span>
-      <div id="toast" ref={toastRef} role="status" aria-live="polite" aria-atomic="true"></div>
+      <span id="t-xyz" ref={tXyzRef} className="sr-only">
+        0, 0, 0
+      </span>
+      <div
+        id="toast"
+        ref={toastRef}
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+      ></div>
     </PageShell>
   );
 }

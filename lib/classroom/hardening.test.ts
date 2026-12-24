@@ -128,7 +128,10 @@ describe("POST /api/class/host hardening", () => {
   const hostUrl = "http://127.0.0.1:3000/api/class/host";
   let ipCounter = 1;
 
-  function makeHostRequest(headers: Record<string, string>, body = '{"lesson":null}'): Request {
+  function makeHostRequest(
+    headers: Record<string, string>,
+    body = '{"lesson":null}',
+  ): Request {
     const merged: Record<string, string> = {
       "content-type": "application/json",
       "x-forwarded-for": `198.51.100.${ipCounter++}`,
@@ -329,7 +332,15 @@ describe("hosted lessons strip unknown fields before persistence and join", () =
           domain: "geometry",
           topic: "shapes",
           extraMarker: "inert-test",
-          vars: { n: { min: 1, max: 3, step: 1, decimals: 0, varMarker: "inert-test" } },
+          vars: {
+            n: {
+              min: 1,
+              max: 3,
+              step: 1,
+              decimals: 0,
+              varMarker: "inert-test",
+            },
+          },
           objectives: ["Check {{n}}"],
           steps: [
             {
@@ -373,8 +384,18 @@ describe("hosted lessons strip unknown fields before persistence and join", () =
     const hosted = (await hostRes.json()) as { code: string; token: string };
 
     const sessionRaw = readFileSync(join(dir, `${hosted.code}.json`), "utf8");
-    const lessonRaw = readFileSync(join(dir, `${hosted.code}.lesson.json`), "utf8");
-    for (const marker of ["extraMarker", "varMarker", "stepMarker", "sceneMarker", "objMarker", "checkMarker"]) {
+    const lessonRaw = readFileSync(
+      join(dir, `${hosted.code}.lesson.json`),
+      "utf8",
+    );
+    for (const marker of [
+      "extraMarker",
+      "varMarker",
+      "stepMarker",
+      "sceneMarker",
+      "objMarker",
+      "checkMarker",
+    ]) {
       expect(sessionRaw).not.toContain(marker);
       expect(lessonRaw).not.toContain(marker);
     }
@@ -390,9 +411,18 @@ describe("hosted lessons strip unknown fields before persistence and join", () =
     });
     const joinRes = await joinPost(joinReq);
     expect(joinRes.status).toBe(200);
-    const joined = (await joinRes.json()) as { lesson: Record<string, unknown> };
+    const joined = (await joinRes.json()) as {
+      lesson: Record<string, unknown>;
+    };
     const joinedRaw = JSON.stringify(joined.lesson);
-    for (const marker of ["extraMarker", "varMarker", "stepMarker", "sceneMarker", "objMarker", "checkMarker"]) {
+    for (const marker of [
+      "extraMarker",
+      "varMarker",
+      "stepMarker",
+      "sceneMarker",
+      "objMarker",
+      "checkMarker",
+    ]) {
       expect(joinedRaw).not.toContain(marker);
     }
     expect(joined.lesson).toEqual({
@@ -412,7 +442,15 @@ describe("hosted lessons strip unknown fields before persistence and join", () =
           hint: "Use a cube.",
           solution: {
             version: 1,
-            objects: [{ s: "cube", c: "#0D9488", p: [0, 0, 0], r: [0, 0, 0], k: [1, 1, 1] }],
+            objects: [
+              {
+                s: "cube",
+                c: "#0D9488",
+                p: [0, 0, 0],
+                r: [0, 0, 0],
+                k: [1, 1, 1],
+              },
+            ],
             chains: [],
           },
           checks: [{ kind: "place-count", shape: "cube", count: "{{n}}" }],

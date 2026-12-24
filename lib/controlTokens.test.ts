@@ -184,9 +184,9 @@ describe("semantic high-contrast control tokens (WCAG 2.2 SC 1.4.11)", () => {
     const hexPaper3Rgb = parseColor(lightHexVars["--color-paper-3"]);
     const hexGoodRgb = parseColor(lightHexVars["--color-good"]);
     const hexCompositedBg = compositeOver(tintRgb, hexPaper3Rgb, alpha);
-    expect(contrastRatioRgb(hexGoodRgb, hexCompositedBg)).toBeGreaterThanOrEqual(
-      4.5,
-    );
+    expect(
+      contrastRatioRgb(hexGoodRgb, hexCompositedBg),
+    ).toBeGreaterThanOrEqual(4.5);
 
     const lightOklchVars = palettes[2].vars;
     const oklchPaper3Rgb = parseColor(lightOklchVars["--color-paper-3"]);

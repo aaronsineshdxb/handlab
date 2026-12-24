@@ -6,7 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LabEngine, SceneObjectSummary } from "../lib/engine";
 import type { SceneSnap } from "../lib/lessons/checks";
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+(
+  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
 
 vi.mock("../lib/handAssets", () => ({
   prefetchHandAssets: vi.fn(),
@@ -28,11 +30,13 @@ vi.mock("../lib/fallback2d", () => {
     setClip = vi.fn();
     setShortcutsEnabled = vi.fn();
     setSpawnScale = vi.fn();
-    exportCheckSnap = vi.fn((quizAnswers: Record<string, number>): SceneSnap => ({
-      objects: [],
-      chains: [],
-      quizAnswers,
-    }));
+    exportCheckSnap = vi.fn(
+      (quizAnswers: Record<string, number>): SceneSnap => ({
+        objects: [],
+        chains: [],
+        quizAnswers,
+      }),
+    );
     getSceneObjects = vi.fn((): SceneObjectSummary[] => []);
     selectObjectByIndex = vi.fn();
     cycleSelection = vi.fn();
@@ -48,7 +52,9 @@ vi.mock("../lib/fallback2d", () => {
   }
   return {
     isSoftwareWebGL: () => true,
-    HandLabFallbackEngine: MockFallbackEngine as unknown as new (opts: unknown) => LabEngine,
+    HandLabFallbackEngine: MockFallbackEngine as unknown as new (
+      opts: unknown,
+    ) => LabEngine,
   };
 });
 
@@ -99,7 +105,10 @@ function escapeRegExp(value: string): string {
  * Checks WCAG 2.2 SC 2.5.3 (Label in Name) + Technique G208:
  * the accessible name must start with the visible label text on a whole-word boundary.
  */
-function matchesVisibleLabelPrefix(visible: string, accessible: string): boolean {
+function matchesVisibleLabelPrefix(
+  visible: string,
+  accessible: string,
+): boolean {
   const cleanVisible = normalizeText(visible).toLowerCase();
   const cleanAccessible = normalizeText(accessible).toLowerCase();
   if (!cleanVisible || !cleanAccessible) return false;
@@ -117,9 +126,15 @@ describe("WCAG 2.5.3 Label in Name matcher", () => {
     expect(matchesVisibleLabelPrefix("Zoom", "Zoom plus, in")).toBe(true);
 
     // Substring-only or non-prefix mismatches must fail.
-    expect(matchesVisibleLabelPrefix("control", "Scene controller")).toBe(false);
-    expect(matchesVisibleLabelPrefix("scene", "Settings and scene")).toBe(false);
-    expect(matchesVisibleLabelPrefix("Prev", "Select previous solid")).toBe(false);
+    expect(matchesVisibleLabelPrefix("control", "Scene controller")).toBe(
+      false,
+    );
+    expect(matchesVisibleLabelPrefix("scene", "Settings and scene")).toBe(
+      false,
+    );
+    expect(matchesVisibleLabelPrefix("Prev", "Select previous solid")).toBe(
+      false,
+    );
     expect(matchesVisibleLabelPrefix("X", "Move left (-X)")).toBe(false);
   });
 });
@@ -180,8 +195,20 @@ describe("ShowcaseLab rail accessible names", () => {
 
 describe("SceneController accessible names", () => {
   const sampleObjects: SceneObjectSummary[] = [
-    { index: 0, shape: "cube", color: "#2563eb", position: [0, 0.2, 0], selected: true },
-    { index: 1, shape: "sphere", color: "#ef4444", position: [1, 0, -0.5], selected: false },
+    {
+      index: 0,
+      shape: "cube",
+      color: "#2563eb",
+      position: [0, 0.2, 0],
+      selected: true,
+    },
+    {
+      index: 1,
+      shape: "sphere",
+      color: "#ef4444",
+      position: [1, 0, -0.5],
+      selected: false,
+    },
   ];
 
   for (const variant of ["showcase", "vr"] as const) {
@@ -247,7 +274,10 @@ describe("ShowcaseLab SolidMath focus restoration", () => {
   let root: Root | null = null;
 
   beforeEach(() => {
-    Object.defineProperty(window, "innerWidth", { value: 1280, configurable: true });
+    Object.defineProperty(window, "innerWidth", {
+      value: 1280,
+      configurable: true,
+    });
     Object.defineProperty(window, "matchMedia", {
       writable: true,
       configurable: true,
@@ -335,7 +365,9 @@ describe("ShowcaseLab SolidMath focus restoration", () => {
     expect(mathBtn!.getAttribute("aria-expanded")).toBe("true");
 
     await act(async () => {
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
       await Promise.resolve();
       await Promise.resolve();
     });

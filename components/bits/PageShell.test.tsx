@@ -5,7 +5,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 import PageShell from "./PageShell";
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+(
+  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
 
 let root: Root | null = null;
 let container: HTMLElement | null = null;
@@ -84,7 +86,10 @@ describe("PageShell", () => {
       ),
     );
 
-    expect(Array.from(dom.children).map((el) => el.tagName)).toEqual(["HEADER", "MAIN"]);
+    expect(Array.from(dom.children).map((el) => el.tagName)).toEqual([
+      "HEADER",
+      "MAIN",
+    ]);
     expect(dom.querySelector("main")?.id).toBe("main-content");
     expect(dom.querySelector("main")?.getAttribute("tabindex")).toBe("-1");
   });
@@ -102,7 +107,9 @@ describe("PageShell", () => {
       );
     });
 
-    const main = container.querySelector("main#main-content") as HTMLElement | null;
+    const main = container.querySelector(
+      "main#main-content",
+    ) as HTMLElement | null;
     expect(main).not.toBeNull();
     main!.focus();
     expect(document.activeElement).toBe(main);

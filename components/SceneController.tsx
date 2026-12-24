@@ -195,7 +195,11 @@ function SceneController({
             className="scene-ctrl__btn"
             onClick={() => onNudge(0, 0, step)}
           >
-            <AccessibleLabel visible="Z" symbol="+" srText="plus, move forward" />
+            <AccessibleLabel
+              visible="Z"
+              symbol="+"
+              srText="plus, move forward"
+            />
           </button>
         </div>
       </section>

@@ -158,9 +158,15 @@ describe("instantiateLesson", () => {
 
     // With an empty plain object (e.g. from JSON.parse): prototype properties are ignored and never throw.
     const instEmpty = instantiateLesson(protoLesson, {});
-    expect(instEmpty.title).toBe("Test {{__proto__}} {{constructor}} {{toString}}");
-    expect(instEmpty.steps[0]!.prompt).toBe("Value is {{__proto__}} and {{prototype}}");
-    expect(Number.isNaN((instEmpty.steps[0]!.checks[0] as { min: number }).min)).toBe(true);
+    expect(instEmpty.title).toBe(
+      "Test {{__proto__}} {{constructor}} {{toString}}",
+    );
+    expect(instEmpty.steps[0]!.prompt).toBe(
+      "Value is {{__proto__}} and {{prototype}}",
+    );
+    expect(
+      Number.isNaN((instEmpty.steps[0]!.checks[0] as { min: number }).min),
+    ).toBe(true);
   });
 });
 
