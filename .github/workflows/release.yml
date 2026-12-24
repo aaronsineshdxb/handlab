@@ -1,0 +1,128 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional v* tag to verify during a dry run (defaults to v<package.json version>)"
+        required: false
+        type: string
+
+# Keep top-level permissions strictly read-only so verification steps never
+# receive write tokens; elevated permissions are scoped only to `publish`.
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Verify tag matches package.json version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: node scripts/verify-release-tag.mjs
+
+      - run: npm ci
+
+      - run: npm run lint
+
+      - run: npm run typecheck
+
+      # Build before tests: lib/perf-budget.test.ts only asserts when a
+      # .next/app-build-manifest.json exists, so building first makes the
+      # bundle-budget checks run for real instead of silently skipping.
+      - run: npm run build
+        env:
+          NODE_ENV: production
+
+      - run: npm test
+
+      - name: Collect release artifacts and generate SHA-256 checksums
+        run: |
+          set -euo pipefail
+          rm -rf release-artifacts
+          mkdir -p release-artifacts
+          test -s public/wasm/handlab_sw3d.wasm
+          cp public/wasm/handlab_sw3d.wasm release-artifacts/handlab_sw3d.wasm
+          (
+            cd release-artifacts
+            sha256sum handlab_sw3d.wasm > SHA256SUMS.txt
+            sha256sum -c SHA256SUMS.txt
+          )
+
+      - name: Upload verified release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-artifacts-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release-artifacts/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish GitHub Release
+    needs: verify
+    # Manual workflow_dispatch runs act as dry runs and stop after `verify`.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download verified release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: release-artifacts-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release-artifacts
+
+      - name: Verify downloaded artifact checksums
+        run: |
+          set -euo pipefail
+          (
+            cd release-artifacts
+            sha256sum -c SHA256SUMS.txt
+          )
+
+      - name: Generate build provenance attestation
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: release-artifacts/*
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          RELEASE_ARGS=(
+            "$RELEASE_TAG"
+            release-artifacts/handlab_sw3d.wasm
+            release-artifacts/SHA256SUMS.txt
+            --repo "$REPO"
+            --title "$RELEASE_TAG"
+            --generate-notes
+            --verify-tag
+          )
+          if [[ "$RELEASE_TAG" == *-* ]]; then
+            RELEASE_ARGS+=(--prerelease)
+          fi
+          gh release create "${RELEASE_ARGS[@]}"
