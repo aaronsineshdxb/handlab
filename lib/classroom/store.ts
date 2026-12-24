@@ -44,7 +44,8 @@ const LESSON_FILE_SUFFIX = ".lesson.json";
 // No 0/O/1/I/L/5/S — codes stay unambiguous read aloud on a projector.
 export function classDir(): string {
   return (
-    process.env.HANDLAB_CLASSROOM_DIR ?? join(process.cwd(), ".handlab-classroom")
+    process.env.HANDLAB_CLASSROOM_DIR ??
+    join(process.cwd(), ".handlab-classroom")
   );
 }
 
@@ -102,7 +103,11 @@ function isStudentId(value: unknown): value is string {
  * disappears. defineProperty writes a plain own data property, so the key is
  * stored exactly as given.
  */
-function setOwn(map: Record<string, unknown>, key: string, value: unknown): void {
+function setOwn(
+  map: Record<string, unknown>,
+  key: string,
+  value: unknown,
+): void {
   Object.defineProperty(map, key, {
     value,
     enumerable: true,
@@ -290,7 +295,8 @@ export function pruneExpired(
   let occupying = 0;
   const closedSessions: ClosedSessionFile[] = [];
   for (const entry of entries) {
-    if (!entry.endsWith(".json") || entry.endsWith(LESSON_FILE_SUFFIX)) continue;
+    if (!entry.endsWith(".json") || entry.endsWith(LESSON_FILE_SUFFIX))
+      continue;
     const filePath = join(dir, entry);
     const code = entry.slice(0, -".json".length);
     const siblingLessonPath = join(dir, `${code}${LESSON_FILE_SUFFIX}`);
@@ -359,7 +365,8 @@ export function hostSession(
     writeFileSync(join(dir, ".probe"), "ok");
   } catch {
     return {
-      error: "hosting needs a persistent server — run `npm start` (or `npm run dev`) on the teacher machine, then students join over the classroom network",
+      error:
+        "hosting needs a persistent server — run `npm start` (or `npm run dev`) on the teacher machine, then students join over the classroom network",
     };
   }
   // Host is the only unauthenticated write endpoint; without a cap, a
@@ -408,7 +415,11 @@ export function joinSession(
   name: unknown,
 ): JoinResult {
   if (!isValidCode(code)) {
-    return { ok: false, status: 400, error: "enter the 5-character class code" };
+    return {
+      ok: false,
+      status: 400,
+      error: "enter the 5-character class code",
+    };
   }
   const cleanName = sanitizeName(name);
   if (!cleanName) {
@@ -436,7 +447,13 @@ export function joinSession(
   // Re-joining refreshes the name + presence and keeps accumulated progress.
   const student: ClassStudent = existing
     ? { ...existing, name: cleanName, updatedAt: now }
-    : { id: studentId, name: cleanName, joinedAt: now, updatedAt: now, progress: {} };
+    : {
+        id: studentId,
+        name: cleanName,
+        joinedAt: now,
+        updatedAt: now,
+        progress: {},
+      };
   setOwn(session.students, studentId, student);
   if (!saveSession(session)) {
     return { ok: false, status: 500, error: "classroom storage unavailable" };
@@ -557,7 +574,10 @@ export function recordProgress(
 
 /** Compute a deterministic strong ETag for a serialized ClassState JSON body. */
 export function computeStateEtag(serializedState: string): string {
-  const hash = createHash("sha256").update(serializedState).digest("hex").slice(0, 32);
+  const hash = createHash("sha256")
+    .update(serializedState)
+    .digest("hex")
+    .slice(0, 32);
   return `"${hash}"`;
 }
 
@@ -569,7 +589,9 @@ export function etagMatches(ifNoneMatch: string | null, etag: string): boolean {
   const target = etag.startsWith("W/") ? etag.slice(2) : etag;
   for (const part of trimmed.split(",")) {
     const candidate = part.trim();
-    const normalized = candidate.startsWith("W/") ? candidate.slice(2) : candidate;
+    const normalized = candidate.startsWith("W/")
+      ? candidate.slice(2)
+      : candidate;
     if (normalized === target) return true;
   }
   return false;
@@ -578,7 +600,9 @@ export function etagMatches(ifNoneMatch: string | null, etag: string): boolean {
 export function teacherState(
   code: unknown,
   token: unknown,
-): { ok: true; state: ClassState } | { ok: false; status: number; error: string } {
+):
+  | { ok: true; state: ClassState }
+  | { ok: false; status: number; error: string } {
   if (!isValidCode(code) || typeof token !== "string" || token.length === 0) {
     return { ok: false, status: 400, error: "invalid code or token" };
   }
@@ -618,8 +642,7 @@ export function teacherState(
 }
 
 export type CloseResult =
-  | { ok: true }
-  | { ok: false; status: number; error: string };
+  { ok: true } | { ok: false; status: number; error: string };
 
 export function closeSession(code: unknown, token: unknown): CloseResult {
   if (!isValidCode(code) || typeof token !== "string" || token.length === 0) {

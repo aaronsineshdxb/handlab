@@ -49,7 +49,10 @@ describe("rollVars", () => {
     const low = rollVars({ a: { min: 2, max: 4, step: 0.5 } }, () => 0);
     expect(low.a).toBe(2);
 
-    const cont = rollVars({ a: { min: 0, max: 1, decimals: 2 } }, () => 0.123456);
+    const cont = rollVars(
+      { a: { min: 0, max: 1, decimals: 2 } },
+      () => 0.123456,
+    );
     expect(cont.a).toBe(0.12);
   });
 
@@ -94,12 +97,18 @@ describe("instantiateLesson", () => {
     expect(inst.title).toBe("Volume with height 4");
     expect(inst.objectives[0]).toBe("Compute volume for height 4");
     expect(inst.steps[0]!.prompt).toBe("Place a prism with height 4 m.");
-    expect(inst.steps[0]!.hint).toBe("The height is 4 m — check the math panel slider.");
+    expect(inst.steps[0]!.hint).toBe(
+      "The height is 4 m — check the math panel slider.",
+    );
   });
 
   it("resolves numeric check fields as numbers", () => {
     const inst = instantiateLesson(template, rolls);
-    expect(inst.steps[0]!.checks[0]).toEqual({ kind: "place-count", shape: "prism", count: 4 });
+    expect(inst.steps[0]!.checks[0]).toEqual({
+      kind: "place-count",
+      shape: "prism",
+      count: 4,
+    });
     const numeric = inst.steps[0]!.checks[1]!;
     expect(numeric).toMatchObject({
       kind: "numeric",
@@ -161,7 +170,23 @@ describe("usedVarNames", () => {
   });
 
   it("returns an empty set for plain lessons", () => {
-    expect(usedVarNames({ ...template, vars: undefined, title: "Plain", objectives: [], steps: [{ ...template.steps[0]!, title: "s", prompt: "p", hint: undefined, checks: [] }] })).toEqual(new Set());
+    expect(
+      usedVarNames({
+        ...template,
+        vars: undefined,
+        title: "Plain",
+        objectives: [],
+        steps: [
+          {
+            ...template.steps[0]!,
+            title: "s",
+            prompt: "p",
+            hint: undefined,
+            checks: [],
+          },
+        ],
+      }),
+    ).toEqual(new Set());
   });
 });
 

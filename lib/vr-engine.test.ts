@@ -249,7 +249,10 @@ describe("VRHandLabEngine performance and correctness", () => {
     // Verify nearestTo uses distanceToSquared and returns the closest mesh.
     const distSqSpy = vi.spyOn(THREE.Vector3.prototype, "distanceToSquared");
     const distSpy = vi.spyOn(THREE.Vector3.prototype, "distanceTo");
-    const closest = ctx.internals.nearestTo(new THREE.Vector3(0.45, 0, -2), 1.0);
+    const closest = ctx.internals.nearestTo(
+      new THREE.Vector3(0.45, 0, -2),
+      1.0,
+    );
     expect(closest).toBe(ctx.internals.spawnables[1]);
     expect(distSqSpy).toHaveBeenCalled();
     expect(distSpy).not.toHaveBeenCalled();

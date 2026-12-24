@@ -52,5 +52,7 @@ export function isPlaylistComplete(
   progress: Record<string, Progress>,
 ): boolean {
   const known = new Set(lessons.map(({ id }) => id));
-  return playlist.lessonIds.every((id) => !known.has(id) || progress[id]?.done === true);
+  return playlist.lessonIds.every(
+    (id) => !known.has(id) || progress[id]?.done === true,
+  );
 }

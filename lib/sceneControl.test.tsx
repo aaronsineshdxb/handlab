@@ -23,9 +23,18 @@ const REQUIRED_METHODS = [
 describe("shared scene-control contract across engines", () => {
   it("exposes all shared scene-control methods on WebGL, 2D fallback, and VR engines", () => {
     for (const method of REQUIRED_METHODS) {
-      expect(typeof HandLabEngine.prototype[method], `HandLabEngine.${method}`).toBe("function");
-      expect(typeof HandLabFallbackEngine.prototype[method], `HandLabFallbackEngine.${method}`).toBe("function");
-      expect(typeof VRHandLabEngine.prototype[method], `VRHandLabEngine.${method}`).toBe("function");
+      expect(
+        typeof HandLabEngine.prototype[method],
+        `HandLabEngine.${method}`,
+      ).toBe("function");
+      expect(
+        typeof HandLabFallbackEngine.prototype[method],
+        `HandLabFallbackEngine.${method}`,
+      ).toBe("function");
+      expect(
+        typeof VRHandLabEngine.prototype[method],
+        `VRHandLabEngine.${method}`,
+      ).toBe("function");
     }
   });
 
@@ -118,7 +127,10 @@ describe("shared scene-control contract across engines", () => {
     expect(camera.position.distanceTo(beforePos)).toBeGreaterThan(0.1);
     const distBeforeZoom = camera.position.distanceTo(controls.target);
     HandLabEngine.prototype.zoomCameraBy.call(fake, -1.0);
-    expect(camera.position.distanceTo(controls.target)).toBeCloseTo(distBeforeZoom - 1.0, 2);
+    expect(camera.position.distanceTo(controls.target)).toBeCloseTo(
+      distBeforeZoom - 1.0,
+      2,
+    );
     HandLabEngine.prototype.resetCameraView.call(fake);
     expect(camera.position.length()).toBeCloseTo(5.8, 2);
   });
@@ -128,8 +140,26 @@ describe("shared scene-control contract across engines", () => {
     const sw3d = { setCamera: vi.fn() };
     const fake = {
       objs: [
-        { id: 1, s: "cube" as const, c: "#2563eb", x: 0, y: 0, z: 0, rot: 0, k: 1 },
-        { id: 2, s: "cone" as const, c: "#22c55e", x: 1, y: 0, z: 0, rot: 0, k: 1 },
+        {
+          id: 1,
+          s: "cube" as const,
+          c: "#2563eb",
+          x: 0,
+          y: 0,
+          z: 0,
+          rot: 0,
+          k: 1,
+        },
+        {
+          id: 2,
+          s: "cone" as const,
+          c: "#22c55e",
+          x: 1,
+          y: 0,
+          z: 0,
+          rot: 0,
+          k: 1,
+        },
       ],
       selected: null as unknown,
       dragging: null as unknown,
@@ -150,16 +180,24 @@ describe("shared scene-control contract across engines", () => {
 
     HandLabFallbackEngine.prototype.selectObjectByIndex.call(fake, 0);
     expect(fake.selected).toBe(fake.objs[0]);
-    HandLabFallbackEngine.prototype.nudgeSelectedOrCursor.call(fake, 0.35, 0.35, -0.35);
+    HandLabFallbackEngine.prototype.nudgeSelectedOrCursor.call(
+      fake,
+      0.35,
+      0.35,
+      -0.35,
+    );
     expect(fake.objs[0].x).toBeCloseTo(0.35);
     expect(fake.objs[0].y).toBeCloseTo(0.35);
     expect(fake.objs[0].z).toBeCloseTo(-0.35);
 
-    const summaries = HandLabFallbackEngine.prototype.getSceneObjects.call(fake);
+    const summaries =
+      HandLabFallbackEngine.prototype.getSceneObjects.call(fake);
     expect(summaries).toHaveLength(2);
     expect(summaries[0].selected).toBe(true);
 
-    expect(HandLabFallbackEngine.prototype.deleteSelected.call(fake)).toBe(true);
+    expect(HandLabFallbackEngine.prototype.deleteSelected.call(fake)).toBe(
+      true,
+    );
     expect(fake.objs).toHaveLength(1);
     expect(fake.selected).toBeNull();
 
@@ -192,7 +230,11 @@ describe("shared scene-control contract across engines", () => {
       selected: m1 as THREE.Mesh | null,
       grabbed: null as THREE.Mesh | null,
       hovered: null as THREE.Mesh | null,
-      selectRing: { visible: true, position: new THREE.Vector3(), scale: new THREE.Vector3(1, 1, 1) },
+      selectRing: {
+        visible: true,
+        position: new THREE.Vector3(),
+        scale: new THREE.Vector3(1, 1, 1),
+      },
       scene: { remove: vi.fn() },
       renderer: { shadowMap: { needsUpdate: false } },
       camera,
@@ -220,19 +262,56 @@ describe("shared scene-control contract across engines", () => {
   });
 
   it("isEditableEventTarget detects INPUT, TEXTAREA, SELECT, and contentEditable", () => {
-    expect(isEditableEventTarget({ tagName: "INPUT", isContentEditable: false } as unknown as EventTarget)).toBe(true);
-    expect(isEditableEventTarget({ tagName: "TEXTAREA", isContentEditable: false } as unknown as EventTarget)).toBe(true);
-    expect(isEditableEventTarget({ tagName: "SELECT", isContentEditable: false } as unknown as EventTarget)).toBe(true);
-    expect(isEditableEventTarget({ tagName: "DIV", isContentEditable: true } as unknown as EventTarget)).toBe(true);
-    expect(isEditableEventTarget({ tagName: "CANVAS", isContentEditable: false } as unknown as EventTarget)).toBe(false);
+    expect(
+      isEditableEventTarget({
+        tagName: "INPUT",
+        isContentEditable: false,
+      } as unknown as EventTarget),
+    ).toBe(true);
+    expect(
+      isEditableEventTarget({
+        tagName: "TEXTAREA",
+        isContentEditable: false,
+      } as unknown as EventTarget),
+    ).toBe(true);
+    expect(
+      isEditableEventTarget({
+        tagName: "SELECT",
+        isContentEditable: false,
+      } as unknown as EventTarget),
+    ).toBe(true);
+    expect(
+      isEditableEventTarget({
+        tagName: "DIV",
+        isContentEditable: true,
+      } as unknown as EventTarget),
+    ).toBe(true);
+    expect(
+      isEditableEventTarget({
+        tagName: "CANVAS",
+        isContentEditable: false,
+      } as unknown as EventTarget),
+    ).toBe(false);
   });
 });
 
 describe("SceneController component", () => {
   it("renders placed objects, nudge steppers, line drop button in line mode, and camera buttons", () => {
     const objects: SceneObjectSummary[] = [
-      { index: 0, shape: "cube", color: "#2563eb", position: [0, 0.2, 0], selected: true },
-      { index: 1, shape: "sphere", color: "#ef4444", position: [1, 0, -0.5], selected: false },
+      {
+        index: 0,
+        shape: "cube",
+        color: "#2563eb",
+        position: [0, 0.2, 0],
+        selected: true,
+      },
+      {
+        index: 1,
+        shape: "sphere",
+        color: "#ef4444",
+        position: [1, 0, -0.5],
+        selected: false,
+      },
     ];
     const html = renderToStaticMarkup(
       <SceneController
@@ -255,7 +334,7 @@ describe("SceneController component", () => {
     expect(html).toContain("Placed solids (2)");
     expect(html).toContain("#1 Cube");
     expect(html).toContain("#2 Sphere");
-    expect(html).toContain("aria-pressed=\"true\"");
+    expect(html).toContain('aria-pressed="true"');
     expect(html).toContain("minus, move left");
     expect(html).toContain("plus, move forward");
     expect(html).toContain("Drop line point");

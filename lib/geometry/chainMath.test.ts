@@ -174,7 +174,9 @@ describe("chainMath.pythagText", () => {
       [0, 1, 0],
     ] as P[]);
     expect(pOver!.residual).toBeGreaterThan(0);
-    expect(pythagText(pOver!)).toBe(`a²+b²−c² = +${pOver!.residual.toFixed(2)}`);
+    expect(pythagText(pOver!)).toBe(
+      `a²+b²−c² = +${pOver!.residual.toFixed(2)}`,
+    );
 
     // [0,0,0],[3,0,0],[6,2,0]: stretched past right → a²+b² < c² (negative)
     const pLong = pythagorasOf([

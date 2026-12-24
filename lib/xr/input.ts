@@ -63,7 +63,11 @@ export function clampTarget(
 }
 
 /** Thumbstick Y (-1..1) to depth nudge per frame. */
-export function stickToDepthDZ(stickY: number, speed = 2.2, dt = 1 / 60): number {
+export function stickToDepthDZ(
+  stickY: number,
+  speed = 2.2,
+  dt = 1 / 60,
+): number {
   if (!Number.isFinite(stickY) || Math.abs(stickY) < 0.15) return 0;
   return -stickY * speed * dt;
 }

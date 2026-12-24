@@ -110,7 +110,9 @@ describe("custom hex", () => {
       "#008080",
     ];
     for (const hex of samples) {
-      expect(contrastRatio(hex, accentInkFor(hex))).toBeGreaterThanOrEqual(4.58);
+      expect(contrastRatio(hex, accentInkFor(hex))).toBeGreaterThanOrEqual(
+        4.58,
+      );
     }
   });
 });
@@ -197,7 +199,12 @@ describe("surface-aware --color-focus", () => {
     expect(initScript).toContain("0.1791");
     expect(initScript).not.toContain("0.03928");
 
-    const runInit = new Function("localStorage", "window", "document", initScript);
+    const runInit = new Function(
+      "localStorage",
+      "window",
+      "document",
+      initScript,
+    );
     const hexes = [
       "#a0a0a0",
       "#00a896",

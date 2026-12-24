@@ -16,7 +16,9 @@ const clientMocks = vi.hoisted(() => ({
 
 vi.mock("../lib/classroom/client", () => clientMocks);
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+(
+  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
 
 let root: Root | null = null;
 let container: HTMLElement | null = null;
@@ -89,8 +91,12 @@ describe("ClassCard focus transitions", () => {
     });
 
     const dom = mountHarness(null);
-    const codeInput = dom.querySelector('input[aria-label="Class code"]') as HTMLInputElement;
-    const nameInput = dom.querySelector('input[aria-label="Your name"]') as HTMLInputElement;
+    const codeInput = dom.querySelector(
+      'input[aria-label="Class code"]',
+    ) as HTMLInputElement;
+    const nameInput = dom.querySelector(
+      'input[aria-label="Your name"]',
+    ) as HTMLInputElement;
     const joinBtn = [...dom.querySelectorAll("button")].find(
       (b) => b.textContent === "Join",
     ) as HTMLButtonElement;
@@ -177,7 +183,9 @@ describe("ClassCard focus transitions", () => {
       await Promise.resolve();
     });
 
-    const codeInput = dom.querySelector('input[aria-label="Class code"]') as HTMLInputElement;
+    const codeInput = dom.querySelector(
+      'input[aria-label="Class code"]',
+    ) as HTMLInputElement;
     expect(codeInput).not.toBeNull();
     expect(document.activeElement).toBe(codeInput);
   });
@@ -209,15 +217,21 @@ describe("ClassCard accessibility", () => {
       );
     });
 
-    const codeInput = container.querySelector('input[aria-label="Class code"]') as HTMLInputElement;
-    const nameInput = container.querySelector('input[aria-label="Your name"]') as HTMLInputElement;
+    const codeInput = container.querySelector(
+      'input[aria-label="Class code"]',
+    ) as HTMLInputElement;
+    const nameInput = container.querySelector(
+      'input[aria-label="Your name"]',
+    ) as HTMLInputElement;
     const form = container.querySelector("form") as HTMLFormElement;
 
     setNativeValue(codeInput, "ABCDE");
     setNativeValue(nameInput, "Ada");
 
     await act(async () => {
-      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      form.dispatchEvent(
+        new Event("submit", { bubbles: true, cancelable: true }),
+      );
     });
 
     const alert = container.querySelector('[role="alert"]');

@@ -60,7 +60,11 @@ describe("fuseDepth", () => {
     expect(out).toBeCloseTo(palm * 0.7 + clampDepth(6) * 0.3, 6);
   });
   it("weights the monocular sample above the palm baseline by default", () => {
-    const out = fuseDepth(palm, { dzMeters: 2, confidence: 1, source: "monocular" });
+    const out = fuseDepth(palm, {
+      dzMeters: 2,
+      confidence: 1,
+      source: "monocular",
+    });
     expect(out).toBeCloseTo(palm * (1 - MONO_WEIGHT) + 2 * MONO_WEIGHT, 6);
   });
   it("clamps wild mono values before blending", () => {
@@ -69,7 +73,9 @@ describe("fuseDepth", () => {
       { dzMeters: 1e6, confidence: 1, source: "monocular" },
       0.3,
     );
-    expect(Math.abs(out)).toBeLessThanOrEqual(Math.abs(clampDepth(1e6)) * 0.3 + 1e-9);
+    expect(Math.abs(out)).toBeLessThanOrEqual(
+      Math.abs(clampDepth(1e6)) * 0.3 + 1e-9,
+    );
   });
 });
 

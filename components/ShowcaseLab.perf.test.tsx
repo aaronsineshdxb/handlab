@@ -6,7 +6,9 @@ import type { LabEngine, SceneObjectSummary } from "../lib/engine";
 import type { SceneSnap } from "../lib/lessons/checks";
 import { SCENE_SYNC_MS } from "../lib/sceneSync";
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+(
+  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
 
 const counts = vi.hoisted(() => ({
   exportCheckSnap: 0,
@@ -32,7 +34,10 @@ vi.mock("../lib/fallback2d", () => {
     }
     setCameraDistance = vi.fn();
     setShape = vi.fn();
-    exportScene = vi.fn(() => ({ objects: [{ shape: "cylinder" }], chains: [] }));
+    exportScene = vi.fn(() => ({
+      objects: [{ shape: "cylinder" }],
+      chains: [],
+    }));
     placeCenter = vi.fn();
     setWireframe = vi.fn();
     setMaterialMode = vi.fn();
@@ -40,14 +45,22 @@ vi.mock("../lib/fallback2d", () => {
     setClip = vi.fn();
     setShortcutsEnabled = vi.fn();
     setSpawnScale = vi.fn();
-    exportCheckSnap = vi.fn((quizAnswers: Record<string, number>): SceneSnap => {
-      counts.exportCheckSnap += 1;
-      return { objects: [], chains: [], quizAnswers };
-    });
+    exportCheckSnap = vi.fn(
+      (quizAnswers: Record<string, number>): SceneSnap => {
+        counts.exportCheckSnap += 1;
+        return { objects: [], chains: [], quizAnswers };
+      },
+    );
     getSceneObjects = vi.fn((): SceneObjectSummary[] => {
       counts.getSceneObjects += 1;
       return [
-        { index: 0, shape: "cylinder", color: "#58b8ff", position: [0, 0, 0], selected: false },
+        {
+          index: 0,
+          shape: "cylinder",
+          color: "#58b8ff",
+          position: [0, 0, 0],
+          selected: false,
+        },
       ];
     });
     selectObjectByIndex = vi.fn();
@@ -64,7 +77,9 @@ vi.mock("../lib/fallback2d", () => {
   }
   return {
     isSoftwareWebGL: () => true,
-    HandLabFallbackEngine: MockFallbackEngine as unknown as new (opts: unknown) => LabEngine,
+    HandLabFallbackEngine: MockFallbackEngine as unknown as new (
+      opts: unknown,
+    ) => LabEngine,
   };
 });
 
@@ -105,7 +120,9 @@ vi.mock("./SceneController", async (importOriginal) => {
     typeof ActualSceneController === "object" &&
     ActualSceneController !== null &&
     "$$typeof" in ActualSceneController &&
-    String((ActualSceneController as { $$typeof: symbol }).$$typeof).includes("react.memo");
+    String((ActualSceneController as { $$typeof: symbol }).$$typeof).includes(
+      "react.memo",
+    );
 
   function SpySceneControllerInner(
     props: React.ComponentProps<typeof ActualSceneController>,
@@ -113,7 +130,9 @@ vi.mock("./SceneController", async (importOriginal) => {
     counts.sceneControllerRenders += 1;
     return <ActualSceneController {...props} />;
   }
-  const Wrapped = isMemo ? memo(SpySceneControllerInner) : SpySceneControllerInner;
+  const Wrapped = isMemo
+    ? memo(SpySceneControllerInner)
+    : SpySceneControllerInner;
   return {
     ...actual,
     default: Wrapped,
@@ -123,7 +142,10 @@ vi.mock("./SceneController", async (importOriginal) => {
 import ShowcaseLab from "./ShowcaseLab";
 
 function setSliderValue(input: HTMLInputElement, value: number) {
-  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+  const setter = Object.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    "value",
+  )?.set;
   setter?.call(input, String(value));
   input.dispatchEvent(new Event("input", { bubbles: true }));
   input.dispatchEvent(new Event("change", { bubbles: true }));
@@ -142,7 +164,10 @@ describe("ShowcaseLab scene sync gating and callback stability", () => {
     counts.sceneControllerRenders = 0;
     counts.onScene = null;
 
-    Object.defineProperty(window, "innerWidth", { value: 1280, configurable: true });
+    Object.defineProperty(window, "innerWidth", {
+      value: 1280,
+      configurable: true,
+    });
     Object.defineProperty(window, "matchMedia", {
       writable: true,
       configurable: true,
@@ -235,7 +260,9 @@ describe("ShowcaseLab scene sync gating and callback stability", () => {
     expect(counts.solidMathRenders - solidBeforeDrags).toBe(0);
 
     // 60Hz slider updates should not re-render SceneController.
-    const slider = container.querySelector('.sc-params input[type="range"]') as HTMLInputElement | null;
+    const slider = container.querySelector(
+      '.sc-params input[type="range"]',
+    ) as HTMLInputElement | null;
     expect(slider).not.toBeNull();
     const scBeforeSliders = counts.sceneControllerRenders;
     for (let i = 1; i <= 10; i++) {
@@ -286,7 +313,9 @@ describe("ShowcaseLab scene sync gating and callback stability", () => {
     expect(counts.solidMathRenders - solidBeforeDrags).toBe(0);
 
     // 60Hz slider updates should not re-render LessonPanel.
-    const slider = container.querySelector('.sc-params input[type="range"]') as HTMLInputElement | null;
+    const slider = container.querySelector(
+      '.sc-params input[type="range"]',
+    ) as HTMLInputElement | null;
     expect(slider).not.toBeNull();
     const lpBeforeSliders = counts.lessonPanelRenders;
     for (let i = 1; i <= 10; i++) {

@@ -1,10 +1,4 @@
-import {
-  MONO_GAIN,
-  clampDepth,
-  freshness,
-  sampleTip,
-  tipZ,
-} from "./fusion";
+import { MONO_GAIN, clampDepth, freshness, sampleTip, tipZ } from "./fusion";
 import {
   DA_V2_MODEL_ID,
   DEPTH_BYTES,

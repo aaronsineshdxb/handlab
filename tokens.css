@@ -30,7 +30,8 @@
   --font-display: var(--next-font-sans), ui-sans-serif, system-ui, sans-serif;
   --font-body: var(--next-font-sans), ui-sans-serif, system-ui, sans-serif;
   --font-serif: var(--next-font-serif), Georgia, serif;
-  --font-mono: var(--next-font-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-mono:
+    var(--next-font-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
   --font-outlier: var(--font-mono);
   --display-weight: 500;
   --display-style: normal;
@@ -60,8 +61,11 @@
   --radius-pill: 999px;
   --radius-input: 12px;
   --radius-chip: 6px;
-  --shadow-sm: inset 0 1px 0 var(--edge-highlight), 0 1px 2px rgba(39, 37, 30, 0.05);
-  --shadow-card: inset 0 1px 0 var(--edge-highlight), 0 4px 12px -2px rgba(39, 37, 30, 0.08), 0 2px 4px -2px rgba(39, 37, 30, 0.04);
+  --shadow-sm:
+    inset 0 1px 0 var(--edge-highlight), 0 1px 2px rgba(39, 37, 30, 0.05);
+  --shadow-card:
+    inset 0 1px 0 var(--edge-highlight), 0 4px 12px -2px rgba(39, 37, 30, 0.08),
+    0 2px 4px -2px rgba(39, 37, 30, 0.04);
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
   --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
@@ -102,8 +106,11 @@
   --color-bad: #e06c6c;
   --surface-hud: rgba(27, 26, 23, 0.84);
   --edge-highlight: rgba(255, 255, 255, 0.07);
-  --shadow-sm: inset 0 1px 0 var(--edge-highlight), 0 1px 2px rgba(0, 0, 0, 0.4);
-  --shadow-card: inset 0 1px 0 var(--edge-highlight), 0 8px 24px -4px rgba(0, 0, 0, 0.5), 0 2px 6px -2px rgba(0, 0, 0, 0.4);
+  --shadow-sm:
+    inset 0 1px 0 var(--edge-highlight), 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-card:
+    inset 0 1px 0 var(--edge-highlight), 0 8px 24px -4px rgba(0, 0, 0, 0.5),
+    0 2px 6px -2px rgba(0, 0, 0, 0.4);
 }
 
 /* User-selectable colour schemes (hex fallbacks). */
@@ -200,15 +207,23 @@
     --color-accent: oklch(54.6% 0.215 263);
     --color-accent-2: oklch(62% 0.2 258);
     --color-accent-ink: oklch(98.6% 0.005 95);
-    --color-accent-subtle: color-mix(in oklch, var(--color-accent) 13%, transparent);
+    --color-accent-subtle: color-mix(
+      in oklch,
+      var(--color-accent) 13%,
+      transparent
+    );
     --color-focus: oklch(54.6% 0.215 263);
     --color-good: oklch(46% 0.13 155);
     --color-warn: oklch(52% 0.13 55);
     --color-bad: oklch(50% 0.14 20);
     --surface-hud: color-mix(in oklch, var(--color-paper-2) 86%, transparent);
     --edge-highlight: oklch(100% 0 0 / 0.65);
-    --shadow-sm: inset 0 1px 0 var(--edge-highlight), 0 1px 2px oklch(24% 0.012 85 / 0.05);
-    --shadow-card: inset 0 1px 0 var(--edge-highlight), 0 4px 12px -2px oklch(24% 0.012 85 / 0.08), 0 2px 4px -2px oklch(24% 0.012 85 / 0.04);
+    --shadow-sm:
+      inset 0 1px 0 var(--edge-highlight), 0 1px 2px oklch(24% 0.012 85 / 0.05);
+    --shadow-card:
+      inset 0 1px 0 var(--edge-highlight),
+      0 4px 12px -2px oklch(24% 0.012 85 / 0.08),
+      0 2px 4px -2px oklch(24% 0.012 85 / 0.04);
   }
 
   [data-theme="dark"] {
@@ -227,15 +242,22 @@
     --color-accent: oklch(70.9% 0.165 254.6);
     --color-accent-2: oklch(78.9% 0.14 255);
     --color-accent-ink: oklch(14.5% 0.006 85);
-    --color-accent-subtle: color-mix(in oklch, var(--color-accent) 13%, transparent);
+    --color-accent-subtle: color-mix(
+      in oklch,
+      var(--color-accent) 13%,
+      transparent
+    );
     --color-focus: oklch(70.9% 0.165 254.6);
     --color-good: oklch(73% 0.14 155);
     --color-warn: oklch(72% 0.12 65);
     --color-bad: oklch(72% 0.13 20);
     --surface-hud: color-mix(in oklch, var(--color-paper-2) 84%, transparent);
     --edge-highlight: oklch(100% 0 0 / 0.07);
-    --shadow-sm: inset 0 1px 0 var(--edge-highlight), 0 1px 2px oklch(0% 0 0 / 0.4);
-    --shadow-card: inset 0 1px 0 var(--edge-highlight), 0 8px 24px -4px oklch(0% 0 0 / 0.5), 0 2px 6px -2px oklch(0% 0 0 / 0.4);
+    --shadow-sm:
+      inset 0 1px 0 var(--edge-highlight), 0 1px 2px oklch(0% 0 0 / 0.4);
+    --shadow-card:
+      inset 0 1px 0 var(--edge-highlight), 0 8px 24px -4px oklch(0% 0 0 / 0.5),
+      0 2px 6px -2px oklch(0% 0 0 / 0.4);
   }
 
   [data-accent="teal"] {

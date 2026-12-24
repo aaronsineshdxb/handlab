@@ -13,9 +13,21 @@
     "test": "vitest run",
     "perf": "next build && node scripts/perf-report.mjs",
     "e2e": "node scripts/e2e/smoke.mjs",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
     "build:wasm": "bash scripts/build-wasm.sh",
     "prebuild": "node scripts/compress-assets.mjs",
-    "predev": "node scripts/compress-assets.mjs"
+    "predev": "node scripts/compress-assets.mjs",
+    "prepare": "husky"
+  },
+  "lint-staged": {
+    "*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}": [
+      "prettier --write",
+      "eslint --no-warn-ignored --max-warnings=0"
+    ],
+    "*.{json,css,md}": [
+      "prettier --write"
+    ]
   },
   "dependencies": {
     "@huggingface/transformers": "^4.3.0",
@@ -38,8 +50,12 @@
     "@types/three": "^0.185.4",
     "eslint": "^9.39.5",
     "eslint-config-next": "^15.5.28",
+    "eslint-config-prettier": "^10.2.0",
+    "husky": "^9.1.7",
     "jsdom": "30.1.3",
+    "lint-staged": "^17.7.1",
     "playwright": "^1.65.1",
+    "prettier": "^3.10.3",
     "typescript": "^5.9.3",
     "vitest": "^5.0.1"
   }

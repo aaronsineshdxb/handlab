@@ -1,4 +1,5 @@
 import { FlatCompat } from "@eslint/eslintrc";
+import eslintConfigPrettier from "eslint-config-prettier/flat";
 
 // eslint-config-next still ships eslintrc-style configs, so they are
 // translated with FlatCompat. `next/typescript` adds @typescript-eslint rules
@@ -26,6 +27,7 @@ const eslintConfig = [
       ],
     },
   },
+  eslintConfigPrettier,
   {
     ignores: [
       "node_modules/**",

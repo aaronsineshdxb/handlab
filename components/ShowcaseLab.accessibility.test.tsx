@@ -126,7 +126,9 @@ describe("WCAG 2.5.3 Label in Name matcher", () => {
 
 describe("DomainSwitcher accessible names", () => {
   it("computes accessible names from full visible link text without hiding prefixes", () => {
-    const container = parseMarkup(renderToStaticMarkup(<DomainSwitcher active="geometry" />));
+    const container = parseMarkup(
+      renderToStaticMarkup(<DomainSwitcher active="geometry" />),
+    );
     const links = Array.from(container.querySelectorAll("nav.domain-switch a"));
 
     expect(links.length).toBeGreaterThanOrEqual(2);
@@ -146,7 +148,9 @@ describe("DomainSwitcher accessible names", () => {
 describe("ShowcaseLab rail accessible names", () => {
   it("aligns every rail button accessible name with its visible label word at the start", () => {
     const container = parseMarkup(renderToStaticMarkup(<ShowcaseLab />));
-    const buttons = Array.from(container.querySelectorAll("nav.sc-rail button.sc-fab"));
+    const buttons = Array.from(
+      container.querySelectorAll("nav.sc-rail button.sc-fab"),
+    );
 
     expect(buttons.length).toBe(8);
 

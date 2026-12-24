@@ -10,13 +10,7 @@ export const SCHEME_KEY = "handlab-scheme";
 export const CUSTOM_ACCENT_KEY = "handlab-accent-custom";
 
 export type AccentName =
-  | "teal"
-  | "violet"
-  | "forest"
-  | "amber"
-  | "rose"
-  | "blue"
-  | "custom";
+  "teal" | "violet" | "forest" | "amber" | "rose" | "blue" | "custom";
 
 export interface AccentPreset {
   id: Exclude<AccentName, "custom">;
@@ -287,15 +281,17 @@ export function applyAccent(scheme: AccentName, customHex?: string): void {
   const next = resolveScheme(scheme);
   let custom: string | null = null;
   if (next === "custom") {
-    custom =
-      isValidCustomHex(customHex ?? null)
-        ? (customHex as string)
-        : currentCustomHex() ?? DEFAULT_CUSTOM_HEX;
+    custom = isValidCustomHex(customHex ?? null)
+      ? (customHex as string)
+      : (currentCustomHex() ?? DEFAULT_CUSTOM_HEX);
   }
   el.dataset.accent = next;
   if (next === "custom" && custom) {
     el.style.setProperty("--color-accent", custom);
-    el.style.setProperty("--color-focus", focusColorFor(custom, currentTheme()));
+    el.style.setProperty(
+      "--color-focus",
+      focusColorFor(custom, currentTheme()),
+    );
     el.style.setProperty(
       "--color-accent-2",
       `color-mix(in oklch, ${custom} 72%, white)`,
@@ -305,7 +301,10 @@ export function applyAccent(scheme: AccentName, customHex?: string): void {
       const r = (n >> 16) & 255;
       const g = (n >> 8) & 255;
       const b = n & 255;
-      el.style.setProperty("--color-accent-subtle", `rgba(${r}, ${g}, ${b}, 0.14)`);
+      el.style.setProperty(
+        "--color-accent-subtle",
+        `rgba(${r}, ${g}, ${b}, 0.14)`,
+      );
     }
     el.style.setProperty("--color-accent-ink", accentInkFor(custom));
   } else {
@@ -317,7 +316,8 @@ export function applyAccent(scheme: AccentName, customHex?: string): void {
   }
   try {
     localStorage.setItem(SCHEME_KEY, next);
-    if (next === "custom" && custom) localStorage.setItem(CUSTOM_ACCENT_KEY, custom);
+    if (next === "custom" && custom)
+      localStorage.setItem(CUSTOM_ACCENT_KEY, custom);
   } catch {
     /* private mode: scheme still applies for this session */
   }
@@ -404,26 +404,26 @@ export function sceneThemeNow(): SceneTheme {
  *  touched here — only background, grid, lights, and the cursor. */
 export const SCENE_THEMES: Record<ThemeName, SceneTheme> = {
   light: {
-    bg: 0xFCFCF9,
-    gridCenter: 0xD6D3CB,
-    gridMain: 0xE8E5DE,
-    bounds: 0xE2DFD7,
-    cursor: 0x016A71,
+    bg: 0xfcfcf9,
+    gridCenter: 0xd6d3cb,
+    gridMain: 0xe8e5de,
+    bounds: 0xe2dfd7,
+    cursor: 0x016a71,
     hemiSky: 0xffffff,
-    hemiGround: 0xECE9E1,
-    rim: 0x016A71,
+    hemiGround: 0xece9e1,
+    rim: 0x016a71,
     rimIntensity: 0.7,
     floorOpacity: 0.18,
   },
   dark: {
     bg: 0x11100e,
-    gridCenter: 0x4A4438,
-    gridMain: 0x2A2721,
-    bounds: 0x3A352B,
-    cursor: 0x34B4C4,
+    gridCenter: 0x4a4438,
+    gridMain: 0x2a2721,
+    bounds: 0x3a352b,
+    cursor: 0x34b4c4,
     hemiSky: 0x9a9384,
     hemiGround: 0x1b1a17,
-    rim: 0x34B4C4,
+    rim: 0x34b4c4,
     rimIntensity: 0.5,
     floorOpacity: 0.6,
   },

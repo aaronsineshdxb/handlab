@@ -106,7 +106,11 @@ function formatNum(value: number, decimals: number): string {
     : fixed;
 }
 
-function substitute(text: string, rolls: VarRolls, specs: Record<string, VarSpec>): string {
+function substitute(
+  text: string,
+  rolls: VarRolls,
+  specs: Record<string, VarSpec>,
+): string {
   return text.replace(TEMPLATE_GLOBAL, (whole, name: string) => {
     if (!Object.hasOwn(rolls, name)) return whole;
     const rolled = rolls[name];
@@ -116,7 +120,11 @@ function substitute(text: string, rolls: VarRolls, specs: Record<string, VarSpec
   });
 }
 
-function instantiateCheck(check: CheckKind, rolls: VarRolls, specs: Record<string, VarSpec>): CheckKind {
+function instantiateCheck(
+  check: CheckKind,
+  rolls: VarRolls,
+  specs: Record<string, VarSpec>,
+): CheckKind {
   const num = (v: NumVal): number => resolveNum(v, rolls);
   switch (check.kind) {
     case "place-count":
@@ -176,7 +184,8 @@ function readRollStore(): RollStore {
     const raw = localStorage.getItem(ROLLS_KEY);
     if (!raw) return store;
     const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return store;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+      return store;
     for (const [id, entry] of Object.entries(parsed)) {
       if (
         entry &&
@@ -188,7 +197,9 @@ function readRollStore(): RollStore {
         !Array.isArray(entry.rolls)
       ) {
         const safeRolls: VarRolls = Object.create(null);
-        for (const [name, value] of Object.entries(entry.rolls as Record<string, unknown>)) {
+        for (const [name, value] of Object.entries(
+          entry.rolls as Record<string, unknown>,
+        )) {
           if (typeof value === "number" && Number.isFinite(value)) {
             safeRolls[name] = value;
           }

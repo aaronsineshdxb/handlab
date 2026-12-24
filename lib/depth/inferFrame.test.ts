@@ -53,9 +53,7 @@ const strictEstimator =
   (input: unknown): Promise<DepthOutput> =>
     input instanceof FakeOffscreenCanvas
       ? Promise.resolve(out)
-      : Promise.reject(
-          new Error(`Unsupported input type: ${typeof input}`),
-        );
+      : Promise.reject(new Error(`Unsupported input type: ${typeof input}`));
 
 const globals = globalThis as { OffscreenCanvas?: unknown };
 const prevCanvas = globals.OffscreenCanvas;

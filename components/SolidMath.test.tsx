@@ -6,7 +6,9 @@ import { describe, expect, it, vi } from "vitest";
 import * as math from "../lib/geometry/math";
 import SolidMath, { type StudioState } from "./SolidMath";
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+(
+  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
 
 const DEFAULT_STUDIO_STATE: StudioState = {
   wireframe: false,
@@ -34,10 +36,18 @@ describe("SolidMath accessibility", () => {
       />,
     );
 
-    expect(html).toContain('<h3 id="solid-math-mesh-heading" class="solid-math__h">Mesh &amp; material</h3>');
-    expect(html).toContain('<div class="sc-chips" role="group" aria-labelledby="solid-math-mesh-heading">');
-    expect(html).toContain('<h3 id="solid-math-slice-heading" class="solid-math__h">Cross-section slice</h3>');
-    expect(html).toContain('<div class="sc-chips" role="group" aria-labelledby="solid-math-slice-heading">');
+    expect(html).toContain(
+      '<h3 id="solid-math-mesh-heading" class="solid-math__h">Mesh &amp; material</h3>',
+    );
+    expect(html).toContain(
+      '<div class="sc-chips" role="group" aria-labelledby="solid-math-mesh-heading">',
+    );
+    expect(html).toContain(
+      '<h3 id="solid-math-slice-heading" class="solid-math__h">Cross-section slice</h3>',
+    );
+    expect(html).toContain(
+      '<div class="sc-chips" role="group" aria-labelledby="solid-math-slice-heading">',
+    );
   });
 });
 

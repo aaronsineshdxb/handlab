@@ -42,9 +42,9 @@ describe("evalCheck", () => {
       [0, 0, 0],
     ];
 
-    expect(
-      evalCheck(check, snap({ chains: [openChain, closedChain] })),
-    ).toBe(true);
+    expect(evalCheck(check, snap({ chains: [openChain, closedChain] }))).toBe(
+      true,
+    );
   });
 
   it("fails when no chain is closed", () => {
@@ -94,7 +94,9 @@ describe("evalCheck", () => {
       answer: 2,
     } satisfies CheckKind;
 
-    expect(evalCheck(check, snap({ quizAnswers: { "Volume scale?": 2 } }))).toBe(true);
+    expect(
+      evalCheck(check, snap({ quizAnswers: { "Volume scale?": 2 } })),
+    ).toBe(true);
   });
 
   it("fails quiz when the answer does not match", () => {
@@ -105,7 +107,9 @@ describe("evalCheck", () => {
       answer: 2,
     } satisfies CheckKind;
 
-    expect(evalCheck(check, snap({ quizAnswers: { "Volume scale?": 1 } }))).toBe(false);
+    expect(
+      evalCheck(check, snap({ quizAnswers: { "Volume scale?": 1 } })),
+    ).toBe(false);
   });
 });
 
@@ -181,15 +185,28 @@ describe("length-range", () => {
 });
 
 describe("numeric", () => {
-  const check = { kind: "numeric", question: "Volume in m³?", answer: 12, tolerance: 0.5 } as const;
+  const check = {
+    kind: "numeric",
+    question: "Volume in m³?",
+    answer: 12,
+    tolerance: 0.5,
+  } as const;
 
   it("passes within tolerance inclusive", () => {
-    expect(evalCheck(check, snap({ quizAnswers: { "Volume in m³?": 12.5 } }))).toBe(true);
-    expect(evalCheck(check, snap({ quizAnswers: { "Volume in m³?": 11.5 } }))).toBe(true);
+    expect(
+      evalCheck(check, snap({ quizAnswers: { "Volume in m³?": 12.5 } })),
+    ).toBe(true);
+    expect(
+      evalCheck(check, snap({ quizAnswers: { "Volume in m³?": 11.5 } })),
+    ).toBe(true);
   });
   it("fails outside tolerance, or with no/invalid answer", () => {
-    expect(evalCheck(check, snap({ quizAnswers: { "Volume in m³?": 12.51 } }))).toBe(false);
+    expect(
+      evalCheck(check, snap({ quizAnswers: { "Volume in m³?": 12.51 } })),
+    ).toBe(false);
     expect(evalCheck(check, snap({}))).toBe(false);
-    expect(evalCheck(check, snap({ quizAnswers: { "Volume in m³?": Number.NaN } }))).toBe(false);
+    expect(
+      evalCheck(check, snap({ quizAnswers: { "Volume in m³?": Number.NaN } })),
+    ).toBe(false);
   });
 });

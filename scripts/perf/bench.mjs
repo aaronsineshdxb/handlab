@@ -37,7 +37,8 @@ const url = arg("url", "http://127.0.0.1:3100");
 const sec = Number(arg("sec", "20"));
 const out = arg("out", null);
 const fixture =
-  arg("fixture", null) ?? join(HERE, ".tmp", `fixture_${sec >= 4 ? 4 : sec}s.y4m`);
+  arg("fixture", null) ??
+  join(HERE, ".tmp", `fixture_${sec >= 4 ? 4 : sec}s.y4m`);
 
 // Generate the fixture if missing (kept out of git; deterministic content).
 try {
@@ -57,7 +58,9 @@ const launchArgs = [
 ];
 if (hasFlag("sw")) launchArgs.push("--disable-gpu");
 
-console.log(`benchmarking ${url} for ${sec}s (headless: ${hasFlag("headless") ? "yes" : "no"})…`);
+console.log(
+  `benchmarking ${url} for ${sec}s (headless: ${hasFlag("headless") ? "yes" : "no"})…`,
+);
 const browser = await chromium.launch({
   headless: hasFlag("headless"),
   ...(hasFlag("chrome") ? { channel: "chrome" } : {}),
@@ -97,7 +100,9 @@ try {
       fps: document.getElementById("t-fps")?.textContent,
       video: (() => {
         const v = document.getElementById("cam");
-        return v ? { rs: v.readyState, t: v.currentTime, w: v.videoWidth } : null;
+        return v
+          ? { rs: v.readyState, t: v.currentTime, w: v.videoWidth }
+          : null;
       })(),
     }));
     console.error("detection never started; state:", JSON.stringify(state));
@@ -123,11 +128,18 @@ try {
 
   console.log("\n=== handlab perf ===");
   console.log(`engine        ${snap.engine}`);
-  console.log(`frame p50/p95 ${snap.frames.p50} / ${snap.frames.p95} ms (max ${snap.frames.max})`);
-  console.log(`jank ratio    ${(snap.frames.jankRatio * 100).toFixed(1)}% frames > 32ms`);
-  console.log(`detect p50/p95 ${snap.detect.p50} / ${snap.detect.p95} ms (max ${snap.detect.max})`);
+  console.log(
+    `frame p50/p95 ${snap.frames.p50} / ${snap.frames.p95} ms (max ${snap.frames.max})`,
+  );
+  console.log(
+    `jank ratio    ${(snap.frames.jankRatio * 100).toFixed(1)}% frames > 32ms`,
+  );
+  console.log(
+    `detect p50/p95 ${snap.detect.p50} / ${snap.detect.p95} ms (max ${snap.detect.max})`,
+  );
   console.log(`detect rate   ${snap.detectHz.toFixed(1)} Hz`);
-  if (errors.length) console.log(`page errors   ${errors.length} (first 5 in JSON)`);
+  if (errors.length)
+    console.log(`page errors   ${errors.length} (first 5 in JSON)`);
 
   if (out) {
     const outPath = resolve(out);

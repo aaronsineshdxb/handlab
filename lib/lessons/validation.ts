@@ -18,14 +18,19 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f-\u009f]/;
 
 const isText = (value: unknown, maxLength: number): value is string =>
-  typeof value === "string" && value.trim().length > 0 && value.length <= maxLength;
+  typeof value === "string" &&
+  value.trim().length > 0 &&
+  value.length <= maxLength;
 
 const isSafeId = (value: unknown): value is string =>
   isText(value, MAX_ID_LENGTH) &&
   !CONTROL_CHAR_RE.test(value) &&
   !Object.hasOwn(Object.prototype, value);
 
-const isOptionalText = (value: unknown, maxLength: number): value is string | undefined =>
+const isOptionalText = (
+  value: unknown,
+  maxLength: number,
+): value is string | undefined =>
   value === undefined || isText(value, maxLength);
 
 const isFiniteNumber = (value: unknown): value is number =>
@@ -38,12 +43,14 @@ const isNonNegativeInteger = (value: unknown): value is number =>
  *  variable the lesson defines. Template ordering constraints (e.g. angle
  *  min ≤ max) can't be checked until instantiation, so only the reference
  *  itself is verified here. */
-const isNumField =
-  (value: unknown, varNames: ReadonlySet<string>): value is NumVal =>
-    isFiniteNumber(value) ||
-    (typeof value === "string" &&
-      isTemplateRef(value) &&
-      varNames.has(templateName(value) ?? ""));
+const isNumField = (
+  value: unknown,
+  varNames: ReadonlySet<string>,
+): value is NumVal =>
+  isFiniteNumber(value) ||
+  (typeof value === "string" &&
+    isTemplateRef(value) &&
+    varNames.has(templateName(value) ?? ""));
 
 const copyNum3 = (v: readonly [number, number, number]): [number, number, number] => [
   v[0],
@@ -106,7 +113,8 @@ const sanitizeVarSpec = (value: unknown): VarSpec | null => {
     !isFiniteNumber(value.min) ||
     !isFiniteNumber(value.max) ||
     value.min > value.max ||
-    (value.step !== undefined && !(isFiniteNumber(value.step) && value.step > 0)) ||
+    (value.step !== undefined &&
+      !(isFiniteNumber(value.step) && value.step > 0)) ||
     (value.decimals !== undefined &&
       !(
         isFiniteNumber(value.decimals) &&
@@ -311,16 +319,16 @@ export const sanitizeLesson = (value: unknown): Lesson | null => {
     !isSafeId(value.id) ||
     !isText(value.title, MAX_TITLE_LENGTH) ||
     (value.level !== "intro" && value.level !== "advanced") ||
-    (
-      value.domain !== undefined &&
+    (value.domain !== undefined &&
       value.domain !== "physics" &&
       value.domain !== "chemistry" &&
-      value.domain !== "geometry"
-    ) ||
+      value.domain !== "geometry") ||
     (value.topic !== undefined && !isText(value.topic, MAX_ID_LENGTH)) ||
     !Array.isArray(value.objectives) ||
     value.objectives.length > MAX_OBJECTIVES ||
-    !value.objectives.every((objective) => isText(objective, MAX_TEXT_LENGTH)) ||
+    !value.objectives.every((objective) =>
+      isText(objective, MAX_TEXT_LENGTH),
+    ) ||
     !Array.isArray(value.steps) ||
     value.steps.length === 0 ||
     value.steps.length > MAX_STEPS
@@ -370,6 +378,7 @@ export const isLesson = (value: unknown): value is Lesson =>
 
 export function addImportedLesson(lessons: Lesson[], value: unknown): Lesson[] {
   const sanitized = sanitizeLesson(value);
-  if (!sanitized || lessons.some(({ id }) => id === sanitized.id)) return lessons;
+  if (!sanitized || lessons.some(({ id }) => id === sanitized.id))
+    return lessons;
   return [...lessons, sanitized];
 }

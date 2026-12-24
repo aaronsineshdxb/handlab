@@ -40,7 +40,14 @@ describe("lesson import validation", () => {
     expect(
       isLesson(
         mutate((draft) => {
-          draft.steps[0].checks = [{ kind: "quiz", question: "2 + 2?", options: ["3", "4"], answer: 1 }];
+          draft.steps[0].checks = [
+            {
+              kind: "quiz",
+              question: "2 + 2?",
+              options: ["3", "4"],
+              answer: 1,
+            },
+          ];
         }),
       ),
     ).toBe(true);
@@ -100,31 +107,44 @@ describe("lesson import validation", () => {
     ).toBe(false);
   });
 
-  it.each(["id", "title", "prompt"] as const)("rejects blank or malformed step %s", (field) => {
-    expect(isLesson(mutate((draft) => void (draft.steps[0][field] = "")))).toBe(false);
-    expect(isLesson(mutate((draft) => void (draft.steps[0][field] = "  ")))).toBe(false);
-    expect(
-      isLesson(
-        mutate((draft) => {
-          (draft.steps[0] as unknown as Record<string, unknown>)[field] = 42;
-        }),
-      ),
-    ).toBe(false);
-  });
+  it.each(["id", "title", "prompt"] as const)(
+    "rejects blank or malformed step %s",
+    (field) => {
+      expect(
+        isLesson(mutate((draft) => void (draft.steps[0][field] = ""))),
+      ).toBe(false);
+      expect(
+        isLesson(mutate((draft) => void (draft.steps[0][field] = "  "))),
+      ).toBe(false);
+      expect(
+        isLesson(
+          mutate((draft) => {
+            (draft.steps[0] as unknown as Record<string, unknown>)[field] = 42;
+          }),
+        ),
+      ).toBe(false);
+    },
+  );
 
   it("rejects malformed checks and quiz content", () => {
-    expect(isLesson(mutate((draft) => void (draft.steps[0].checks = {} as never)))).toBe(false);
+    expect(
+      isLesson(mutate((draft) => void (draft.steps[0].checks = {} as never))),
+    ).toBe(false);
     expect(
       isLesson(
         mutate((draft) => {
-          draft.steps[0].checks = [{ kind: "quiz", question: " ", options: ["4", " "], answer: 0 }];
+          draft.steps[0].checks = [
+            { kind: "quiz", question: " ", options: ["4", " "], answer: 0 },
+          ];
         }),
       ),
     ).toBe(false);
     expect(
       isLesson(
         mutate((draft) => {
-          draft.steps[0].checks = [{ kind: "quiz", question: "Faces?", options: ["4"], answer: 1 }];
+          draft.steps[0].checks = [
+            { kind: "quiz", question: "Faces?", options: ["4"], answer: 1 },
+          ];
         }),
       ),
     ).toBe(false);
@@ -134,7 +154,10 @@ describe("lesson import validation", () => {
     expect(
       isLesson(
         mutate((draft) => {
-          draft.objectives = Array.from({ length: MAX_OBJECTIVES + 1 }, (_, index) => `Objective ${index}`);
+          draft.objectives = Array.from(
+            { length: MAX_OBJECTIVES + 1 },
+            (_, index) => `Objective ${index}`,
+          );
         }),
       ),
     ).toBe(false);
@@ -153,7 +176,9 @@ describe("lesson import validation", () => {
       isLesson(
         mutate((draft) => {
           const check = draft.steps[0].checks[0];
-          draft.steps[0].checks = Array.from({ length: MAX_CHECKS + 1 }, () => structuredClone(check));
+          draft.steps[0].checks = Array.from({ length: MAX_CHECKS + 1 }, () =>
+            structuredClone(check),
+          );
         }),
       ),
     ).toBe(false);
@@ -164,7 +189,10 @@ describe("lesson import validation", () => {
             {
               kind: "quiz",
               question: "Choose",
-              options: Array.from({ length: MAX_QUIZ_OPTIONS + 1 }, (_, index) => String(index)),
+              options: Array.from(
+                { length: MAX_QUIZ_OPTIONS + 1 },
+                (_, index) => String(index),
+              ),
               answer: 0,
             },
           ];
@@ -183,7 +211,9 @@ describe("lesson import validation", () => {
   });
 
   it("appends a valid non-duplicate lesson", () => {
-    const imported = mutate((draft) => void (draft.id = "another-lesson")) as Lesson;
+    const imported = mutate(
+      (draft) => void (draft.id = "another-lesson"),
+    ) as Lesson;
     const current = [lesson];
 
     expect(addImportedLesson(current, imported)).toEqual([lesson, imported]);
@@ -202,34 +232,69 @@ describe("angle-at + length-range checks", () => {
   it("accepts valid length-range and rejects min > max / negative", () => {
     expect(isLessonCheck({ kind: "length-range", min: 1, max: 2 })).toBe(true);
     expect(isLessonCheck({ kind: "length-range", min: 2, max: 1 })).toBe(false);
-    expect(isLessonCheck({ kind: "length-range", min: -1, max: 2 })).toBe(false);
+    expect(isLessonCheck({ kind: "length-range", min: -1, max: 2 })).toBe(
+      false,
+    );
   });
 });
 
 describe("numeric checks", () => {
   it("accepts a finite answer + non-negative tolerance", () => {
-    expect(isLessonCheck({ kind: "numeric", question: "v?", answer: 5, tolerance: 0 })).toBe(true);
+    expect(
+      isLessonCheck({
+        kind: "numeric",
+        question: "v?",
+        answer: 5,
+        tolerance: 0,
+      }),
+    ).toBe(true);
   });
   it("rejects negative tolerance or non-finite answer", () => {
-    expect(isLessonCheck({ kind: "numeric", question: "v?", answer: 5, tolerance: -1 })).toBe(false);
-    expect(isLessonCheck({ kind: "numeric", question: "v?", answer: Number.NaN, tolerance: 1 })).toBe(false);
-    expect(isLessonCheck({ kind: "numeric", question: "", answer: 5, tolerance: 1 })).toBe(false);
+    expect(
+      isLessonCheck({
+        kind: "numeric",
+        question: "v?",
+        answer: 5,
+        tolerance: -1,
+      }),
+    ).toBe(false);
+    expect(
+      isLessonCheck({
+        kind: "numeric",
+        question: "v?",
+        answer: Number.NaN,
+        tolerance: 1,
+      }),
+    ).toBe(false);
+    expect(
+      isLessonCheck({ kind: "numeric", question: "", answer: 5, tolerance: 1 }),
+    ).toBe(false);
   });
 });
 
 describe("lesson template vars", () => {
   const varLesson = mutate((draft) => {
-    draft.vars = { h: { min: 3, max: 5, step: 1 }, tol: { min: 0.05, max: 0.2, decimals: 2 } };
+    draft.vars = {
+      h: { min: 3, max: 5, step: 1 },
+      tol: { min: 0.05, max: 0.2, decimals: 2 },
+    };
     draft.steps[0]!.prompt = "Build a prism {{h}} m tall.";
     draft.steps[0]!.checks = [
       { kind: "place-count", shape: "prism", count: "{{h}}" },
-      { kind: "numeric", question: "Volume?", answer: "{{h}}", tolerance: "{{tol}}" },
+      {
+        kind: "numeric",
+        question: "Volume?",
+        answer: "{{h}}",
+        tolerance: "{{tol}}",
+      },
     ];
   });
 
   it("accepts vars with template references that resolve", () => {
     expect(isLesson(varLesson)).toBe(true);
-    expect(isLessonCheck({ kind: "area-gt", min: "{{h}}" }, new Set(["h"]))).toBe(true);
+    expect(
+      isLessonCheck({ kind: "area-gt", min: "{{h}}" }, new Set(["h"])),
+    ).toBe(true);
   });
 
   it("rejects references to undefined vars and malformed specs", () => {
@@ -250,8 +315,12 @@ describe("lesson template vars", () => {
     });
     expect(isLesson(inverted)).toBe(false);
 
-    expect(isLessonCheck({ kind: "area-gt", min: "{{nope}}" }, new Set(["h"]))).toBe(false);
-    expect(isLessonCheck({ kind: "area-gt", min: "~{{h}}" }, new Set(["h"]))).toBe(false);
+    expect(
+      isLessonCheck({ kind: "area-gt", min: "{{nope}}" }, new Set(["h"])),
+    ).toBe(false);
+    expect(
+      isLessonCheck({ kind: "area-gt", min: "~{{h}}" }, new Set(["h"])),
+    ).toBe(false);
   });
 
   it.each(["__proto__", "constructor", "prototype", "toString"])(
@@ -269,8 +338,16 @@ describe("lesson template vars", () => {
 describe("solution scene ghosts", () => {
   const scene: SceneData = {
     version: 1,
-    objects: [{ s: "cube", c: "#0D9488", p: [0, 0, 0], r: [0, 0, 0], k: [1, 1, 1] }],
-    chains: [[[0, 0, 0], [1, 0, 0], [1, 1, 0]]],
+    objects: [
+      { s: "cube", c: "#0D9488", p: [0, 0, 0], r: [0, 0, 0], k: [1, 1, 1] },
+    ],
+    chains: [
+      [
+        [0, 0, 0],
+        [1, 0, 0],
+        [1, 1, 0],
+      ],
+    ],
   };
 
   it("accepts a well-formed solution scene on a step", () => {
@@ -282,7 +359,10 @@ describe("solution scene ghosts", () => {
 
   it("rejects malformed solution scenes", () => {
     const badVersion = mutate((draft) => {
-      draft.steps[0]!.solution = { ...scene, version: 2 } as unknown as SceneData;
+      draft.steps[0]!.solution = {
+        ...scene,
+        version: 2,
+      } as unknown as SceneData;
     });
     expect(isLesson(badVersion)).toBe(false);
 

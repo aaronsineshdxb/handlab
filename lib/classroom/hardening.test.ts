@@ -16,7 +16,9 @@ const originalEnv = process.env.HANDLAB_CLASSROOM_DIR;
 const originalHostSecret = process.env.HANDLAB_HOST_SECRET;
 
 beforeEach(() => {
-  process.env.HANDLAB_CLASSROOM_DIR = mkdtempSync(join(tmpdir(), "handlab-harden-"));
+  process.env.HANDLAB_CLASSROOM_DIR = mkdtempSync(
+    join(tmpdir(), "handlab-harden-"),
+  );
   process.env.HANDLAB_HOST_SECRET = "test-teacher-secret";
 });
 
@@ -57,17 +59,21 @@ describe("progress uploads are stored bounded", () => {
     expect("junk" in entry).toBe(false);
 
     // …and a huge hint count lands on the ceiling, not on the roster.
-    expect(recordProgress(hosted.code, "abcd1234abcd", {
-      lessonId: "class-lesson",
-      stepIdx: 0,
-      done: false,
-      score: 0,
-      updatedAt: 1,
-      hintsUsed: 1e9,
-    }).ok).toBe(true);
+    expect(
+      recordProgress(hosted.code, "abcd1234abcd", {
+        lessonId: "class-lesson",
+        stepIdx: 0,
+        done: false,
+        score: 0,
+        updatedAt: 1,
+        hintsUsed: 1e9,
+      }).ok,
+    ).toBe(true);
     const after = loadSession(hosted.code);
     if (!after) return unreachable();
-    expect(after.students["abcd1234abcd"]!.progress["class-lesson"]!.hintsUsed).toBe(MAX_HINTS);
+    expect(
+      after.students["abcd1234abcd"]!.progress["class-lesson"]!.hintsUsed,
+    ).toBe(MAX_HINTS);
   });
 });
 
@@ -81,7 +87,9 @@ describe("small classroom bodies are capped before parsing", () => {
   });
 
   it("refuses a chunked body over the cap (no content-length to check)", async () => {
-    const payload = new TextEncoder().encode("x".repeat(MAX_SMALL_BODY_BYTES + 1));
+    const payload = new TextEncoder().encode(
+      "x".repeat(MAX_SMALL_BODY_BYTES + 1),
+    );
     // A stream body has no content-length up front, like a chunked request.
     const req = new Request(url, {
       method: "POST",

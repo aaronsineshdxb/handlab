@@ -39,7 +39,13 @@ describe("canFireSingleKeyShortcut", () => {
   it("allows single-key shortcuts when enabled and canvas has focus", () => {
     canvas.focus();
     expect(document.activeElement).toBe(canvas);
-    expect(canFireSingleKeyShortcut(makeKeyEvent("l", { target: canvas }), canvas, true)).toBe(true);
+    expect(
+      canFireSingleKeyShortcut(
+        makeKeyEvent("l", { target: canvas }),
+        canvas,
+        true,
+      ),
+    ).toBe(true);
     expect(
       canFireSingleKeyShortcut(
         makeKeyEvent("!", { code: "Digit1", shiftKey: true, target: canvas }),
@@ -51,21 +57,57 @@ describe("canFireSingleKeyShortcut", () => {
 
   it("blocks shortcuts when disabled even if canvas has focus", () => {
     canvas.focus();
-    expect(canFireSingleKeyShortcut(makeKeyEvent("l", { target: canvas }), canvas, false)).toBe(false);
+    expect(
+      canFireSingleKeyShortcut(
+        makeKeyEvent("l", { target: canvas }),
+        canvas,
+        false,
+      ),
+    ).toBe(false);
   });
 
   it("blocks shortcuts when modifier keys or repeat are active", () => {
     canvas.focus();
-    expect(canFireSingleKeyShortcut(makeKeyEvent("r", { ctrlKey: true, target: canvas }), canvas, true)).toBe(false);
-    expect(canFireSingleKeyShortcut(makeKeyEvent("r", { metaKey: true, target: canvas }), canvas, true)).toBe(false);
-    expect(canFireSingleKeyShortcut(makeKeyEvent("r", { altKey: true, target: canvas }), canvas, true)).toBe(false);
-    expect(canFireSingleKeyShortcut(makeKeyEvent("r", { repeat: true, target: canvas }), canvas, true)).toBe(false);
+    expect(
+      canFireSingleKeyShortcut(
+        makeKeyEvent("r", { ctrlKey: true, target: canvas }),
+        canvas,
+        true,
+      ),
+    ).toBe(false);
+    expect(
+      canFireSingleKeyShortcut(
+        makeKeyEvent("r", { metaKey: true, target: canvas }),
+        canvas,
+        true,
+      ),
+    ).toBe(false);
+    expect(
+      canFireSingleKeyShortcut(
+        makeKeyEvent("r", { altKey: true, target: canvas }),
+        canvas,
+        true,
+      ),
+    ).toBe(false);
+    expect(
+      canFireSingleKeyShortcut(
+        makeKeyEvent("r", { repeat: true, target: canvas }),
+        canvas,
+        true,
+      ),
+    ).toBe(false);
   });
 
   it("blocks shortcuts when focus is on document.body", () => {
     canvas.blur();
     expect(document.activeElement).toBe(document.body);
-    expect(canFireSingleKeyShortcut(makeKeyEvent("l", { target: document.body }), canvas, true)).toBe(false);
+    expect(
+      canFireSingleKeyShortcut(
+        makeKeyEvent("l", { target: document.body }),
+        canvas,
+        true,
+      ),
+    ).toBe(false);
   });
 
   it("blocks shortcuts when focus is on a button, link, input, slider, or contenteditable", () => {
@@ -81,7 +123,13 @@ describe("canFireSingleKeyShortcut", () => {
 
     for (const el of [button, link, input, slider, editable]) {
       el.focus();
-      expect(canFireSingleKeyShortcut(makeKeyEvent("p", { target: el }), canvas, true)).toBe(false);
+      expect(
+        canFireSingleKeyShortcut(
+          makeKeyEvent("p", { target: el }),
+          canvas,
+          true,
+        ),
+      ).toBe(false);
     }
   });
 
@@ -184,7 +232,10 @@ describe("engine keyboard guards", () => {
     // Focus on canvas: single-key shortcuts fire
     canvas.focus();
     handleKeyDown.call(fake, makeKeyEvent("2", { target: canvas }));
-    handleKeyDown.call(fake, makeKeyEvent("!", { code: "Digit1", shiftKey: true, target: canvas }));
+    handleKeyDown.call(
+      fake,
+      makeKeyEvent("!", { code: "Digit1", shiftKey: true, target: canvas }),
+    );
     handleKeyDown.call(fake, makeKeyEvent("l", { target: canvas }));
     handleKeyDown.call(fake, makeKeyEvent("p", { target: canvas }));
     handleKeyDown.call(fake, makeKeyEvent("r", { target: canvas }));
@@ -250,7 +301,10 @@ describe("engine keyboard guards", () => {
     // Focus on canvas: single-key shortcuts fire
     canvas.focus();
     handleKeyDown.call(fake, makeKeyEvent("9", { target: canvas }));
-    handleKeyDown.call(fake, makeKeyEvent("@", { code: "Digit2", shiftKey: true, target: canvas }));
+    handleKeyDown.call(
+      fake,
+      makeKeyEvent("@", { code: "Digit2", shiftKey: true, target: canvas }),
+    );
     handleKeyDown.call(fake, makeKeyEvent("l", { target: canvas }));
     handleKeyDown.call(fake, makeKeyEvent("p", { target: canvas }));
     handleKeyDown.call(fake, makeKeyEvent("r", { target: canvas }));

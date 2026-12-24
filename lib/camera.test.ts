@@ -17,13 +17,17 @@ const stubCamera = (getUserMedia: () => Promise<MediaStream>): void => {
   vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
 };
 /** getUserMedia the test settles by hand, like an open permission prompt. */
-const deferredCamera = (): { getUserMedia: () => Promise<MediaStream>; d: Deferred } => {
+const deferredCamera = (): {
+  getUserMedia: () => Promise<MediaStream>;
+  d: Deferred;
+} => {
   const d = {} as Deferred;
   return {
-    getUserMedia: () => new Promise<MediaStream>((resolve, reject) => {
-      d.resolve = resolve;
-      d.reject = reject;
-    }),
+    getUserMedia: () =>
+      new Promise<MediaStream>((resolve, reject) => {
+        d.resolve = resolve;
+        d.reject = reject;
+      }),
     d,
   };
 };
@@ -79,9 +83,9 @@ describe("acquireCamera", () => {
   it("passes the browser's error through when access is denied", async () => {
     const denied = new Error("Permission denied");
     stubCamera(() => Promise.reject(denied));
-    await expect(
-      acquireCamera({ video: true }, () => true),
-    ).rejects.toBe(denied);
+    await expect(acquireCamera({ video: true }, () => true)).rejects.toBe(
+      denied,
+    );
   });
 
   it("explains an insecure origin instead of throwing on a missing API", async () => {
