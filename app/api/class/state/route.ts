@@ -13,7 +13,7 @@ export const dynamic = "force-dynamic";
  *  lands in server access logs, browser history and the Referer header. */
 export async function GET(req: Request): Promise<NextResponse> {
   const url = new URL(req.url);
-  const result = teacherState(
+  const result = await teacherState(
     url.searchParams.get("code"),
     req.headers.get("x-host-token") ?? "",
   );

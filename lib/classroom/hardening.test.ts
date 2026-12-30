@@ -30,11 +30,13 @@ afterEach(() => {
 });
 
 describe("progress uploads are stored bounded", () => {
-  it("drops unknown fields and clamps the counts", () => {
-    const hosted = hostSession(null);
+  it("drops unknown fields and clamps the counts", async () => {
+    const hosted = await hostSession(null);
     if ("error" in hosted) return unreachable();
-    expect(joinSession(hosted.code, "abcd1234abcd", "Ada").ok).toBe(true);
-    const posted = recordProgress(hosted.code, "abcd1234abcd", {
+    expect((await joinSession(hosted.code, "abcd1234abcd", "Ada")).ok).toBe(
+      true,
+    );
+    const posted = await recordProgress(hosted.code, "abcd1234abcd", {
       lessonId: "class-lesson",
       stepIdx: 1e9,
       done: true,
@@ -45,7 +47,7 @@ describe("progress uploads are stored bounded", () => {
       junk: "x".repeat(1000),
     });
     expect(posted.ok).toBe(true);
-    const session = loadSession(hosted.code);
+    const session = await loadSession(hosted.code);
     if (!session) return unreachable();
     const entry = session.students["abcd1234abcd"]!.progress["class-lesson"]!;
     expect(entry).toEqual({
@@ -60,16 +62,18 @@ describe("progress uploads are stored bounded", () => {
 
     // …and a huge hint count lands on the ceiling, not on the roster.
     expect(
-      recordProgress(hosted.code, "abcd1234abcd", {
-        lessonId: "class-lesson",
-        stepIdx: 0,
-        done: false,
-        score: 0,
-        updatedAt: 1,
-        hintsUsed: 1e9,
-      }).ok,
+      (
+        await recordProgress(hosted.code, "abcd1234abcd", {
+          lessonId: "class-lesson",
+          stepIdx: 0,
+          done: false,
+          score: 0,
+          updatedAt: 1,
+          hintsUsed: 1e9,
+        })
+      ).ok,
     ).toBe(true);
-    const after = loadSession(hosted.code);
+    const after = await loadSession(hosted.code);
     if (!after) return unreachable();
     expect(
       after.students["abcd1234abcd"]!.progress["class-lesson"]!.hintsUsed,

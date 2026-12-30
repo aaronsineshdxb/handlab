@@ -15,7 +15,7 @@ export async function POST(req: Request): Promise<NextResponse> {
     );
   }
   const b = parsed.value;
-  const result = recordProgress(b.code, b.studentId, b.entry);
+  const result = await recordProgress(b.code, b.studentId, b.entry);
   if (!result.ok) {
     return NextResponse.json(
       { error: result.error },
