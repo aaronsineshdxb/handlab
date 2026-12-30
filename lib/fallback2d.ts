@@ -136,7 +136,7 @@ export class HandLabFallbackEngine {
   private downPos = { x: 0, y: 0 };
   private pinchHeld = false;
 
-  private hudCache = {} as Record<keyof HudNodes, string>;
+  private hudCache: Record<string, string> = {};
   // Perf: canvas is position:fixed inset:0 with style w/h synced to the
   // viewport in onResize, so getBoundingClientRect() is stable between
   // resizes. Cache it (and the derived world scale + theme palette) instead
@@ -193,6 +193,9 @@ export class HandLabFallbackEngine {
   private pinchState = false;
   private pinchState2 = false;
   private handActive = false;
+  private lastHandOn = false;
+  private lastHandCount = 0;
+  private lastCount = 0;
   private anchor: { hx: number; hy: number; bx: number; by: number } | null =
     null;
   // two-hand pinch-scale (mirrors the WebGL engine gesture)
@@ -209,9 +212,11 @@ export class HandLabFallbackEngine {
     },
     onStart: () => {
       this.toast("scaling — spread to enlarge, close to shrink (2D)");
+      this.opts.onAnnounce?.("Scaling started", "polite");
     },
     onEnd: (_t, factor) => {
       this.toast(`scaled x${factor.toFixed(2)} (2D)`);
+      this.opts.onAnnounce?.(`Scaled ${factor.toFixed(2)} times`, "polite");
     },
   });
   private shortcutsEnabled = true;
@@ -531,9 +536,15 @@ export class HandLabFallbackEngine {
     // the distance the hand had when it was last seen, so keeping it would
     // report a stale depth delta when the hand (or camera) comes back.
     this.palm.reset();
+    const hadHand = this.lastHandOn;
+    this.lastHandOn = false;
+    this.lastHandCount = 0;
     this.opts.hud["d-hand"].className = "dot off";
     this.opts.hud["t-hand"].textContent = "none";
     this.setText("t-pinch", "waiting");
+    if (hadHand) {
+      this.opts.onAnnounce?.("Hand tracking lost", "polite");
+    }
   }
 
   /* ---------- internals ---------- */
@@ -567,7 +578,15 @@ export class HandLabFallbackEngine {
   }
 
   private setCount(): void {
-    this.opts.hud["t-count"].textContent = String(this.objs.length);
+    const count = this.objs.length;
+    this.opts.hud["t-count"].textContent = String(count);
+    if (this.lastCount !== count) {
+      this.lastCount = count;
+      this.opts.onAnnounce?.(
+        `${count} ${count === 1 ? "object" : "objects"} placed`,
+        "polite",
+      );
+    }
     this.opts.onScene?.();
   }
 
@@ -1277,6 +1296,14 @@ export class HandLabFallbackEngine {
     this.opts.hud["d-hand"].className = "dot on";
     this.opts.hud["t-hand"].textContent =
       hands.length + (hands.length > 1 ? " hands" : " hand");
+    if (!this.lastHandOn || this.lastHandCount !== hands.length) {
+      this.lastHandOn = true;
+      this.lastHandCount = hands.length;
+      this.opts.onAnnounce?.(
+        `${hands.length} ${hands.length === 1 ? "hand" : "hands"} detected`,
+        "polite",
+      );
+    }
     this.drive(hands);
   }
 
@@ -1350,6 +1377,7 @@ export class HandLabFallbackEngine {
       // ever set on the mouse path, so the primary input never showed it.
       this.pinchHeld = true;
       this.setText("t-pinch", "pinch");
+      this.opts.onAnnounce?.("Pinch", "polite");
       // treat as click at cursor — suppressed while two-hand scaling owns it
       if (!this.pinchState2) {
         if (this.lineMode) {
@@ -1391,6 +1419,7 @@ export class HandLabFallbackEngine {
       this.dragging = null;
       if (this.scaleCtrl.active) this.scaleCtrl.end();
       this.setText("t-pinch", "open");
+      this.opts.onAnnounce?.("Pinch released", "polite");
       this.emitMath();
     }
     const bothPinched = !!(other && this.pinchState && this.pinchState2);
@@ -1432,7 +1461,15 @@ export class HandLabFallbackEngine {
         `${this.cursor.x.toFixed(1)}, ${this.cursor.y.toFixed(1)}, ${this.cursor.z.toFixed(1)}`,
       );
     }
-    this.setText("t-z", this.cursor.z.toFixed(1));
+    const zStr = this.cursor.z.toFixed(1);
+    this.setText("t-z", zStr);
+    const dw = (((this.cursor.z + 4) / 8) * 100).toFixed(1) + "%";
+    if (this.hudCache.depthw !== dw) {
+      this.hudCache.depthw = dw;
+      this.opts.hud.depthi.style.width = dw;
+      const meter = this.opts.hud.depthi.closest?.('[role="meter"]');
+      if (meter) meter.setAttribute("aria-valuenow", zStr);
+    }
   };
 
   private draw(): void {

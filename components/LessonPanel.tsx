@@ -222,7 +222,6 @@ function LessonPanel({
     if (!correct) {
       setFails((f) => f + 1);
       countRevealedHint();
-      if (step?.hint) announce(`Hint: ${step.hint}`, "assertive");
     }
     onQuizAnswer?.(quizCheck, answerIndex);
   };
@@ -238,7 +237,6 @@ function LessonPanel({
     if (!correct) {
       setFails((f) => f + 1);
       countRevealedHint();
-      if (step?.hint) announce(`Hint: ${step.hint}`, "assertive");
     }
     onNumericAnswer?.(numericCheck, value);
   };
@@ -399,6 +397,7 @@ function LessonPanel({
                         <button
                           type="button"
                           className={"mini" + (active === id ? " active" : "")}
+                          aria-pressed={active === id}
                           disabled={locked}
                           title={
                             locked
@@ -550,6 +549,7 @@ function LessonPanel({
                   question={numericCheck.question}
                   answer={Number(numericCheck.answer)}
                   tolerance={Number(numericCheck.tolerance)}
+                  hint={step.hint}
                   onAnswer={handleNumericAnswer}
                 />
               )}

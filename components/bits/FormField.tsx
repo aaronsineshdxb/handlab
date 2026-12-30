@@ -13,8 +13,10 @@ export interface FormFieldProps {
   label: string;
   /** Optional format hint or helper text linked via aria-describedby. */
   hint?: string;
-  /** Validation error message rendered with role="alert" and linked first in aria-describedby. */
+  /** Validation error message rendered with role="alert" (when announceError is true) and linked first in aria-describedby. */
   error?: string | null;
+  /** Whether the error paragraph carries role="alert" (default true). Set false when LiveAnnouncer announces the error. */
+  announceError?: boolean;
   /** Explicit invalid override (defaults to Boolean(error)). */
   invalid?: boolean;
   /** Optional external element ID(s) to include in aria-describedby (before hint). */
@@ -37,6 +39,7 @@ export default function FormField({
   label,
   hint,
   error,
+  announceError = true,
   invalid,
   describedBy,
   id,
@@ -90,7 +93,7 @@ export default function FormField({
       {error && (
         <p
           id={errorId}
-          role="alert"
+          role={announceError ? "alert" : undefined}
           className={
             errorClassName
               ? `form-field__error ${errorClassName}`

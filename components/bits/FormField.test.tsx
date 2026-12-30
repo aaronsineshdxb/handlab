@@ -58,4 +58,24 @@ describe("FormField", () => {
     expect(html).toContain('aria-invalid="true"');
     expect(html).toContain('aria-describedby="form-error code-field-hint"');
   });
+
+  it("omits role=alert when announceError is false while preserving id and aria-describedby", () => {
+    const html = renderToStaticMarkup(
+      <FormField
+        label="Answer"
+        id="num-field"
+        error="Not quite — try again."
+        announceError={false}
+      >
+        {(props) => <input {...props} />}
+      </FormField>,
+    );
+
+    expect(html).toContain('aria-invalid="true"');
+    expect(html).toContain('aria-describedby="num-field-error"');
+    expect(html).toContain(
+      '<p id="num-field-error" class="form-field__error">Not quite — try again.</p>',
+    );
+    expect(html).not.toContain('role="alert"');
+  });
 });
