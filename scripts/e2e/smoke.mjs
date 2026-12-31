@@ -27,7 +27,7 @@
 import { chromium } from "playwright";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { sep } from "node:path";
+import { join, sep } from "node:path";
 
 function arg(name, fallback) {
   const i = process.argv.indexOf(`--${name}`);
@@ -351,7 +351,7 @@ if (part === "all" || part === "lessons") {
     ).json();
     return {
       step: s.students[0]?.progress?.["smoke-lesson"] ?? null,
-      n: s.students.length,
+      students: s.students,
     };
   };
   // Progress is uploaded after the answer, so poll the roster for it.
@@ -496,6 +496,28 @@ if (part === "all" || part === "lessons") {
       pageErrors.join(" | "),
     );
     await context.close();
+
+    // Steps this browser already recorded are never recorded again, so joining
+    // has to upload them: the roster used to show nothing for this student.
+    const late = await openPage(
+      {},
+      `localStorage.setItem("handlab.progress.v1", ${JSON.stringify(
+        JSON.stringify({ "smoke-lesson": local }),
+      )})`,
+    );
+    await late.page.click(rail, { force: true });
+    await late.page.fill('input[aria-label="Class code"]', hosted.code);
+    await late.page.fill('input[aria-label="Your name"]', "Zed");
+    await late.page.click('#sc-drawer-lessons button:has-text("Join")');
+    const zed = (r) =>
+      r.students.find((s) => s.name === "Zed")?.progress["smoke-lesson"];
+    r = await rosterUntil((r) => zed(r)?.done === true);
+    check(
+      "joining uploads progress this browser already recorded",
+      zed(r)?.done === true && zed(r)?.stepIdx === 2,
+      JSON.stringify(zed(r)),
+    );
+    await late.context.close();
   } finally {
     // Never leave the smoke class on the server, even when a check throws.
     await fetch(ORIGIN + "/api/class/close", {

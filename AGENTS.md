@@ -76,7 +76,7 @@ npm run build:wasm
 
 ### 3. Playwright E2E Smoke Suite (`e2e` job)
 
-`scripts/e2e/smoke.mjs` runs 23 browser-level assertions across four parts (`camera`, `lessons`, `webgl`, `touch`) in headless Chromium with a fake webcam. The `lessons` part hosts a class through `POST /api/class/host`, which requires the `x-host-secret` header matching `HANDLAB_HOST_SECRET`.
+`scripts/e2e/smoke.mjs` runs 24 browser-level assertions across four parts (`camera`, `lessons`, `webgl`, `touch`) in headless Chromium with a fake webcam. The `lessons` part hosts a class through `POST /api/class/host`, which requires the `x-host-secret` header matching `HANDLAB_HOST_SECRET`.
 
 #### Install Chromium
 
@@ -104,7 +104,7 @@ In a second terminal (while the server is running), pass the same secret:
 ```bash
 export HANDLAB_HOST_SECRET=local-dev-host-secret
 
-# Run all 23 checks (writes screenshots + results.json to a temp dir)
+# Run all 24 checks (writes screenshots + results.json to a temp dir)
 npm run e2e
 
 # Match CI output directory (writes e2e-out/results.json, e2e-fallback-shapes.png, e2e-touch.png)

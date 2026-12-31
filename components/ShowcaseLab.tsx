@@ -672,6 +672,10 @@ function UnifiedLab() {
         lessonsRef.current = next;
         setLessons(next);
       }
+      // A step already recorded in this browser is never recorded again, so
+      // without this the roster would miss work done before joining or offline.
+      const recorded = loadProgress()[lesson.id];
+      if (recorded) postProgress(state.code, state.studentId, recorded);
       // Start the assignment at step 0 only when it is new to this page — a
       // page load, or a lesson the teacher just reassigned. ClassCard
       // re-joins every time the Lessons drawer opens, and resetting there
