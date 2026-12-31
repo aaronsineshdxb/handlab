@@ -91,7 +91,9 @@ describe("GET /api/class/state ETag and 304 handling", () => {
     const etag0 = res0.headers.get("etag")!;
 
     // 1. joinSession invalidates ETag.
-    expect((await joinSession(hosted.code, "abcd1234abcd", "Ada")).ok).toBe(true);
+    expect((await joinSession(hosted.code, "abcd1234abcd", "Ada")).ok).toBe(
+      true,
+    );
     const res1 = await GET(
       makeReq(hosted.code, {
         "x-host-token": hosted.token,

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fetchClassState, hostClass } from "./client";
+import { fetchClassState, hostClass, postProgress } from "./client";
 import type { ClassState } from "./types";
 
 const sampleState: ClassState = {
@@ -11,6 +11,7 @@ const sampleState: ClassState = {
 };
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -94,5 +95,54 @@ describe("hostClass", () => {
       "content-type": "application/json",
       "x-host-secret": "my-secret",
     });
+  });
+});
+
+describe("postProgress", () => {
+  const entry = {
+    lessonId: "lesson-1",
+    stepIdx: 2,
+    done: true,
+    score: 1,
+    updatedAt: 1,
+  };
+  const reply = (status: number) => new Response("{}", { status });
+
+  it("retries after a dropped connection and a server error, then stops", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce(reply(500))
+      .mockResolvedValue(reply(200));
+    vi.stubGlobal("fetch", fetchMock);
+
+    postProgress("ABCDE", "student-1", entry);
+    await vi.runAllTimersAsync();
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(JSON.parse(fetchMock.mock.calls[2][1].body).entry).toEqual(entry);
+  });
+
+  it("does not retry when the server refuses the upload", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn().mockResolvedValue(reply(410));
+    vi.stubGlobal("fetch", fetchMock);
+
+    postProgress("ABCDE", "student-1", entry);
+    await vi.runAllTimersAsync();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives up quietly when the class stays unreachable", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn().mockRejectedValue(new TypeError("offline"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    postProgress("ABCDE", "student-1", entry);
+    await vi.runAllTimersAsync();
+
+    expect(fetchMock).toHaveBeenCalledTimes(4);
   });
 });

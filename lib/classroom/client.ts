@@ -127,14 +127,25 @@ export async function joinClass(
   return { ...data, studentId };
 }
 
-/** Fire-and-forget progress upload; failures stay silent (offline tolerance). */
+/** Waits between upload attempts: rides out a Wi-Fi blip of under a minute. */
+const PROGRESS_RETRY_MS = [2_000, 10_000, 30_000];
+
+/** Fire-and-forget progress upload. A dropped connection or a server error is
+ *  retried, since each step is only uploaded once; the server keeps the best
+ *  record, so a late retry cannot undo a newer one. Failures stay silent. */
 export function postProgress(
   code: string,
   studentId: string,
   entry: ClassProgressEntry,
+  attempt = 0,
 ): void {
-  void postJson("/api/class/progress", { code, studentId, entry }).catch(
-    () => {},
+  postJson("/api/class/progress", { code, studentId, entry }).catch(
+    (err: { status?: number }) => {
+      const refused = err.status !== undefined && err.status < 500;
+      const wait = PROGRESS_RETRY_MS[attempt];
+      if (refused || wait === undefined) return;
+      setTimeout(() => postProgress(code, studentId, entry, attempt + 1), wait);
+    },
   );
 }
 
