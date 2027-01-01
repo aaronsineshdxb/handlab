@@ -96,6 +96,7 @@ jobs:
         with:
           toolchain: 1.99.1
           targets: wasm32-unknown-unknown
+          components: rustfmt, clippy
 
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -106,6 +107,14 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ hashFiles('rust/sw3d/rust-toolchain.toml', 'rust/sw3d/Cargo.toml', 'rust/sw3d/Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-cargo-
+
+      - name: Check Rust formatting
+        working-directory: rust/sw3d
+        run: cargo fmt --check
+
+      - name: Run Clippy lints
+        working-directory: rust/sw3d
+        run: cargo clippy --locked --all-targets -- -D warnings
 
       - name: Run Rust unit tests
         working-directory: rust/sw3d
