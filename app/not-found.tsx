@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import "../components/bits/bits.css";
 import Wordmark from "../components/bits/Wordmark";
 
 export const metadata: Metadata = {

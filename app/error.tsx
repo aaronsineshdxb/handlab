@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import Link from "next/link";
+import "../components/bits/bits.css";
 import Wordmark from "../components/bits/Wordmark";
 
 export default function ErrorBoundary({

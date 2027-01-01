@@ -126,6 +126,10 @@ describe("QuizCard accessibility", () => {
     expect(buttons[0]!.className).toContain("is-wrong");
     expect(buttons[0]!.textContent).toContain("Incorrect: 3");
     expect(buttons[0]!.querySelector("svg")).not.toBeNull();
+    expect(container.querySelector(".quiz-card__hint")).toBeNull();
+    expect(container.querySelector(".step-feedback--bad")?.textContent).toBe(
+      "Not quite. Try again.",
+    );
     expect(assertive.textContent).toBe("");
     act(() => {
       vi.advanceTimersByTime(40);
