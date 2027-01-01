@@ -216,6 +216,22 @@ export class VRHandLabEngine implements SceneControlApi {
   });
 
   private disposed = false;
+  private initialized = false;
+  private dirty = true;
+  private desktopRaf = 0;
+  private wasIdle = true;
+  private inTick = false;
+  private controlsChangeHandler: (() => void) | null = null;
+  private onDocVisibility = (): void => {
+    if (document.hidden) {
+      if (!this.presenting) this.wasIdle = true;
+    } else if (
+      !this.presenting &&
+      (this.dirty || this.grabbed !== null || this.pointerHoverDirty)
+    ) {
+      this.requestRender();
+    }
+  };
   private _v1 = new THREE.Vector3();
   private _v2 = new THREE.Vector3();
   private _v3 = new THREE.Vector3();
@@ -263,6 +279,11 @@ export class VRHandLabEngine implements SceneControlApi {
     this.controls.target.set(0, 0.4, 0);
     this.controls.maxDistance = 16;
     this.controls.minDistance = 1;
+    this.controls.update();
+    this.controlsChangeHandler = () => {
+      if (!this.inTick && !this.presenting) this.requestRender();
+    };
+    this.controls.addEventListener("change", this.controlsChangeHandler);
 
     this.cursorRest = initTheme.cursor;
     this.chrome = createSceneChrome(this.scene, initTheme, {
@@ -296,6 +317,7 @@ export class VRHandLabEngine implements SceneControlApi {
     this.motionOff = onReducedMotionChange((reduced) => {
       this.reducedMotion = reduced;
       if (this.controls) this.controls.enableDamping = !reduced;
+      this.requestRender();
     });
 
     this.selectRing = new THREE.Mesh(
@@ -324,8 +346,12 @@ export class VRHandLabEngine implements SceneControlApi {
     opts.canvas.addEventListener("webglcontextlost", this.onCtxLost);
     this.renderer.xr.addEventListener("sessionstart", this.onSessionStart);
     this.renderer.xr.addEventListener("sessionend", this.onSessionEnd);
+    document.addEventListener("visibilitychange", this.onDocVisibility);
 
-    this.renderer.setAnimationLoop(this.tick);
+    // Desktop preview renders on demand via requestAnimationFrame; WebXR
+    // presentation owns renderer.setAnimationLoop from sessionstart to sessionend.
+    this.initialized = true;
+    this.tick();
     this.emit("desktop preview — Enter VR on a headset for hand tracking");
   }
 
@@ -464,17 +490,27 @@ export class VRHandLabEngine implements SceneControlApi {
 
   private onSessionStart = (): void => {
     this.presenting = true;
+    if (this.desktopRaf) {
+      cancelAnimationFrame(this.desktopRaf);
+      this.desktopRaf = 0;
+    }
+    this.lastFrameMs = 0;
+    this.wasIdle = false;
     this.pointerHoverDirty = false;
     this.xrHoverTick = 0;
     this.lastRayHitDist = null;
     this.controls?.saveState();
     if (this.controls) this.controls.enabled = false;
+    this.renderer.setAnimationLoop(this.tick);
     this.emit("VR live — trigger = place, grip = grab, stick = depth");
     this.toast("VR live — trigger places, grip grabs");
   };
 
   private onSessionEnd = (): void => {
     this.presenting = false;
+    this.renderer.setAnimationLoop(null);
+    this.wasIdle = true;
+    this.lastFrameMs = 0;
     this.grabbed = null;
     this.pointerHoverDirty = false;
     this.xrHoverTick = 0;
@@ -493,6 +529,7 @@ export class VRHandLabEngine implements SceneControlApi {
     // and stopped highlighting shapes near the centre.
     this.ray.far = Infinity;
     if (this.controls) this.controls.enabled = true;
+    this.requestRender();
     this.emit("desktop preview — Enter VR on a headset for hand tracking");
   };
 
@@ -557,6 +594,7 @@ export class VRHandLabEngine implements SceneControlApi {
       this.setSelected(g);
       this.grabOffset.copy(g.position).sub(this.cursorPos);
     }
+    this.requestRender?.();
   }
 
   private onSourceUp(id: string): void {
@@ -578,6 +616,7 @@ export class VRHandLabEngine implements SceneControlApi {
     }
     this.pressT.delete(id);
     this.pressPos.delete(id);
+    this.requestRender?.();
   }
 
   private onGrabStart(id: string): void {
@@ -596,6 +635,7 @@ export class VRHandLabEngine implements SceneControlApi {
     (this.core.material as THREE.MeshBasicMaterial).color.setHex(
       this.cursorRest,
     );
+    this.requestRender?.();
   }
 
   private tapAction(): void {
@@ -689,6 +729,7 @@ export class VRHandLabEngine implements SceneControlApi {
     this.scene.add(m);
     this.spawnables.push(m);
     this.renderer.shadowMap.needsUpdate = true;
+    this.requestRender?.();
     if (!silent) {
       this.setCount();
       this.emit();
@@ -724,10 +765,12 @@ export class VRHandLabEngine implements SceneControlApi {
       const s = Math.max(m.scale.x, 1);
       this.selectRing.scale.setScalar(s);
     }
+    this.requestRender?.();
     this.emit();
   }
 
   private setHover(m: THREE.Mesh | null): void {
+    const changed = this.hovered !== m;
     this.hovered = m;
     this.chrome.hoverRing.visible = !!m;
     if (m) {
@@ -735,6 +778,7 @@ export class VRHandLabEngine implements SceneControlApi {
       const s = Math.max(m.scale.x, 1);
       this.chrome.hoverRing.scale.setScalar(s);
     }
+    if (changed) this.requestRender?.();
   }
 
   /* ---------------- lines ---------------- */
@@ -771,12 +815,14 @@ export class VRHandLabEngine implements SceneControlApi {
     }
     this.addChainHandle(pt);
     this.renderer.shadowMap.needsUpdate = true;
+    this.requestRender?.();
     this.toast(`line point ${this.activeChain.length} — Finish to end`);
   }
 
   finishLine(): void {
     this.activeChain = null;
     this.lineMode = false;
+    this.requestRender?.();
     this.toast("chain finished");
     this.emit();
   }
@@ -795,6 +841,7 @@ export class VRHandLabEngine implements SceneControlApi {
       }
     }
     this.renderer.shadowMap.needsUpdate = true;
+    this.requestRender?.();
   }
 
   /* ---------------- public UI API ---------------- */
@@ -872,6 +919,7 @@ export class VRHandLabEngine implements SceneControlApi {
       p.set(x, y, z);
       if (this.selectRing) this.selectRing.position.copy(p);
       this.renderer.shadowMap.needsUpdate = true;
+      this.requestRender?.();
       const idx = this.spawnables.indexOf(this.selected);
       this.toast(
         `moved #${idx + 1} ${this.shapeOf(this.selected)} to ${formatCoords(x, y, z)}`,
@@ -885,6 +933,7 @@ export class VRHandLabEngine implements SceneControlApi {
       PLACE_MAX,
     );
     this.cursorPos.set(x, y, z);
+    this.requestRender?.();
     this.toast(`cursor at ${formatCoords(x, y, z)}`);
   }
 
@@ -901,6 +950,7 @@ export class VRHandLabEngine implements SceneControlApi {
       if (this.selectRing) this.selectRing.visible = false;
     }
     this.renderer.shadowMap.needsUpdate = true;
+    this.requestRender?.();
     this.setCount();
     this.toast(`deleted ${s} (${this.spawnables.length} remaining)`);
     this.emit();
@@ -928,6 +978,7 @@ export class VRHandLabEngine implements SceneControlApi {
     this._v1.setFromSpherical(this._sph);
     this.camera.position.copy(this.controls.target).add(this._v1);
     this.controls.update();
+    this.requestRender?.();
   }
 
   zoomCameraBy(delta: number): void {
@@ -940,6 +991,7 @@ export class VRHandLabEngine implements SceneControlApi {
     this._v1.setLength(nextDist);
     this.camera.position.copy(this.controls.target).add(this._v1);
     this.controls.update();
+    this.requestRender?.();
   }
 
   resetCameraView(): void {
@@ -947,16 +999,19 @@ export class VRHandLabEngine implements SceneControlApi {
     this.camera.position.set(0, 1.6, 3.2);
     this.controls.target.set(0, 0.4, 0);
     this.controls.update();
+    this.requestRender?.();
     this.toast("camera view reset");
   }
   setLineMode(on: boolean): void {
     this.lineMode = on;
     if (!on) this.activeChain = null;
     else this.toast("line mode — trigger drops points, Finish ends chain");
+    this.requestRender?.();
     this.emit();
   }
   toggleGrid(): void {
     this.chrome.toggleGrid();
+    this.requestRender?.();
     this.emit();
   }
   undo(): void {
@@ -969,6 +1024,7 @@ export class VRHandLabEngine implements SceneControlApi {
       }
       if (this.hovered === m) this.setHover(null);
       this.renderer.shadowMap.needsUpdate = true;
+      this.requestRender?.();
     }
     this.setCount();
     this.emit();
@@ -991,11 +1047,15 @@ export class VRHandLabEngine implements SceneControlApi {
 
   clearAll(): void {
     this.clearObjectsSilent();
+    this.renderer.shadowMap.needsUpdate = true;
+    this.requestRender?.();
     this.setCount();
     this.emit();
   }
   clearLines(): void {
     this.clearLinesSilent();
+    this.renderer.shadowMap.needsUpdate = true;
+    this.requestRender?.();
     this.toast("lines cleared");
     this.emit();
   }
@@ -1177,15 +1237,34 @@ export class VRHandLabEngine implements SceneControlApi {
     }
   }
 
+  private requestRender(): void {
+    this.dirty = true;
+    if (
+      !this.initialized ||
+      this.disposed ||
+      this.presenting ||
+      this.desktopRaf ||
+      document.hidden
+    )
+      return;
+    this.desktopRaf = requestAnimationFrame(this.tick);
+  }
+
   private tick = (): void => {
     if (this.disposed) return;
-    if (document.hidden && !this.presenting) return;
+    if (!this.presenting) this.desktopRaf = 0;
+    if (document.hidden && !this.presenting) {
+      this.wasIdle = true;
+      return;
+    }
     const nowMs = performance.now();
-    const dt =
-      this.lastFrameMs === 0
-        ? 0.016
-        : Math.min(Math.max(0, nowMs - this.lastFrameMs) / 1000, 0.1);
+    if (this.wasIdle || this.lastFrameMs === 0) {
+      this.wasIdle = false;
+      this.lastFrameMs = nowMs;
+    }
+    const dt = Math.min(Math.max(0, nowMs - this.lastFrameMs) / 1000, 0.1);
     this.lastFrameMs = nowMs;
+    let controlsChanged = false;
     if (this.presenting) {
       const handAimed = this.pollHands();
       if (!handAimed) {
@@ -1197,7 +1276,45 @@ export class VRHandLabEngine implements SceneControlApi {
         this.renderer.shadowMap.needsUpdate = true;
       }
     } else {
-      this.controls?.update();
+      this.dirty = false;
+      if (this.controls) {
+        const px = this.camera.position.x;
+        const py = this.camera.position.y;
+        const pz = this.camera.position.z;
+        const qx = this.camera.quaternion.x;
+        const qy = this.camera.quaternion.y;
+        const qz = this.camera.quaternion.z;
+        const qw = this.camera.quaternion.w;
+        const tx = this.controls.target.x;
+        const ty = this.controls.target.y;
+        const tz = this.controls.target.z;
+        this.inTick = true;
+        let updated = false;
+        try {
+          updated = Boolean(this.controls.update());
+        } finally {
+          this.inTick = false;
+        }
+        const posDeltaSq =
+          (this.camera.position.x - px) ** 2 +
+          (this.camera.position.y - py) ** 2 +
+          (this.camera.position.z - pz) ** 2;
+        const tgtDeltaSq =
+          (this.controls.target.x - tx) ** 2 +
+          (this.controls.target.y - ty) ** 2 +
+          (this.controls.target.z - tz) ** 2;
+        const quatDot = Math.abs(
+          this.camera.quaternion.x * qx +
+            this.camera.quaternion.y * qy +
+            this.camera.quaternion.z * qz +
+            this.camera.quaternion.w * qw,
+        );
+        controlsChanged =
+          updated ||
+          posDeltaSq > 1e-10 ||
+          tgtDeltaSq > 1e-10 ||
+          1 - quatDot > 1e-10;
+      }
       if (this.pointerHoverDirty && !this.grabbed) {
         this.pointerHoverDirty = false;
         this.ray.setFromCamera(this.ndc, this.camera);
@@ -1216,6 +1333,20 @@ export class VRHandLabEngine implements SceneControlApi {
       this.selectRing.visible = false;
     }
     this.renderer.render(this.scene, this.camera);
+    if (!this.presenting) {
+      if (
+        this.dirty ||
+        controlsChanged ||
+        this.grabbed !== null ||
+        this.pointerHoverDirty
+      ) {
+        if (!this.desktopRaf && !document.hidden) {
+          this.desktopRaf = requestAnimationFrame(this.tick);
+        }
+      } else {
+        this.wasIdle = true;
+      }
+    }
   };
 
   /* ---------------- desktop preview events ---------------- */
@@ -1225,6 +1356,7 @@ export class VRHandLabEngine implements SceneControlApi {
     this.camera.aspect = window.innerWidth / window.innerHeight;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.requestRender();
   };
 
   private onPointerMove = (e: PointerEvent): void => {
@@ -1247,6 +1379,7 @@ export class VRHandLabEngine implements SceneControlApi {
     } else {
       this.pointerHoverDirty = true;
     }
+    this.requestRender();
   };
 
   private onPointerDown = (e: PointerEvent): void => {
@@ -1288,6 +1421,7 @@ export class VRHandLabEngine implements SceneControlApi {
     if (isQuickTap(downAt, performance.now(), moved) && !wasGrabbing)
       this.tapAction();
     this.grabbed = null;
+    this.requestRender();
   };
 
   private onKeyDown = (e: KeyboardEvent): void => {
@@ -1442,10 +1576,15 @@ export class VRHandLabEngine implements SceneControlApi {
     for (const laser of this.lasers) {
       (laser.material as THREE.LineBasicMaterial).color.setHex(p.cursor);
     }
+    this.requestRender?.();
   }
 
   dispose(): void {
     this.disposed = true;
+    if (this.desktopRaf) {
+      cancelAnimationFrame(this.desktopRaf);
+      this.desktopRaf = 0;
+    }
     const session = this.renderer.xr.getSession();
     if (session) void session.end().catch(() => undefined);
     this.themeOff?.();
@@ -1453,6 +1592,11 @@ export class VRHandLabEngine implements SceneControlApi {
     this.motionOff?.();
     this.motionOff = null;
     this.renderer.setAnimationLoop(null);
+    document.removeEventListener("visibilitychange", this.onDocVisibility);
+    if (this.controls && this.controlsChangeHandler) {
+      this.controls.removeEventListener("change", this.controlsChangeHandler);
+      this.controlsChangeHandler = null;
+    }
     window.removeEventListener("resize", this.onResize);
     window.visualViewport?.removeEventListener("resize", this.onResize);
     window.removeEventListener("orientationchange", this.onResize);

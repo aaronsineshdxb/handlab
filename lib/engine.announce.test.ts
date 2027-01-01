@@ -215,21 +215,19 @@ describe("Engine discrete status announcements and 2D fallback depth meter", () 
         emit: vi.fn(),
         onAnnounce,
       });
-      // Move cursor depth to 2.0 and tick one frame
-      (
-        engine as unknown as { cursor: { x: number; y: number; z: number } }
-      ).cursor.z = 2.0;
+      // Move cursor depth to 2.0 via public control and tick one frame
+      engine.nudgeSelectedOrCursor(0, 0, 2.0);
       const cb = rafCallbacks.shift();
+      expect(cb).toBeDefined();
       cb?.(16);
       expect(hud["t-z"].textContent).toBe("2.0");
       expect(hud.depthi.style.width).toBe("75%");
       expect(meter.getAttribute("aria-valuenow")).toBe("2.0");
 
-      // Move cursor depth to -2.0 and tick another frame
-      (
-        engine as unknown as { cursor: { x: number; y: number; z: number } }
-      ).cursor.z = -2.0;
+      // Move cursor depth to -2.0 via public control and tick another frame
+      engine.nudgeSelectedOrCursor(0, 0, -4.0);
       const cb2 = rafCallbacks.shift();
+      expect(cb2).toBeDefined();
       cb2?.(32);
       expect(hud["t-z"].textContent).toBe("-2.0");
       expect(hud.depthi.style.width).toBe("25%");
