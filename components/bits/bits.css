@@ -4,6 +4,7 @@
 .magnet {
   display: inline-block;
   will-change: auto;
+  transition: transform var(--dur-short) var(--ease-out);
 }
 .shape-grid .magnet {
   width: 100%;
@@ -14,6 +15,7 @@
 @media (prefers-reduced-motion: reduce) {
   .magnet {
     transform: none !important;
+    transition: none !important;
   }
 }
 
@@ -55,10 +57,22 @@
   position: absolute;
   top: 2px;
   bottom: 2px;
+  left: 0;
+  width: calc((100% - 4px) / var(--seg-count, 2));
+  transform-origin: 0 50%;
+  pointer-events: none;
   border-radius: var(--radius-pill);
   background: var(--color-paper-2);
   border: 1px solid var(--color-control-active);
   box-shadow: var(--shadow-sm);
+}
+.seg__thumb--animated {
+  transition: transform var(--dur-short) var(--ease-out);
+}
+@media (prefers-reduced-motion: reduce) {
+  .seg__thumb--animated {
+    transition: none;
+  }
 }
 
 /* Sleek pill ThemeToggle */
@@ -150,6 +164,25 @@
 }
 .alist__item {
   margin: 0;
+}
+@keyframes alist-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+.alist__item--stagger {
+  animation: alist-enter 350ms var(--ease-out) both;
+  animation-delay: calc(var(--alist-index, 0) * 50ms);
+}
+@media (prefers-reduced-motion: reduce) {
+  .alist__item--stagger {
+    animation: none;
+  }
 }
 .alist__item .mini,
 .alist__item .hl-btn,
