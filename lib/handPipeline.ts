@@ -304,7 +304,9 @@ export class HandCameraPipeline {
         // handLoop reschedules itself: a second call per restart stacked
         // another loop on top (and multiplied the HUD fps readout).
         this.loopStarted = true;
-        this.handLoop(performance.now());
+        const now = performance.now();
+        this.fT = now;
+        this.handLoop(now);
       }
     } catch (err) {
       if (stale()) return;
@@ -341,6 +343,16 @@ export class HandCameraPipeline {
   }
 
   private releaseResources(): void {
+    if (this.handRaf !== 0) {
+      cancelAnimationFrame(this.handRaf);
+      this.handRaf = 0;
+    }
+    this.loopStarted = false;
+    this.frames = 0;
+    this.detectAccum = 0;
+    this.detectN = 0;
+    this.lastVideoT = -1;
+    this.lastDetectAt = -Infinity;
     try {
       this.landmarker?.close();
     } catch {
@@ -370,6 +382,8 @@ export class HandCameraPipeline {
     this.opts.onHandLost();
     this.opts.onCamLost?.();
     this.opts.setHudText("t-model", "camera unavailable — mouse fallback");
+    this.opts.setHudText("t-fps", "—" + this.opts.fpsSuffix);
+    this.opts.setHudText("t-detect", "— ms");
     this.opts.emitCam("idle");
   }
 
@@ -406,7 +420,7 @@ export class HandCameraPipeline {
   };
 
   private handLoop = (now: number): void => {
-    if (this.disposed) return;
+    if (this.disposed || !this.loopStarted) return;
     this.handRaf = requestAnimationFrame(this.handLoop);
     // Browsers throttle rAF to ~1Hz rather than suspending it, and MediaPipe
     // inference is by far the most expensive thing we do per frame.
@@ -493,8 +507,6 @@ export class HandCameraPipeline {
     this.camRequest++; // invalidate any in-flight enableWebcam()
     this.camStarting = false;
     this._camLive = false;
-    cancelAnimationFrame(this.handRaf);
-    this.handRaf = 0;
     this.releaseResources();
   }
 }
