@@ -282,9 +282,10 @@
   overflow-x: visible;
 }
 .sc-fab {
-  min-width: 54px;
-  height: 50px;
-  padding: 0 5px;
+  min-width: 58px;
+  width: auto;
+  height: 46px;
+  padding: 0 8px;
   flex-shrink: 0;
   border-radius: var(--radius-input);
   background: var(--color-paper-2);
@@ -331,7 +332,8 @@
   color: var(--color-muted);
   text-align: center;
   line-height: 1;
-  margin-top: 3px;
+  margin-top: 2px;
+  white-space: nowrap;
 }
 
 /* Anchored symmetrically with .solid-math inside .sc-hud-body (no hardcoded top offset or translateY(-50%)) */
@@ -1179,6 +1181,21 @@
   .sc-status {
     padding: 6px 12px;
     font-size: 11px;
+  }
+}
+
+@media (max-width: 600px) {
+  .sc-rail {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    width: 100%;
+    padding: 0;
+    gap: 6px;
+  }
+  .sc-fab {
+    width: 100%;
+    min-width: 0;
+    padding: 0 4px;
   }
 }
 

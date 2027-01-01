@@ -18,6 +18,10 @@ vi.mock("../lib/handTracker", () => ({
   createWorkerTracker: vi.fn(),
 }));
 
+vi.mock("../lib/softwareGl", () => ({
+  isSoftwareWebGL: () => true,
+}));
+
 let lastEngine: MockFallbackEngine | null = null;
 function setLastEngine(engine: MockFallbackEngine) {
   lastEngine = engine;
@@ -64,7 +68,6 @@ class MockFallbackEngine {
 }
 
 vi.mock("../lib/fallback2d", () => ({
-  isSoftwareWebGL: () => true,
   HandLabFallbackEngine: MockFallbackEngine as unknown as new (
     opts: unknown,
   ) => LabEngine,

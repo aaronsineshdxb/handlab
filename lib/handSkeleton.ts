@@ -202,8 +202,14 @@ export class HandSkeletonRenderer {
 
   draw(all: NormalizedLandmark[][] | undefined, pinched = false): void {
     if (!this.ctx || this.disposed) return;
+    const accent = this.opts.getAccentColor
+      ? this.opts.getAccentColor()
+      : undefined;
     if (this.opts.hashSkip) {
-      const h = hashHandLandmarks(all, pinched);
+      let h = hashHandLandmarks(all, pinched);
+      if (accent !== undefined) {
+        h = Math.imul(h ^ accent, 0x01000193);
+      }
       if (h === this.lastHash) return;
       this.lastHash = h;
     }
@@ -213,9 +219,6 @@ export class HandSkeletonRenderer {
     const H = this.opts.observeResize
       ? this.h || 140
       : this.opts.canvas.clientHeight || 140;
-    const accent = this.opts.getAccentColor
-      ? this.opts.getAccentColor()
-      : sceneThemeNow().cursor;
     drawHandSkeleton(
       this.ctx,
       this.opts.canvas,
@@ -224,7 +227,7 @@ export class HandSkeletonRenderer {
       pinched,
       W,
       H,
-      accent,
+      accent ?? sceneThemeNow().cursor,
     );
   }
 
