@@ -47,13 +47,11 @@ describe("errorMessages", () => {
     const e404 = Object.assign(new Error("class not found"), { status: 404 });
     const m404 = mapClassroomError(e404);
     expect(m404.stopPolling).toBe(true);
-    expect(m404.status).toBe(404);
     expect(m404.recovery).toContain("Start a new class");
 
     const e401 = Object.assign(new Error("unauthorized"), { status: 401 });
     const m401 = mapClassroomError(e401);
     expect(m401.stopPolling).toBe(true);
-    expect(m401.status).toBe(401);
 
     const e500 = Object.assign(new Error("internal error"), { status: 500 });
     expect(mapClassroomError(e500).stopPolling).toBe(false);

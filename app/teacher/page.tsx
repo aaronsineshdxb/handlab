@@ -1,23 +1,30 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import "../../components/bits/bits.css";
 import "./teacher.css";
 import { LESSON_META } from "../../lib/lessons/lessons.meta";
 import type { Lesson } from "../../lib/lessons/types";
-import {
-  closeClass,
-  fetchClassState,
-  hostClass,
-  updateClassLesson,
-} from "../../lib/classroom/client";
 import type { ClassState } from "../../lib/classroom/types";
 import { useStatusAnnouncer } from "../../components/LiveAnnouncer";
-import PageShell from "../../components/bits/PageShell";
-import StatusBanner from "../../components/bits/StatusBanner";
+import Button from "../../components/bits/Button";
 import FormField from "../../components/bits/FormField";
+import PageShell from "../../components/bits/PageShell";
+import Wordmark from "../../components/bits/Wordmark";
+import StatusBanner from "../../components/bits/StatusBanner";
 import { mapClassroomError } from "../../lib/classroom/errorMessages";
 import { useFocusTransition } from "../../lib/useFocusTransition";
+
+// Lazy so it stays out of this route's eager JS budget (lib/perf-budget.test.ts).
+const ThemeToggle = lazy(() => import("../../components/bits/ThemeToggle"));
 
 type BannerError = {
   message: string;
@@ -164,6 +171,14 @@ export default function TeacherPage() {
   const errorRef = useRef<BannerError | null>(null);
   errorRef.current = bannerError;
 
+  /** Show a server failure; returns true when the class is gone for good. */
+  const showClassError = useCallback((err: unknown): boolean => {
+    const { message, recovery, stopPolling } = mapClassroomError(err);
+    setBannerError({ message, recovery, fatal: stopPolling });
+    if (stopPolling) setPollStopped(true);
+    return stopPolling;
+  }, []);
+
   const resetDesk = useCallback((): void => {
     // Unbinding must work with site data blocked too.
     try {
@@ -240,6 +255,7 @@ export default function TeacherPage() {
       let shouldScheduleNext = true;
 
       try {
+        const { fetchClassState } = await import("../../lib/classroom/client");
         const res = await fetchClassState(
           hosting.code,
           hosting.token,
@@ -268,22 +284,7 @@ export default function TeacherPage() {
         }
       } catch (err: unknown) {
         if (cancelled || signal.aborted) return;
-        const mapped = mapClassroomError(err);
-        if (mapped.stopPolling) {
-          shouldScheduleNext = false;
-          setPollStopped(true);
-          setBannerError({
-            message: mapped.message,
-            recovery: mapped.recovery,
-            fatal: true,
-          });
-          return;
-        }
-        setBannerError({
-          message: mapped.message,
-          recovery: mapped.recovery,
-          fatal: false,
-        });
+        if (showClassError(err)) shouldScheduleNext = false;
       } finally {
         if (controller === nextController) {
           controller = null;
@@ -325,7 +326,7 @@ export default function TeacherPage() {
         document.removeEventListener("visibilitychange", onVisibilityChange);
       }
     };
-  }, [hosting, ended, pollStopped, requestFocus]);
+  }, [hosting, ended, pollStopped, requestFocus, showClassError]);
 
   const host = useCallback(async (): Promise<void> => {
     const trimmedSecret = hostSecret.trim();
@@ -346,6 +347,7 @@ export default function TeacherPage() {
         const { LESSONS } = await import("../../lib/lessons/lessons.geometry");
         lesson = LESSONS.find(({ id }) => id === lessonChoice) ?? null;
       }
+      const { hostClass } = await import("../../lib/classroom/client");
       const res = await hostClass(lesson, trimmedSecret);
       try {
         localStorage.setItem(HOSTING_KEY, JSON.stringify(res));
@@ -380,40 +382,30 @@ export default function TeacherPage() {
         const { LESSONS } = await import("../../lib/lessons/lessons.geometry");
         lesson = LESSONS.find(({ id }) => id === lessonChoice) ?? null;
       }
+      const { updateClassLesson } = await import("../../lib/classroom/client");
       const res = await updateClassLesson(hosting.code, hosting.token, lesson);
       etagRef.current = null;
       setState((prev) => (prev ? { ...prev, lesson: res.lesson } : prev));
       const title = res.lesson?.title ?? lesson?.title ?? "None";
       announce(`Assigned lesson switched to ${title}.`, "polite");
     } catch (err) {
-      const mapped = mapClassroomError(err);
-      setBannerError({
-        message: mapped.message,
-        recovery: mapped.recovery,
-        fatal: mapped.stopPolling,
-      });
-      if (mapped.stopPolling) setPollStopped(true);
+      showClassError(err);
     } finally {
       setBusyAction(null);
     }
-  }, [hosting, ended, importedLesson, lessonChoice, announce]);
+  }, [hosting, ended, importedLesson, lessonChoice, announce, showClassError]);
 
   const close = useCallback(async (): Promise<void> => {
     if (!hosting) return;
     const returnFocusToClose = document.activeElement === closeBtnRef.current;
     setBusyAction("close");
     try {
+      const { closeClass } = await import("../../lib/classroom/client");
       await closeClass(hosting.code, hosting.token);
       requestFocus(unbindBtnRef);
       setEnded(true);
     } catch (err) {
-      const mapped = mapClassroomError(err);
-      setBannerError({
-        message: mapped.message,
-        recovery: mapped.recovery,
-        fatal: mapped.stopPolling,
-      });
-      if (mapped.stopPolling) setPollStopped(true);
+      showClassError(err);
       if (
         returnFocusToClose &&
         (document.activeElement === document.body ||
@@ -424,7 +416,7 @@ export default function TeacherPage() {
     } finally {
       setBusyAction(null);
     }
-  }, [hosting, requestFocus]);
+  }, [hosting, requestFocus, showClassError]);
 
   const onImportLesson = async (f: File): Promise<void> => {
     let parsed: unknown;
@@ -534,17 +526,21 @@ export default function TeacherPage() {
       mainClassName="teacher-main"
       banner={
         <header className="teacher-head">
-          <h1>
-            hand<span>lab</span> · teacher
-          </h1>
+          <div className="hl-header-row">
+            <Wordmark suffix="· teacher" />
+            <div className="hl-header-actions">
+              <Button variant="secondary" href="/" className="teacher-back">
+                ← Desktop lab
+              </Button>
+              <Suspense fallback={null}>
+                <ThemeToggle />
+              </Suspense>
+            </div>
+          </div>
           <p className="teacher-sub">
             Host a class, share the code, watch progress live. Runs on this
             app&apos;s own server — keep the app running during class.
           </p>
-          {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- plain anchor avoids pulling next/link chunk into /teacher */}
-          <a className="teacher-back" href="/">
-            ← back to the lab
-          </a>
         </header>
       }
     >
@@ -577,25 +573,23 @@ export default function TeacherPage() {
                 </option>
               ))}
             </select>
-            <button
+            <Button
               ref={importBtnRef}
-              type="button"
-              className="btn ghost"
+              variant="secondary"
               onClick={() => fileRef.current?.click()}
             >
               Import lesson JSON
-            </button>
+            </Button>
             {importedLesson && (
-              <button
-                type="button"
-                className="btn ghost"
+              <Button
+                variant="secondary"
                 onClick={() => {
                   requestFocus(lessonSelectRef);
                   setImportedLesson(null);
                 }}
               >
                 Use built-in
-              </button>
+              </Button>
             )}
           </div>
           <p className="teacher-note">
@@ -635,15 +629,16 @@ export default function TeacherPage() {
                 />
               )}
             </FormField>
-            <button
+            <Button
               ref={hostBtnRef}
               type="submit"
-              className="btn teacher-host-btn"
+              variant="primary"
+              className="teacher-host-btn"
               disabled={busy}
               aria-busy={busyAction === "host"}
             >
               {busyAction === "host" ? "Hosting class…" : "Host a class"}
-            </button>
+            </Button>
           </form>
           {errorBanner}
         </section>
@@ -672,13 +667,12 @@ export default function TeacherPage() {
               ) : (
                 <div className="teacher-join__urlrow">
                   <code className="teacher-url">{joinUrl}</code>
-                  <button
-                    type="button"
-                    className="btn ghost"
+                  <Button
+                    variant="secondary"
                     onClick={() => void copyJoinLink()}
                   >
                     {copied ? "Copied" : "Copy link"}
-                  </button>
+                  </Button>
                 </div>
               )}
             </div>
@@ -715,32 +709,29 @@ export default function TeacherPage() {
                     </option>
                   ))}
                 </select>
-                <button
-                  type="button"
-                  className="btn ghost"
+                <Button
+                  variant="secondary"
                   disabled={busy}
                   onClick={() => fileRef.current?.click()}
                 >
                   Import lesson JSON
-                </button>
+                </Button>
                 {importedLesson && (
-                  <button
-                    type="button"
-                    className="btn ghost"
+                  <Button
+                    variant="secondary"
                     disabled={busy}
                     onClick={() => setImportedLesson(null)}
                   >
                     Use built-in
-                  </button>
+                  </Button>
                 )}
-                <button
-                  type="button"
-                  className="btn"
+                <Button
+                  variant="primary"
                   disabled={busy}
                   onClick={() => void switchLesson()}
                 >
                   Switch lesson
-                </button>
+                </Button>
               </div>
               <p className="teacher-note">
                 Active: <b>{state?.lesson?.title ?? assignedTitle}</b>
@@ -809,34 +800,27 @@ export default function TeacherPage() {
           </div>
 
           <div className="teacher-actions">
-            <button
-              type="button"
-              className="btn ghost"
+            <Button
+              variant="secondary"
               onClick={() => void downloadCsv()}
               disabled={!state}
             >
               Export CSV
-            </button>
+            </Button>
             {!ended && !pollStopped && (
-              <button
+              <Button
                 ref={closeBtnRef}
-                type="button"
-                className="btn ghost"
+                variant="secondary"
                 disabled={busy}
                 aria-busy={busyAction === "close"}
                 onClick={() => void close()}
               >
                 {busyAction === "close" ? "Closing class…" : "Close class"}
-              </button>
+              </Button>
             )}
-            <button
-              ref={unbindBtnRef}
-              type="button"
-              className="btn ghost"
-              onClick={resetDesk}
-            >
+            <Button ref={unbindBtnRef} variant="secondary" onClick={resetDesk}>
               {ended || pollStopped ? "Start a new class" : "Unbind this desk"}
-            </button>
+            </Button>
           </div>
           {errorBanner}
         </section>

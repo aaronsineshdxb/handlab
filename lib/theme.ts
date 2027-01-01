@@ -3,11 +3,31 @@
  * truth; CSS tokens key off them and the 3D engines subscribe to them.
  * Stored choices win, else the OS preference / standard-blue default. */
 
-export type ThemeName = "light" | "dark";
+import {
+  CUSTOM_ACCENT_KEY,
+  DEFAULT_CUSTOM_HEX,
+  FOCUS_MIN_CONTRAST,
+  SCHEME_KEY,
+  THEME_KEY,
+  applyTheme,
+  currentCustomHex,
+  currentTheme,
+  isValidCustomHex,
+  type ThemeName,
+} from "./themeMode";
 
-export const THEME_KEY = "handlab-theme";
-export const SCHEME_KEY = "handlab-scheme";
-export const CUSTOM_ACCENT_KEY = "handlab-accent-custom";
+export {
+  CUSTOM_ACCENT_KEY,
+  DEFAULT_CUSTOM_HEX,
+  FOCUS_MIN_CONTRAST,
+  SCHEME_KEY,
+  THEME_KEY,
+  applyTheme,
+  currentCustomHex,
+  currentTheme,
+  isValidCustomHex,
+  type ThemeName,
+};
 
 export type AccentName =
   "teal" | "violet" | "forest" | "amber" | "rose" | "blue" | "custom";
@@ -128,7 +148,6 @@ export function accentSwatchFor(
 }
 
 export const DEFAULT_SCHEME: AccentName = "blue";
-export const DEFAULT_CUSTOM_HEX = "#2563eb";
 
 export function resolveTheme(
   stored: string | null,
@@ -157,19 +176,6 @@ export function resolveScheme(stored: string | null): AccentName {
   return isAccentName(stored) ? stored : DEFAULT_SCHEME;
 }
 
-export function isValidCustomHex(v: string | null): v is string {
-  return typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v);
-}
-
-export function resolveCustomHex(stored: string | null): string | null {
-  return isValidCustomHex(stored) ? stored : null;
-}
-
-export function currentTheme(): ThemeName {
-  if (typeof document === "undefined") return "light";
-  return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
-}
-
 export function currentScheme(): AccentName {
   if (typeof document === "undefined") return DEFAULT_SCHEME;
   const v = document.documentElement.dataset.accent ?? null;
@@ -181,17 +187,8 @@ export function currentScheme(): AccentName {
   }
 }
 
-export function currentCustomHex(): string | null {
-  if (typeof document === "undefined") return null;
-  const inline = document.documentElement.style
-    .getPropertyValue("--color-accent")
-    .trim();
-  if (isValidCustomHex(inline)) return inline;
-  try {
-    return resolveCustomHex(localStorage.getItem(CUSTOM_ACCENT_KEY));
-  } catch {
-    return null;
-  }
+export function resolveCustomHex(stored: string | null): string | null {
+  return isValidCustomHex(stored) ? stored : null;
 }
 
 export function hexToNumber(hex: string): number | null {
@@ -218,9 +215,6 @@ export function sceneAccentFor(
  *  Keep in sync with the duplicated inline logic in THEME_INIT
  *  (app/layout.tsx) — the blocking script cannot import this module. */
 export const ACCENT_INK_THRESHOLD = 0.1791;
-
-/** Minimum contrast ratio for non-text focus indicators (WCAG 2.2 SC 1.4.11). */
-export const FOCUS_MIN_CONTRAST = 3;
 
 const THEME_SURFACE_HEX: Record<ThemeName, string> = {
   light: "#FEFEFD",
@@ -320,21 +314,6 @@ export function applyAccent(scheme: AccentName, customHex?: string): void {
       localStorage.setItem(CUSTOM_ACCENT_KEY, custom);
   } catch {
     /* private mode: scheme still applies for this session */
-  }
-}
-
-export function applyTheme(theme: ThemeName): void {
-  if (typeof document === "undefined") return;
-  const el = document.documentElement;
-  el.dataset.theme = theme;
-  if (currentScheme() === "custom") {
-    const custom = currentCustomHex() ?? DEFAULT_CUSTOM_HEX;
-    el.style.setProperty("--color-focus", focusColorFor(custom, theme));
-  }
-  try {
-    localStorage.setItem(THEME_KEY, theme);
-  } catch {
-    /* private mode */
   }
 }
 
