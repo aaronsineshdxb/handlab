@@ -65,6 +65,12 @@ describe("isEditableTarget", () => {
     ).toBe(true);
     expect(
       isEditableTarget({
+        tagName: "SELECT",
+        isContentEditable: false,
+      } as unknown as EventTarget),
+    ).toBe(true);
+    expect(
+      isEditableTarget({
         tagName: "DIV",
         isContentEditable: true,
       } as unknown as EventTarget),

@@ -1,4 +1,6 @@
 import type { ShapeName } from "./engine";
+import { handleSharedLabShortcut } from "./labShortcuts";
+import { canFireSingleKeyShortcut } from "./shortcuts";
 
 export interface SceneObjectSummary {
   index: number;
@@ -21,6 +23,30 @@ export interface SceneControlApi {
   getSceneObjects: () => SceneObjectSummary[];
 }
 
+export type SceneKeyboardApi<TShape = ShapeName> = Pick<
+  SceneControlApi,
+  | "nudgeSelectedOrCursor"
+  | "orbitCameraBy"
+  | "zoomCameraBy"
+  | "cycleSelection"
+  | "dropLinePointAtCursor"
+  | "resetCameraView"
+  | "deleteSelected"
+> & {
+  placeCurrentShape: () => void;
+  setShape?: (shape: TShape) => void;
+  recenter?: () => void;
+  setLineMode?: (on: boolean) => void;
+};
+
+export interface SceneKeyboardDispatchOptions<TShape = ShapeName> {
+  lineMode: boolean;
+  shapes?: readonly TShape[];
+  shortcutsEnabled?: boolean;
+  onEscape?: () => void;
+  onEnter?: (e: KeyboardEvent) => void;
+}
+
 export const KEYBOARD_STEP = 0.35;
 export const KEYBOARD_FINE_STEP = 0.1;
 export const ORBIT_STEP = 0.22;
@@ -38,6 +64,144 @@ export function isEditableEventTarget(target: EventTarget | null): boolean {
     tag === "SELECT" ||
     el.isContentEditable
   );
+}
+
+/**
+ * Stateless keyboard dispatcher shared by WebGL, 2D fallback, and VR engines.
+ * Preserves modifier/editable-target guards, canvas-focused repeating
+ * navigation, repeat gating, canvas-focused single-press actions (with `0`
+ * camera reset ahead of shared lab shortcuts), optional shared single-key
+ * shortcuts, engine-specific Escape/Enter hooks, and Delete/Backspace removal.
+ */
+export function dispatchSceneKeyDown<TShape = ShapeName>(
+  e: KeyboardEvent,
+  canvas: HTMLElement | null,
+  api: SceneKeyboardApi<TShape>,
+  options: SceneKeyboardDispatchOptions<TShape>,
+): void {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (isEditableEventTarget(e.target)) return;
+
+  const canvasFocused =
+    typeof document !== "undefined" &&
+    canvas !== null &&
+    document.activeElement === canvas;
+
+  // Continuous navigation shortcuts (allowed to repeat while canvas is focused)
+  if (canvasFocused) {
+    const step = e.shiftKey ? KEYBOARD_FINE_STEP : KEYBOARD_STEP;
+    const orbitStep = e.shiftKey ? ORBIT_FINE_STEP : ORBIT_STEP;
+    const zoomStep = e.shiftKey ? ZOOM_FINE_STEP : ZOOM_STEP;
+    switch (e.key) {
+      case "ArrowLeft":
+        e.preventDefault();
+        api.nudgeSelectedOrCursor(-step, 0, 0);
+        return;
+      case "ArrowRight":
+        e.preventDefault();
+        api.nudgeSelectedOrCursor(step, 0, 0);
+        return;
+      case "ArrowUp":
+        e.preventDefault();
+        api.nudgeSelectedOrCursor(0, step, 0);
+        return;
+      case "ArrowDown":
+        e.preventDefault();
+        api.nudgeSelectedOrCursor(0, -step, 0);
+        return;
+      case "PageUp":
+        e.preventDefault();
+        api.nudgeSelectedOrCursor(0, 0, step);
+        return;
+      case "PageDown":
+        e.preventDefault();
+        api.nudgeSelectedOrCursor(0, 0, -step);
+        return;
+      case "w":
+      case "W":
+        e.preventDefault();
+        api.orbitCameraBy(0, -orbitStep);
+        return;
+      case "s":
+      case "S":
+        e.preventDefault();
+        api.orbitCameraBy(0, orbitStep);
+        return;
+      case "a":
+      case "A":
+        e.preventDefault();
+        api.orbitCameraBy(orbitStep, 0);
+        return;
+      case "d":
+      case "D":
+        e.preventDefault();
+        api.orbitCameraBy(-orbitStep, 0);
+        return;
+      case "+":
+      case "=":
+        e.preventDefault();
+        api.zoomCameraBy(-zoomStep);
+        return;
+      case "-":
+      case "_":
+        e.preventDefault();
+        api.zoomCameraBy(zoomStep);
+        return;
+    }
+  }
+
+  if (e.repeat) return;
+
+  if (canvasFocused) {
+    if (e.key === "[") {
+      e.preventDefault();
+      api.cycleSelection(-1);
+      return;
+    }
+    if (e.key === "]") {
+      e.preventDefault();
+      api.cycleSelection(1);
+      return;
+    }
+    if (e.key === " " || e.code === "Space") {
+      e.preventDefault();
+      if (options.lineMode) api.dropLinePointAtCursor();
+      else api.placeCurrentShape();
+      return;
+    }
+    if (e.key === "0") {
+      e.preventDefault();
+      api.resetCameraView();
+      return;
+    }
+  }
+
+  if (
+    options.shapes &&
+    canFireSingleKeyShortcut(e, canvas, options.shortcutsEnabled ?? false)
+  ) {
+    if (
+      handleSharedLabShortcut(e, {
+        shapes: options.shapes,
+        setShape: (s) => api.setShape?.(s),
+        recenter: () => api.recenter?.(),
+        toggleLineMode: () => api.setLineMode?.(!options.lineMode),
+        placeCurrentShape: () => api.placeCurrentShape(),
+      })
+    ) {
+      return;
+    }
+  }
+
+  if (e.key === "Escape") {
+    options.onEscape?.();
+  } else if (e.key === "Enter") {
+    options.onEnter?.(e);
+  } else if (e.key === "Delete" || e.key === "Backspace") {
+    if (api.deleteSelected()) {
+      e.preventDefault();
+    }
+  }
 }
 
 export function formatCoords(x: number, y: number, z: number): string {

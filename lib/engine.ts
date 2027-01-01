@@ -24,7 +24,6 @@ import {
   type Pt,
 } from "./geometry/chainMath";
 import { onReducedMotionChange, prefersReducedMotion } from "./motion";
-import { canFireSingleKeyShortcut } from "./shortcuts";
 import { clearToast, showToast } from "./toast";
 import {
   SCALE_MAX,
@@ -40,7 +39,6 @@ import {
   parseSceneJson,
   saveSceneToStorage,
 } from "./sceneStorage";
-import { handleSharedLabShortcut } from "./labShortcuts";
 import { cmPerMeterFor, ndcFromLandmark, rulerText } from "./ruler";
 import type { SceneSnap } from "./lessons/checks";
 import {
@@ -60,14 +58,8 @@ import {
   type SceneChrome,
 } from "./three/sceneChrome";
 import {
-  KEYBOARD_FINE_STEP,
-  KEYBOARD_STEP,
-  ORBIT_FINE_STEP,
-  ORBIT_STEP,
-  ZOOM_FINE_STEP,
-  ZOOM_STEP,
+  dispatchSceneKeyDown,
   formatCoords,
-  isEditableEventTarget,
   type SceneControlApi,
   type SceneObjectSummary,
 } from "./sceneControl";
@@ -2618,134 +2610,29 @@ export class HandLabEngine {
   };
 
   private handleKeyDown(e: KeyboardEvent): void {
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
-    if (isEditableEventTarget(e.target)) return;
-
-    const canvasFocused = document.activeElement === this.opts.canvas;
-
-    // Continuous navigation shortcuts (allowed to repeat while canvas is focused)
-    if (canvasFocused) {
-      const step = e.shiftKey ? KEYBOARD_FINE_STEP : KEYBOARD_STEP;
-      const orbitStep = e.shiftKey ? ORBIT_FINE_STEP : ORBIT_STEP;
-      const zoomStep = e.shiftKey ? ZOOM_FINE_STEP : ZOOM_STEP;
-      switch (e.key) {
-        case "ArrowLeft":
-          e.preventDefault();
-          this.nudgeSelectedOrCursor(-step, 0, 0);
-          return;
-        case "ArrowRight":
-          e.preventDefault();
-          this.nudgeSelectedOrCursor(step, 0, 0);
-          return;
-        case "ArrowUp":
-          e.preventDefault();
-          this.nudgeSelectedOrCursor(0, step, 0);
-          return;
-        case "ArrowDown":
-          e.preventDefault();
-          this.nudgeSelectedOrCursor(0, -step, 0);
-          return;
-        case "PageUp":
-          e.preventDefault();
-          this.nudgeSelectedOrCursor(0, 0, step);
-          return;
-        case "PageDown":
-          e.preventDefault();
-          this.nudgeSelectedOrCursor(0, 0, -step);
-          return;
-        case "w":
-        case "W":
-          e.preventDefault();
-          this.orbitCameraBy(0, -orbitStep);
-          return;
-        case "s":
-        case "S":
-          e.preventDefault();
-          this.orbitCameraBy(0, orbitStep);
-          return;
-        case "a":
-        case "A":
-          e.preventDefault();
-          this.orbitCameraBy(orbitStep, 0);
-          return;
-        case "d":
-        case "D":
-          e.preventDefault();
-          this.orbitCameraBy(-orbitStep, 0);
-          return;
-        case "+":
-        case "=":
-          e.preventDefault();
-          this.zoomCameraBy(-zoomStep);
-          return;
-        case "-":
-        case "_":
-          e.preventDefault();
-          this.zoomCameraBy(zoomStep);
-          return;
-      }
-    }
-
-    if (e.repeat) return;
-
-    if (canvasFocused) {
-      if (e.key === "[") {
-        e.preventDefault();
-        this.cycleSelection(-1);
-        return;
-      }
-      if (e.key === "]") {
-        e.preventDefault();
-        this.cycleSelection(1);
-        return;
-      }
-      if (e.key === " " || e.code === "Space") {
-        e.preventDefault();
-        if (this.lineMode) this.dropLinePointAtCursor();
-        else this.placeCurrentShape();
-        return;
-      }
-      if (e.key === "0") {
-        e.preventDefault();
-        this.resetCameraView();
-        return;
-      }
-    }
-
-    if (canFireSingleKeyShortcut(e, this.opts.canvas, this.shortcutsEnabled)) {
-      if (
-        handleSharedLabShortcut(e, {
-          shapes: SHAPES,
-          setShape: (s) => this.setShape(s),
-          recenter: () => this.recenter(),
-          toggleLineMode: () => this.setLineMode(!this.lineMode),
-          placeCurrentShape: () => this.placeCurrentShape(),
-        })
-      ) {
-        return;
-      }
-    }
-    if (e.key === "Escape") {
-      if (this.lineMode) {
-        if (this.activeLine && this.activeLine.pts.length > 1) {
+    dispatchSceneKeyDown(e, this.opts.canvas, this, {
+      onEscape: () => {
+        if (this.lineMode) {
+          if (this.activeLine && this.activeLine.pts.length > 1) {
+            this.activeLine = null;
+            this.toast("chain done");
+            this.emitMath();
+          } else {
+            this.setLineMode(false);
+          }
+        }
+      },
+      onEnter: () => {
+        if (this.lineMode && this.activeLine) {
           this.activeLine = null;
           this.toast("chain done");
           this.emitMath();
-        } else {
-          this.setLineMode(false);
         }
-      }
-    }
-    if (e.key === "Enter" && this.lineMode && this.activeLine) {
-      this.activeLine = null;
-      this.toast("chain done");
-      this.emitMath();
-    }
-    if (e.key === "Delete" || e.key === "Backspace") {
-      if (this.deleteSelected()) {
-        e.preventDefault();
-      }
-    }
+      },
+      lineMode: this.lineMode,
+      shapes: SHAPES,
+      shortcutsEnabled: this.shortcutsEnabled,
+    });
   }
 
   private onResize = (): void => {
