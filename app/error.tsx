@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import Link from "next/link";
+import Wordmark from "../components/bits/Wordmark";
 
 export default function ErrorBoundary({
   error,
@@ -22,9 +23,7 @@ export default function ErrorBoundary({
     <main id="main-content" tabIndex={-1} className="nf-wrap">
       <div className="nf-grid" aria-hidden="true" />
       <div className="nf-card" role="alert">
-        <p className="nf-brand">
-          HAND<span>LAB</span>
-        </p>
+        <Wordmark as="p" />
         <div className="nf-ring" aria-hidden="true">
           <span className="nf-core" />
         </div>

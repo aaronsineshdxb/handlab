@@ -11,7 +11,10 @@ import {
 } from "../../lib/classroom/client";
 import type { ClassState } from "../../lib/classroom/types";
 import { useStatusAnnouncer } from "../../components/LiveAnnouncer";
+import Button from "../../components/bits/Button";
 import PageShell from "../../components/bits/PageShell";
+import ThemeToggle from "../../components/bits/ThemeToggle";
+import Wordmark from "../../components/bits/Wordmark";
 
 /**
  * Teacher desk: host a class (picking the lesson students receive on join),
@@ -262,17 +265,19 @@ export default function TeacherPage() {
       mainClassName="teacher-main"
       banner={
         <header className="teacher-head">
-          <h1>
-            hand<span>lab</span> · teacher
-          </h1>
+          <div className="hl-header-row">
+            <Wordmark suffix="· teacher" />
+            <div className="hl-header-actions">
+              <Button variant="secondary" href="/">
+                ← Desktop lab
+              </Button>
+              <ThemeToggle />
+            </div>
+          </div>
           <p className="teacher-sub">
             Host a class, share the code, watch progress live. Runs on this
             app&apos;s own server — keep the app running during class.
           </p>
-          {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- plain anchor avoids pulling next/link chunk into /teacher */}
-          <a className="teacher-back" href="/">
-            ← back to the lab
-          </a>
         </header>
       }
     >
@@ -293,21 +298,19 @@ export default function TeacherPage() {
                 </option>
               ))}
             </select>
-            <button
-              type="button"
-              className="btn ghost"
+            <Button
+              variant="secondary"
               onClick={() => fileRef.current?.click()}
             >
               Import lesson JSON
-            </button>
+            </Button>
             {importedLesson && (
-              <button
-                type="button"
-                className="btn ghost"
+              <Button
+                variant="secondary"
                 onClick={() => setImportedLesson(null)}
               >
                 Use built-in
-              </button>
+              </Button>
             )}
             <input
               ref={fileRef}
@@ -350,13 +353,14 @@ export default function TeacherPage() {
                 spellCheck={false}
               />
             </label>
-            <button
+            <Button
               type="submit"
-              className="btn teacher-host-btn"
+              variant="primary"
+              className="teacher-host-btn"
               disabled={busy}
             >
               Host a class
-            </button>
+            </Button>
           </form>
           {error && (
             <p className="teacher-error" role="alert">
@@ -384,13 +388,12 @@ export default function TeacherPage() {
               ) : (
                 <>
                   <code className="teacher-url">{joinUrl}</code>
-                  <button
-                    type="button"
-                    className="btn ghost"
+                  <Button
+                    variant="secondary"
                     onClick={() => void copyJoinLink()}
                   >
                     {copied ? "Copied" : "Copy link"}
-                  </button>
+                  </Button>
                 </>
               )}
             </div>
@@ -447,27 +450,24 @@ export default function TeacherPage() {
           </div>
 
           <div className="teacher-actions">
-            <button
-              type="button"
-              className="btn ghost"
+            <Button
+              variant="secondary"
               onClick={() => void downloadCsv()}
               disabled={!state}
             >
               Export CSV
-            </button>
+            </Button>
             {!ended && (
-              <button
-                type="button"
-                className="btn ghost"
+              <Button
+                variant="secondary"
                 disabled={busy}
                 onClick={() => void close()}
               >
                 Close class
-              </button>
+              </Button>
             )}
-            <button
-              type="button"
-              className="btn ghost"
+            <Button
+              variant="secondary"
               onClick={() => {
                 // Unbinding must work with site data blocked too.
                 try {
@@ -482,7 +482,7 @@ export default function TeacherPage() {
               }}
             >
               {ended ? "Start another" : "Unbind this desk"}
-            </button>
+            </Button>
           </div>
           {error && (
             <p className="teacher-error" role="alert">

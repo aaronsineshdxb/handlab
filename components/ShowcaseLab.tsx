@@ -33,10 +33,12 @@ import {
 } from "../lib/geometry/math";
 import ThemeToggle from "./bits/ThemeToggle";
 import { AccentSection } from "./bits/AccentPicker";
+import Button from "./bits/Button";
 import ColorWell from "./bits/ColorWell";
 import DrawerPanel from "./bits/DrawerPanel";
 import PageShell from "./bits/PageShell";
 import SegmentedControl from "./bits/SegmentedControl";
+import Wordmark from "./bits/Wordmark";
 import DomainSwitcher from "./DomainSwitcher";
 import LessonPanel, { type LessonPanelView } from "./LessonPanel";
 import {
@@ -885,18 +887,12 @@ function UnifiedLab() {
     return (
       <PageShell mainClassName="vr-fatal">
         <div role="alert">
-          <h1>
-            hand<span>lab</span>
-          </h1>
+          <Wordmark />
           <p>{fatal}</p>
           <p>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => window.location.reload()}
-            >
+            <Button variant="primary" onClick={() => window.location.reload()}>
               Retry
-            </button>
+            </Button>
           </p>
         </div>
       </PageShell>
@@ -911,9 +907,7 @@ function UnifiedLab() {
         <div className="sc-top-stack">
           <header className="sc-header">
             <div className="sc-brand">
-              <h1>
-                handlab <span>· geometry</span>
-              </h1>
+              <Wordmark suffix="· geometry" />
               <i>interactive 3D geometry workbench</i>
               <div className="sc-domains">
                 <DomainSwitcher active="geometry" />
@@ -929,8 +923,8 @@ function UnifiedLab() {
               />
             </div>
             <div className="sc-header__actions">
-              <button
-                type="button"
+              <Button
+                variant="primary"
                 className="sc-btn"
                 // Every handler below is a no-op until the engine exists (it is
                 // built after a dynamic import), so an early click was dropped.
@@ -953,10 +947,10 @@ function UnifiedLab() {
                   : ui.cam === "loading"
                     ? "Cancel"
                     : "Enable hand tracking"}
-              </button>
-              <button type="button" className="sc-btn ghost" onClick={onPhoto}>
+              </Button>
+              <Button variant="secondary" className="sc-btn" onClick={onPhoto}>
                 Export PNG
-              </button>
+              </Button>
             </div>
           </header>
 
@@ -1490,26 +1484,24 @@ function UnifiedLab() {
                 onLeft={handleClassLeft}
               />
               <div className="sc-chips sc-chips--lessons">
-                <button
-                  type="button"
-                  className="sc-chip"
+                <Button
+                  variant="compact"
                   disabled={!lessonId}
                   onClick={onLessonExport}
                 >
                   <DownloadIcon size={13} />
                   <span>Export lesson</span>
-                </button>
-                <button
-                  type="button"
-                  className="sc-chip"
+                </Button>
+                <Button
+                  variant="compact"
                   onClick={() => lessonFileRef.current?.click()}
                 >
                   <UploadIcon size={13} />
                   <span>Import lesson</span>
-                </button>
-                <a className="sc-chip" href="/teacher">
+                </Button>
+                <Button variant="compact" href="/teacher">
                   Teacher desk
-                </a>
+                </Button>
               </div>
               <input
                 ref={lessonFileRef}

@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import AccentPicker, { AccentSection } from "./AccentPicker";
-import { ACCENT_IDS, ACCENTS } from "../../lib/theme";
+import { ACCENT_IDS, ACCENTS, DEFAULT_SCHEME } from "../../lib/theme";
 
 describe("AccentPicker", () => {
   it("renders every preset scheme plus a custom well", () => {
@@ -15,9 +15,16 @@ describe("AccentPicker", () => {
     expect(markup).toContain('type="color"');
   });
 
-  it("announces the active scheme", () => {
+  it("initializes SSR state to DEFAULT_SCHEME (blue) with matching active swatch", () => {
     const markup = renderToStaticMarkup(<AccentPicker />);
-    expect(markup).toContain("scheme:");
+    expect(DEFAULT_SCHEME).toBe("blue");
+    expect(markup).toContain(`scheme: ${DEFAULT_SCHEME}`);
+    expect(markup).toMatch(
+      /<button[^>]*aria-pressed="true"[^>]*aria-label="blue color scheme"[^>]*class="accent-swatch active"/,
+    );
+    expect(markup).not.toMatch(
+      /<button[^>]*aria-pressed="true"[^>]*aria-label="teal color scheme"/,
+    );
   });
 
   it("exposes a shared section with heading", () => {

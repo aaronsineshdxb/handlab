@@ -151,17 +151,6 @@
   top: 0;
   bottom: 0;
 }
-.sc-brand h1 {
-  font-size: 17px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  text-transform: lowercase;
-  line-height: 1.2;
-}
-.sc-brand h1 span {
-  color: var(--color-ink-2);
-  font-weight: 500;
-}
 .sc-brand i {
   display: block;
   font-style: normal;
@@ -176,37 +165,6 @@
   gap: 8px;
   flex-wrap: wrap;
   justify-content: flex-end;
-}
-.sc-btn {
-  background: var(--color-ink);
-  border: 1px solid var(--color-ink);
-  color: var(--color-paper);
-  border-radius: var(--radius-pill);
-  padding: 10px 18px;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
-  box-shadow: var(--shadow-sm);
-  transition:
-    background-color var(--dur-micro) var(--ease-out),
-    border-color var(--dur-micro) var(--ease-out),
-    color var(--dur-micro) var(--ease-out),
-    transform 100ms var(--ease-out),
-    box-shadow var(--dur-micro) var(--ease-out);
-}
-.sc-btn:not(.ghost) {
-  box-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.16),
-    inset 0 1px 0 rgba(255, 255, 255, 0.12);
-}
-.sc-btn.ghost {
-  background: var(--color-paper-2);
-  background: var(--surface-hud);
-  backdrop-filter: blur(14px) saturate(1.15);
-  -webkit-backdrop-filter: blur(14px) saturate(1.15);
-  color: var(--color-ink);
-  border: 1px solid var(--color-control-border);
 }
 
 /* Bottom horizontal dock (shapes/lines/camera/math/lessons/settings).
@@ -922,7 +880,6 @@
 
 /* states — every interactive element: hover · focus · active · disabled */
 .sc-mode button:focus-visible,
-.sc-btn:focus-visible,
 .sc-fab:focus-visible,
 .sc-chip:focus-visible,
 .sc-shape:focus-visible,
@@ -933,7 +890,6 @@
   box-shadow: 0 0 0 2px var(--color-paper-2);
 }
 .sc-mode button:disabled,
-.sc-btn:disabled,
 .sc-fab:disabled,
 .sc-chip:disabled,
 .sc-shape:disabled,
@@ -941,7 +897,6 @@
   opacity: 0.55;
   cursor: not-allowed;
 }
-.sc-btn:active,
 .sc-fab:active,
 .sc-chip:active,
 .sc-shape:active,
@@ -950,14 +905,9 @@
   transform: scale(0.97);
 }
 @media (hover: hover) and (pointer: fine) {
-  .sc-btn:not(.ghost):hover {
-    background: var(--color-ink-2);
-    border-color: var(--color-ink-2);
-  }
   .sc-fab:hover,
   .sc-chip:hover,
   .sc-shape:hover,
-  .sc-btn.ghost:hover,
   .sc-drawer__head button:hover {
     border-color: var(--color-control-active);
     background: var(--color-paper-3);
@@ -1159,7 +1109,6 @@
 }
 
 @media (pointer: coarse) {
-  .sc-btn,
   .sc-chip,
   .sc-mode button,
   .sc-shape,
@@ -1186,11 +1135,9 @@
   .sc-chip,
   .sc-shape,
   .sc-mode button,
-  .sc-btn,
   .sc-drawer__head button {
     transition: none;
   }
-  .sc-btn:active,
   .sc-fab:active,
   .sc-chip:active,
   .sc-shape:active,
@@ -1326,7 +1273,6 @@
 
 @media (forced-colors: active) {
   .sc-mode.seg,
-  .sc-btn.ghost,
   .sc-fab,
   .sc-drawer__head button,
   .sc-shape,

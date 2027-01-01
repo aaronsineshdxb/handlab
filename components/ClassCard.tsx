@@ -12,6 +12,7 @@ import {
 } from "../lib/classroom/client";
 import { CODE_LENGTH } from "../lib/classroom/constants";
 import { useFocusTransition } from "../lib/useFocusTransition";
+import Button from "./bits/Button";
 import FormField from "./bits/FormField";
 import { useStatusAnnouncer } from "./LiveAnnouncer";
 
@@ -155,14 +156,9 @@ export default function ClassCard({
         <span className="class-card__label">class</span>
         <b className="class-card__code">{classState.code}</b>
         <span className="class-card__name">{classState.name}</span>
-        <button
-          ref={leaveBtnRef}
-          type="button"
-          className="btn ghost"
-          onClick={leave}
-        >
+        <Button ref={leaveBtnRef} variant="secondary" onClick={leave}>
           Leave
-        </button>
+        </Button>
         {error && (
           <p className="class-card__error" role="alert">
             {error}
@@ -222,13 +218,14 @@ export default function ClassCard({
             )}
           </FormField>
         </div>
-        <button
+        <Button
           type="submit"
-          className="btn class-card__submit"
+          variant="primary"
+          className="class-card__submit"
           disabled={!canSubmit}
         >
           Join
-        </button>
+        </Button>
         {error && (
           <p id={errorId} className="class-card__error" role="alert">
             {error}
