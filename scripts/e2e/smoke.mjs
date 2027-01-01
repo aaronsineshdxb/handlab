@@ -12,7 +12,7 @@
  *
  * Usage:
  *   node scripts/e2e/smoke.mjs [part] [--url http://127.0.0.1:3100] [--out <dir>]
- *     part             camera | lessons | teacher | webgl | touch | all (default: all)
+ *     part             camera | lessons | teacher | webgl | touch | layout | all (default: all)
  *     --url            where the app is served
  *     --out            where screenshots + results.json go (default: a new
  *                      directory under the OS temp dir, printed at the end)
@@ -838,6 +838,224 @@ if (part === "all" || part === "touch") {
   );
   await page.screenshot({ path: OUT + "e2e-touch.png" });
   await context.close();
+}
+
+/* ---------------- layout geometry: showcase rail + VR palette ---------------- */
+if (part === "all" || part === "layout") {
+  // 1. Desktop / (1440x900): all 8 rail pills fit on one row with zero label overflow.
+  {
+    const { context, page, pageErrors } = await openPage({
+      viewport: { width: 1440, height: 900 },
+    });
+    await page.waitForSelector("nav.sc-rail .sc-fab", { timeout: 15000 });
+    await sleep(300);
+    const desktopRail = await page.evaluate(() => {
+      const buttons = [...document.querySelectorAll("nav.sc-rail .sc-fab")];
+      const rows = new Set(
+        buttons.map((b) => Math.round(b.getBoundingClientRect().top / 4)),
+      );
+      const overflows = [];
+      for (const b of buttons) {
+        const label = b.querySelector("i");
+        if (!label) continue;
+        const br = b.getBoundingClientRect();
+        const lr = label.getBoundingClientRect();
+        if (
+          lr.left < br.left + 1 ||
+          lr.right > br.right - 1 ||
+          label.scrollWidth > label.clientWidth + 1
+        ) {
+          overflows.push({
+            text: label.textContent?.trim(),
+            btn: [Math.round(br.left), Math.round(br.right)],
+            lbl: [Math.round(lr.left), Math.round(lr.right)],
+          });
+        }
+      }
+      return { count: buttons.length, rows: rows.size, overflows };
+    });
+    check(
+      "desktop showcase rail: 8 pills fit on a single row with zero label overflow",
+      desktopRail.count === 8 &&
+        desktopRail.rows === 1 &&
+        desktopRail.overflows.length === 0,
+      JSON.stringify(desktopRail),
+    );
+    await page.screenshot({ path: OUT + "e2e-desktop-rail.png" });
+    check(
+      "no uncaught page errors (desktop layout run)",
+      pageErrors.length === 0,
+      pageErrors.join(" | "),
+    );
+    await context.close();
+  }
+
+  // 2. Mobile / (390x844): 8 rail pills form two balanced rows of 4 with >= 44px touch targets.
+  {
+    const { context, page, pageErrors } = await openPage({
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+      deviceScaleFactor: 2,
+    });
+    await page.waitForSelector("nav.sc-rail .sc-fab", { timeout: 15000 });
+    await sleep(300);
+    const mobileRail = await page.evaluate(() => {
+      const buttons = [...document.querySelectorAll("nav.sc-rail .sc-fab")];
+      const byRow = new Map();
+      const overflows = [];
+      const tooSmall = [];
+      for (const b of buttons) {
+        const br = b.getBoundingClientRect();
+        const rowKey = Math.round(br.top / 6);
+        byRow.set(rowKey, (byRow.get(rowKey) ?? 0) + 1);
+        if (br.width < 44 || br.height < 44) {
+          tooSmall.push({
+            text: b.textContent?.trim(),
+            w: Math.round(br.width),
+            h: Math.round(br.height),
+          });
+        }
+        const label = b.querySelector("i");
+        if (label) {
+          const lr = label.getBoundingClientRect();
+          if (
+            lr.left < br.left + 1 ||
+            lr.right > br.right - 1 ||
+            label.scrollWidth > label.clientWidth + 1
+          ) {
+            overflows.push({
+              text: label.textContent?.trim(),
+              btn: [Math.round(br.left), Math.round(br.right)],
+              lbl: [Math.round(lr.left), Math.round(lr.right)],
+            });
+          }
+        }
+      }
+      return {
+        count: buttons.length,
+        rowCounts: [...byRow.values()],
+        overflows,
+        tooSmall,
+      };
+    });
+    check(
+      "mobile showcase rail: 8 pills form two balanced rows of 4 with zero overflow and >= 44px targets",
+      mobileRail.count === 8 &&
+        mobileRail.rowCounts.length === 2 &&
+        mobileRail.rowCounts[0] === 4 &&
+        mobileRail.rowCounts[1] === 4 &&
+        mobileRail.overflows.length === 0 &&
+        mobileRail.tooSmall.length === 0,
+      JSON.stringify(mobileRail),
+    );
+    await page.screenshot({ path: OUT + "e2e-mobile-rail.png" });
+    check(
+      "no uncaught page errors (mobile layout run)",
+      pageErrors.length === 0,
+      pageErrors.join(" | "),
+    );
+    await context.close();
+  }
+
+  // 3. Desktop /vr (1440x900): widened palette, zero shape label overflow, unclipped Place Cube, scroll cue.
+  {
+    const context = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+    });
+    const page = await context.newPage();
+    const pageErrors = [];
+    page.on("pageerror", (e) => pageErrors.push(String(e)));
+    await page.goto(ORIGIN + "/vr");
+    await page.waitForSelector("#vr-toolbar .shape-grid .shape-btn", {
+      timeout: 30000,
+    });
+    await sleep(400);
+    const vrLayout = await page.evaluate(() => {
+      const toolbar = document.getElementById("vr-toolbar");
+      const tr = toolbar.getBoundingClientRect();
+      const shapeOverflows = [];
+      for (const btn of toolbar.querySelectorAll(".shape-grid .shape-btn")) {
+        const br = btn.getBoundingClientRect();
+        const label = btn.querySelector("span:last-child");
+        if (!label) continue;
+        const lr = label.getBoundingClientRect();
+        if (
+          lr.left < br.left + 1 ||
+          lr.right > br.right - 1 ||
+          label.scrollWidth > label.clientWidth + 1
+        ) {
+          shapeOverflows.push({
+            text: label.textContent?.trim(),
+            btn: [Math.round(br.left), Math.round(br.right)],
+            lbl: [Math.round(lr.left), Math.round(lr.right)],
+          });
+        }
+      }
+      const placeBtn = [...toolbar.querySelectorAll("button")].find((b) =>
+        /^Place\s/i.test(b.textContent?.trim() ?? ""),
+      );
+      const pr = placeBtn?.getBoundingClientRect() ?? null;
+      const placeVisible =
+        !!pr &&
+        pr.top >= tr.top &&
+        pr.bottom <= tr.bottom &&
+        pr.bottom <= window.innerHeight;
+      const hasOverflow = toolbar.scrollHeight > toolbar.clientHeight + 2;
+      const scrollCueActive =
+        toolbar.getAttribute("data-scroll-more") === "true";
+      return {
+        toolbarWidth: Math.round(tr.width),
+        shapeOverflows,
+        placeVisible,
+        placeRect: pr ? [Math.round(pr.top), Math.round(pr.bottom)] : null,
+        toolbarRect: [Math.round(tr.top), Math.round(tr.bottom)],
+        hasOverflow,
+        scrollCueActive,
+      };
+    });
+    check(
+      "VR palette: widened toolbar with zero shape label overflow",
+      vrLayout.toolbarWidth >= 218 && vrLayout.shapeOverflows.length === 0,
+      JSON.stringify({
+        width: vrLayout.toolbarWidth,
+        overflows: vrLayout.shapeOverflows,
+      }),
+    );
+    check(
+      "VR palette: Place Cube button is not clipped at the 900px fold",
+      vrLayout.placeVisible,
+      JSON.stringify({
+        placeRect: vrLayout.placeRect,
+        toolbarRect: vrLayout.toolbarRect,
+      }),
+    );
+    await page.screenshot({ path: OUT + "e2e-vr-palette.png" });
+    if (vrLayout.hasOverflow) {
+      await page.evaluate(() => {
+        const toolbar = document.getElementById("vr-toolbar");
+        toolbar.scrollTop = toolbar.scrollHeight;
+      });
+      await sleep(150);
+      const scrollCueAtBottom = await page.evaluate(
+        () =>
+          document
+            .getElementById("vr-toolbar")
+            ?.getAttribute("data-scroll-more") === "true",
+      );
+      check(
+        "VR palette: bottom scroll cue shows when overflowing and hides at bottom",
+        vrLayout.scrollCueActive && !scrollCueAtBottom,
+        `initial=${vrLayout.scrollCueActive}, atBottom=${scrollCueAtBottom}`,
+      );
+    }
+    check(
+      "no uncaught page errors (VR layout run)",
+      pageErrors.length === 0,
+      pageErrors.join(" | "),
+    );
+    await context.close();
+  }
 }
 
 await browser.close();
