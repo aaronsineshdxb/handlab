@@ -124,3 +124,116 @@ describe("SolidMath memoization", () => {
     }
   });
 });
+
+describe("SolidMath lazy 2D net preview", () => {
+  function setupMatchMedia() {
+    Object.defineProperty(window, "matchMedia", {
+      writable: true,
+      configurable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+  }
+
+  it("loads and renders NetSvg for unfoldable solids when 2D net is toggled in Studio mode", async () => {
+    setupMatchMedia();
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+
+    try {
+      await act(async () => {
+        root.render(
+          <SolidMath
+            shape="cube"
+            dims={{ a: 1 }}
+            onReset={() => {}}
+            studio
+            is2D={false}
+            studioState={DEFAULT_STUDIO_STATE}
+            onWireframe={() => {}}
+            onMatMode={() => {}}
+            onDetail={() => {}}
+            onClipAxis={() => {}}
+            onClipPos={() => {}}
+          />,
+        );
+      });
+
+      const netBtn = Array.from(host.querySelectorAll("button")).find(
+        (b) => b.textContent?.trim() === "2D net",
+      );
+      expect(netBtn).toBeDefined();
+      expect(host.querySelector("svg.net-svg")).toBeNull();
+
+      await act(async () => {
+        netBtn!.click();
+      });
+      for (let i = 0; i < 40 && !host.querySelector("svg.net-svg"); i++) {
+        await act(async () => {
+          await new Promise<void>((resolve) => setTimeout(resolve, 10));
+        });
+      }
+      expect(host.querySelector("svg.net-svg")).not.toBeNull();
+
+      expect(host.textContent).toContain("Cube net");
+      expect(
+        host.querySelector('input[aria-label="Unfold amount"]'),
+      ).not.toBeNull();
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  });
+
+  it("shows the non-developable message for knot when 2D net is toggled in Studio mode", async () => {
+    setupMatchMedia();
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+
+    try {
+      await act(async () => {
+        root.render(
+          <SolidMath
+            shape="knot"
+            dims={{ a: 1 }}
+            onReset={() => {}}
+            studio
+            is2D={false}
+            studioState={DEFAULT_STUDIO_STATE}
+            onWireframe={() => {}}
+            onMatMode={() => {}}
+            onDetail={() => {}}
+            onClipAxis={() => {}}
+            onClipPos={() => {}}
+          />,
+        );
+      });
+
+      const netBtn = Array.from(host.querySelectorAll("button")).find(
+        (b) => b.textContent?.trim() === "2D net",
+      );
+      expect(netBtn).toBeDefined();
+
+      await act(async () => {
+        netBtn!.click();
+      });
+
+      expect(host.textContent).toContain("Torus knot net");
+      expect(host.textContent).toContain("Non-developable");
+      expect(host.querySelector("svg.net-svg")).toBeNull();
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  });
+});

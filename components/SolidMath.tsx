@@ -1,6 +1,7 @@
 "use client";
 
 import { memo, useEffect, useId, useState, type CSSProperties } from "react";
+import dynamic from "next/dynamic";
 import { useReducedMotion } from "motion/react";
 import {
   SHAPE_DEFS,
@@ -8,9 +9,18 @@ import {
   type ShapeDims,
   type ShowcaseShapeId,
 } from "../lib/geometry/math";
+import { hasUnfoldableNet } from "../lib/geometry/netSupport";
 import type { ClipAxis, ShapeName, StudioMaterial } from "../lib/engine";
 import DrawerPanel from "./bits/DrawerPanel";
-import NetSvg, { hasUnfoldableNet } from "./NetSvg";
+
+const NetSvg = dynamic(() => import("./NetSvg"), {
+  ssr: false,
+  loading: () => (
+    <div className="net-empty" role="status" style={{ minHeight: 160 }}>
+      <span>Loading 2D net…</span>
+    </div>
+  ),
+});
 
 function sliderTrackStyle(
   value: number,
