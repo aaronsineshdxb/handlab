@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import "../../components/bits/bits.css";
 import VrEntry from "../../components/VrEntry";
 
 export const metadata: Metadata = {
