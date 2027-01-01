@@ -238,11 +238,11 @@ The toolbar's SCENE section:
   top-down canvas path stays 2D by design); mouse placement always lands on
   the z=0 plane.
   Both inputs are scaled to the same usable range (`DEPTH_RANGE` = ±4 world
-  units, the depth of the scene box): the palm baseline maps the documented
-  palm span (~.12 far … .32 near) onto that whole range, and the second
-  hand's height maps its 0..1 frame position onto it. A gain that
-  over-drives the range only pins the cursor against the box, so depth reads
-  as a near/far switch instead of a slider.
+  units, the depth of the scene box): a normal push from the middle of the
+  palm span (~.12 far … .32 near) travels about three quarters of the way to
+  the limit, and the second hand's height maps its 0..1 frame position onto
+  the whole range. A gain that reaches the limit on a normal push makes depth
+  read as a near/far switch instead of a slider.
 - Hand tracking: MediaPipe HandLandmarker, loaded on demand when you click
   Enable webcam. MediaPipe inference runs in a dedicated Web Worker
   (`workers/handDetector.worker.ts`, client `lib/handTracker.ts`) so the main
