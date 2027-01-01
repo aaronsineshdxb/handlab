@@ -1,0 +1,522 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { HandLabEngine, type HudNodes } from "./engine";
+import { HandLabFallbackEngine } from "./fallback2d";
+import { perf } from "./perf/recorder";
+import { VRHandLabEngine, type VrUiState } from "./vr-engine";
+
+// Stub WebGLRenderer so HandLabEngine and VRHandLabEngine can run in jsdom without a GPU.
+vi.mock("three", async () => {
+  const actual = await vi.importActual<typeof import("three")>("three");
+  class MockWebGLRenderer {
+    domElement: HTMLCanvasElement;
+    shadowMap = {
+      enabled: false,
+      type: actual.PCFShadowMap,
+      autoUpdate: true,
+      needsUpdate: false,
+    };
+    localClippingEnabled = false;
+    private controllers = [new actual.Group(), new actual.Group()];
+    private grips = [new actual.Group(), new actual.Group()];
+    private hands = [new actual.Group(), new actual.Group()];
+    private xrListeners = new Map<string, Set<() => void>>();
+    private loop: (() => void) | null = null;
+
+    xr = {
+      enabled: false,
+      setReferenceSpaceType: vi.fn(),
+      getController: (i: number) => this.controllers[i],
+      getControllerGrip: (i: number) => this.grips[i],
+      getHand: (i: number) => this.hands[i],
+      getSession: () => null,
+      setSession: vi.fn(async () => undefined),
+      addEventListener: (type: string, fn: () => void) => {
+        const set = this.xrListeners.get(type) ?? new Set();
+        set.add(fn);
+        this.xrListeners.set(type, set);
+      },
+      removeEventListener: (type: string, fn: () => void) => {
+        this.xrListeners.get(type)?.delete(fn);
+      },
+    };
+
+    constructor(opts?: { canvas?: HTMLCanvasElement }) {
+      this.domElement = opts?.canvas ?? document.createElement("canvas");
+    }
+    setPixelRatio = vi.fn();
+    setSize = vi.fn();
+    setAnimationLoop = vi.fn((fn: (() => void) | null) => {
+      this.loop = fn;
+    });
+    render = vi.fn();
+    dispose = vi.fn();
+    triggerXrFrame() {
+      this.loop?.();
+    }
+    getActiveLoop() {
+      return this.loop;
+    }
+  }
+  return {
+    ...actual,
+    WebGLRenderer: MockWebGLRenderer,
+  };
+});
+
+interface RafHarness {
+  now: number;
+  pendingCount: () => number;
+  stepFrame: (dtMs?: number) => boolean;
+  advanceMs: (totalMs: number, stepMs?: number) => number;
+  advanceIdle: (ms: number) => void;
+  restore: () => void;
+}
+
+function installRafHarness(startMs = 1000): RafHarness {
+  let now = startMs;
+  let nextId = 1;
+  const queue = new Map<number, FrameRequestCallback>();
+  const origRaf = globalThis.requestAnimationFrame;
+  const origCancel = globalThis.cancelAnimationFrame;
+  const perfSpy = vi.spyOn(performance, "now").mockImplementation(() => now);
+
+  globalThis.requestAnimationFrame = (cb: FrameRequestCallback) => {
+    const id = nextId++;
+    queue.set(id, cb);
+    return id;
+  };
+  globalThis.cancelAnimationFrame = (id: number) => {
+    queue.delete(id);
+  };
+
+  const stepFrame = (dtMs = 16): boolean => {
+    if (queue.size === 0) return false;
+    now += dtMs;
+    const batch = Array.from(queue.entries());
+    queue.clear();
+    for (const [, cb] of batch) {
+      cb(now);
+    }
+    return true;
+  };
+
+  return {
+    get now() {
+      return now;
+    },
+    set now(v: number) {
+      now = v;
+    },
+    pendingCount: () => queue.size,
+    stepFrame,
+    advanceMs(totalMs: number, stepMs = 16): number {
+      let ran = 0;
+      const steps = Math.ceil(totalMs / stepMs);
+      for (let i = 0; i < steps; i++) {
+        if (stepFrame(stepMs)) ran++;
+        else now += stepMs;
+      }
+      return ran;
+    },
+    advanceIdle(ms: number) {
+      now += ms;
+    },
+    restore() {
+      queue.clear();
+      globalThis.requestAnimationFrame = origRaf;
+      globalThis.cancelAnimationFrame = origCancel;
+      perfSpy.mockRestore();
+    },
+  };
+}
+
+function makeHud(): { hud: HudNodes; meter: HTMLDivElement } {
+  const meter = document.createElement("div");
+  meter.setAttribute("role", "meter");
+  meter.setAttribute("aria-valuemin", "-4");
+  meter.setAttribute("aria-valuemax", "4");
+  meter.setAttribute("aria-valuenow", "0");
+  const depthi = document.createElement("i");
+  meter.append(depthi);
+
+  const el = () => document.createElement("span");
+  const hud: HudNodes = {
+    "d-hand": el(),
+    "t-hand": el(),
+    "t-pinch": el(),
+    "t-xyz": el(),
+    "t-count": el(),
+    "t-model": el(),
+    "t-fps": el(),
+    "t-detect": el(),
+    "t-pr": el(),
+    "t-z": el(),
+    depthi,
+  };
+  return { hud, meter };
+}
+
+function mockCanvas2d(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
+  const mockCtx = new Proxy(
+    {
+      measureText: () => ({ width: 10 }),
+    },
+    {
+      get(target, prop) {
+        if (prop in target) return target[prop as keyof typeof target];
+        return vi.fn();
+      },
+    },
+  ) as unknown as CanvasRenderingContext2D;
+  vi.spyOn(canvas, "getContext").mockReturnValue(mockCtx);
+  return mockCtx;
+}
+
+function makeWebGLEngine() {
+  const canvas = document.createElement("canvas");
+  canvas.setPointerCapture = vi.fn();
+  canvas.releasePointerCapture = vi.fn();
+  Object.defineProperty(canvas, "clientHeight", {
+    configurable: true,
+    value: 600,
+  });
+  Object.defineProperty(canvas, "clientWidth", {
+    configurable: true,
+    value: 800,
+  });
+  const skel = document.createElement("canvas");
+  mockCanvas2d(skel);
+  const video = document.createElement("video");
+  const cursor2d = document.createElement("div");
+  const toast = document.createElement("div");
+  const { hud } = makeHud();
+  document.body.append(canvas, skel, cursor2d, toast);
+  const engine = new HandLabEngine({
+    canvas,
+    video,
+    skel,
+    cursor2d,
+    toast,
+    hud,
+    emit: vi.fn(),
+  });
+  return {
+    engine,
+    canvas,
+    hud,
+    cleanup() {
+      engine.dispose();
+      canvas.remove();
+      skel.remove();
+      cursor2d.remove();
+      toast.remove();
+    },
+  };
+}
+
+function makeFallbackEngine() {
+  const canvas = document.createElement("canvas");
+  const skel = document.createElement("canvas");
+  mockCanvas2d(canvas);
+  mockCanvas2d(skel);
+  const video = document.createElement("video");
+  const cursor2d = document.createElement("div");
+  const toast = document.createElement("div");
+  const { hud } = makeHud();
+  document.body.append(canvas, skel, cursor2d, toast);
+  const engine = new HandLabFallbackEngine({
+    canvas,
+    video,
+    skel,
+    cursor2d,
+    toast,
+    hud,
+    emit: vi.fn(),
+  });
+  return {
+    engine,
+    canvas,
+    hud,
+    cleanup() {
+      engine.dispose();
+      canvas.remove();
+      skel.remove();
+      cursor2d.remove();
+      toast.remove();
+    },
+  };
+}
+
+function makeVrEngine() {
+  const canvas = document.createElement("canvas");
+  canvas.setPointerCapture = vi.fn();
+  canvas.releasePointerCapture = vi.fn();
+  Object.defineProperty(canvas, "clientHeight", {
+    configurable: true,
+    value: 600,
+  });
+  Object.defineProperty(canvas, "clientWidth", {
+    configurable: true,
+    value: 800,
+  });
+  const toast = document.createElement("div");
+  document.body.append(canvas, toast);
+  const engine = new VRHandLabEngine({
+    canvas,
+    toast,
+    emit: vi.fn<(s: VrUiState) => void>(),
+  });
+  return {
+    engine,
+    canvas,
+    cleanup() {
+      engine.dispose();
+      canvas.remove();
+      toast.remove();
+    },
+  };
+}
+
+describe("Event-driven on-demand rendering across all three engines", () => {
+  let raf: RafHarness;
+  const cleanups: Array<() => void> = [];
+
+  beforeEach(() => {
+    perf.reset();
+    raf = installRafHarness(1000);
+  });
+
+  afterEach(() => {
+    while (cleanups.length) cleanups.pop()?.();
+    raf.restore();
+    perf.reset();
+  });
+
+  it("HandLabEngine produces 0 renders, 0 snap/hover scans, and 0 HUD updates during a 2s idle window", () => {
+    const ctx = makeWebGLEngine();
+    cleanups.push(ctx.cleanup);
+
+    const internals = ctx.engine as unknown as {
+      renderer: { render: ReturnType<typeof vi.fn> };
+      findSnapTarget: () => unknown;
+      nearestTo: () => unknown;
+      setText: (id: string, txt: string) => void;
+    };
+
+    // Initial paint rendered once and settled immediately with no pending rAF.
+    expect(internals.renderer.render).toHaveBeenCalledTimes(1);
+    expect(raf.pendingCount()).toBe(0);
+
+    internals.renderer.render.mockClear();
+    const snapSpy = vi.spyOn(internals, "findSnapTarget");
+    const nearestSpy = vi.spyOn(internals, "nearestTo");
+    const setTextSpy = vi.spyOn(internals, "setText");
+
+    // Advance 2 full seconds untouched.
+    const framesRan = raf.advanceMs(2000, 16);
+    expect(framesRan).toBe(0);
+    expect(internals.renderer.render).toHaveBeenCalledTimes(0);
+    expect(snapSpy).toHaveBeenCalledTimes(0);
+    expect(nearestSpy).toHaveBeenCalledTimes(0);
+    expect(setTextSpy).toHaveBeenCalledTimes(0);
+  });
+
+  it("HandLabEngine in reducedMotion renders a single frame per input event and stops scheduling rAF", () => {
+    const ctx = makeWebGLEngine();
+    cleanups.push(ctx.cleanup);
+
+    const internals = ctx.engine as unknown as {
+      reducedMotion: boolean;
+      controls: { enableDamping: boolean };
+      renderer: { render: ReturnType<typeof vi.fn> };
+    };
+    internals.reducedMotion = true;
+    internals.controls.enableDamping = false;
+    internals.renderer.render.mockClear();
+
+    window.dispatchEvent(
+      new MouseEvent("pointermove", {
+        clientX: 420,
+        clientY: 260,
+        bubbles: true,
+      }),
+    );
+
+    expect(raf.pendingCount()).toBe(1);
+    expect(raf.stepFrame(16)).toBe(true);
+    expect(internals.renderer.render).toHaveBeenCalledTimes(1);
+    // Settled after one frame — no further rAF scheduled.
+    expect(raf.pendingCount()).toBe(0);
+    expect(raf.advanceMs(500, 16)).toBe(0);
+    expect(internals.renderer.render).toHaveBeenCalledTimes(1);
+  });
+
+  it("HandLabEngine orbit damping renders smoothly until below epsilon, then stops", () => {
+    const ctx = makeWebGLEngine();
+    cleanups.push(ctx.cleanup);
+
+    const internals = ctx.engine as unknown as {
+      reducedMotion: boolean;
+      controls: {
+        enableDamping: boolean;
+        _rotateLeft?: (angle: number) => void;
+        update: () => boolean;
+      };
+      renderer: { render: ReturnType<typeof vi.fn> };
+    };
+    internals.reducedMotion = false;
+    internals.controls.enableDamping = true;
+    internals.renderer.render.mockClear();
+
+    // Simulate an orbit impulse via OrbitControls internal rotation + update
+    // (same path as pointer drag with damping enabled).
+    internals.controls._rotateLeft?.(0.35);
+    internals.controls.update();
+
+    expect(raf.pendingCount()).toBe(1);
+    // Damping should run multiple frames as velocity decays, then settle < 250 frames.
+    const frames = raf.advanceMs(4000, 16);
+    expect(frames).toBeGreaterThan(5);
+    expect(frames).toBeLessThan(240);
+    expect(raf.pendingCount()).toBe(0);
+
+    // After settling, further idle time triggers 0 renders.
+    internals.renderer.render.mockClear();
+    expect(raf.advanceMs(2000, 16)).toBe(0);
+    expect(internals.renderer.render).toHaveBeenCalledTimes(0);
+  });
+
+  it("HandLabEngine waking from a 5-second idle pause does not spike perf.render or lower prNow", () => {
+    const ctx = makeWebGLEngine();
+    cleanups.push(ctx.cleanup);
+
+    const internals = ctx.engine as unknown as {
+      prNow: number;
+      prTick: number;
+      isIPad: boolean;
+      renderer: { render: ReturnType<typeof vi.fn> };
+    };
+    const initialPr = internals.prNow;
+    perf.reset();
+
+    // Simulate a 5-second idle pause.
+    raf.advanceIdle(5000);
+
+    // Set prTick right before threshold so nextPixelRatio runs on wakeup frame.
+    internals.prTick = internals.isIPad ? 59 : 119;
+
+    // Wake the engine with a state mutation.
+    ctx.engine.toggleGrid();
+    expect(raf.stepFrame(16)).toBe(true);
+
+    const snap = perf.snapshot();
+    expect(snap.frames.count).toBe(1);
+    expect(snap.frames.max).toBeLessThan(50);
+    expect(internals.prNow).toBe(initialPr);
+  });
+
+  it("VRHandLabEngine desktop preview idles at 0Hz, avoids setAnimationLoop, and switches cleanly for WebXR", () => {
+    const ctx = makeVrEngine();
+    cleanups.push(ctx.cleanup);
+
+    const internals = ctx.engine as unknown as {
+      renderer: {
+        render: ReturnType<typeof vi.fn>;
+        setAnimationLoop: ReturnType<typeof vi.fn>;
+        triggerXrFrame: () => void;
+        getActiveLoop: () => (() => void) | null;
+      };
+      onSessionStart: () => void;
+      onSessionEnd: () => void;
+    };
+
+    // Desktop preview must NOT claim setAnimationLoop on startup.
+    expect(internals.renderer.setAnimationLoop).not.toHaveBeenCalled();
+    expect(internals.renderer.render).toHaveBeenCalledTimes(1);
+    expect(raf.pendingCount()).toBe(0);
+
+    // 2 seconds untouched in desktop preview -> 0 renders.
+    internals.renderer.render.mockClear();
+    expect(raf.advanceMs(2000, 16)).toBe(0);
+    expect(internals.renderer.render).toHaveBeenCalledTimes(0);
+
+    // Desktop input wakes one on-demand frame, then settles back to 0Hz.
+    ctx.engine.toggleGrid();
+    expect(raf.pendingCount()).toBe(1);
+    expect(raf.stepFrame(16)).toBe(true);
+    expect(internals.renderer.render).toHaveBeenCalledTimes(1);
+    expect(raf.pendingCount()).toBe(0);
+
+    // Entering WebXR hands loop ownership to renderer.setAnimationLoop.
+    internals.onSessionStart();
+    expect(internals.renderer.setAnimationLoop).toHaveBeenCalledTimes(1);
+    expect(internals.renderer.getActiveLoop()).toBeTypeOf("function");
+
+    internals.renderer.render.mockClear();
+    internals.renderer.triggerXrFrame();
+    internals.renderer.triggerXrFrame();
+    expect(internals.renderer.render).toHaveBeenCalledTimes(2);
+
+    // Exiting WebXR clears setAnimationLoop and returns to on-demand desktop preview.
+    internals.onSessionEnd();
+    expect(internals.renderer.getActiveLoop()).toBeNull();
+    expect(raf.pendingCount()).toBe(1);
+
+    internals.renderer.render.mockClear();
+    expect(raf.stepFrame(16)).toBe(true);
+    expect(internals.renderer.render).toHaveBeenCalledTimes(1);
+    expect(raf.pendingCount()).toBe(0);
+    expect(raf.advanceMs(2000, 16)).toBe(0);
+    expect(internals.renderer.render).toHaveBeenCalledTimes(1);
+  });
+
+  it("HandLabFallbackEngine produces 0 draws, 0 findSnap scans, and 0 HUD updates during 2s idle and avoids 5s perf spike", () => {
+    const ctx = makeFallbackEngine();
+    cleanups.push(ctx.cleanup);
+
+    const internals = ctx.engine as unknown as {
+      draw: () => void;
+      findSnap: (p: { x: number; y: number }) => unknown;
+      setText: (id: string, txt: string) => void;
+    };
+
+    // Initial paint settled with no pending rAF.
+    expect(raf.pendingCount()).toBe(0);
+
+    const drawSpy = vi.spyOn(internals, "draw");
+    const snapSpy = vi.spyOn(internals, "findSnap");
+    const setTextSpy = vi.spyOn(internals, "setText");
+
+    // 2 seconds untouched -> 0 draws, 0 findSnap, 0 HUD writes.
+    expect(raf.advanceMs(2000, 16)).toBe(0);
+    expect(drawSpy).toHaveBeenCalledTimes(0);
+    expect(snapSpy).toHaveBeenCalledTimes(0);
+    expect(setTextSpy).toHaveBeenCalledTimes(0);
+
+    // Enable line mode + spin: spin runs continuously, but stationary cursor
+    // should not re-run findSnap or HUD formatting on every frame.
+    ctx.engine.setLineMode(true);
+    ctx.engine.toggleSpin();
+    expect(raf.stepFrame(16)).toBe(true);
+    const snapsAfterFirst = snapSpy.mock.calls.length;
+    const hudAfterFirst = setTextSpy.mock.calls.length;
+    expect(raf.advanceMs(320, 16)).toBeGreaterThan(10);
+    expect(snapSpy.mock.calls.length).toBe(snapsAfterFirst);
+    expect(setTextSpy.mock.calls.length).toBe(hudAfterFirst);
+
+    // Disable spin -> settles back to 0Hz.
+    ctx.engine.toggleSpin();
+    expect(raf.stepFrame(16)).toBe(true);
+    expect(raf.pendingCount()).toBe(0);
+
+    // 5-second idle pause -> wakeup does not push 5000ms into perf.render.
+    perf.reset();
+    raf.advanceIdle(5000);
+    ctx.engine.toggleGrid();
+    expect(raf.stepFrame(16)).toBe(true);
+    const snap = perf.snapshot();
+    expect(snap.frames.count).toBe(1);
+    expect(snap.frames.max).toBeLessThan(50);
+  });
+});

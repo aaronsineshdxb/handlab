@@ -18,6 +18,7 @@ const clientMocks = vi.hoisted(() => ({
       ) => Promise<ClassStateFetchResult>
     >(),
   hostClass: vi.fn(),
+  updateClassLesson: vi.fn(),
 }));
 
 vi.mock("../../lib/classroom/client", () => clientMocks);
@@ -91,6 +92,7 @@ beforeEach(() => {
   clientMocks.closeClass.mockReset();
   clientMocks.fetchClassState.mockReset();
   clientMocks.hostClass.mockReset();
+  clientMocks.updateClassLesson.mockReset();
 });
 
 afterEach(() => {
@@ -678,5 +680,96 @@ describe("TeacherPage destructive action confirmation", () => {
     });
     expect(localStorage.getItem(HOSTING_KEY)).toBeNull();
     expect(findButton("Host a class")).toBeDefined();
+  });
+});
+
+describe("TeacherPage deep-link join URL and live lesson switching", () => {
+  it("shows localhost warning even when joinUrl carries ?class=CODE", async () => {
+    localStorage.setItem(
+      HOSTING_KEY,
+      JSON.stringify({ code: "K7M4P", token: "tok-123" }),
+    );
+    clientMocks.fetchClassState.mockResolvedValue({
+      modified: true,
+      state: { ...initialState, code: "K7M4P" },
+      etag: '"etag-1"',
+    });
+
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root!.render(<TeacherPage />);
+      await flushMicrotasks();
+    });
+
+    // jsdom defaults to http://localhost, so loopback warning must trigger
+    // even with /?class=K7M4P appended.
+    expect(container.textContent).toContain(
+      "Students can't reach a localhost address.",
+    );
+  });
+
+  it("switches the assigned lesson mid-class while preserving existing roster rows", async () => {
+    vi.useRealTimers();
+    localStorage.setItem(
+      HOSTING_KEY,
+      JSON.stringify({ code: "K7M4P", token: "tok-123" }),
+    );
+    clientMocks.fetchClassState.mockResolvedValue({
+      modified: true,
+      state: { ...initialState, code: "K7M4P" },
+      etag: '"etag-1"',
+    });
+    clientMocks.updateClassLesson.mockResolvedValueOnce({
+      ok: true,
+      lesson: { id: "dogfood-vol", title: "Volume of a Cylinder" },
+    });
+
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root!.render(<TeacherPage />);
+      await flushMicrotasks();
+    });
+
+    expect(container.textContent).toContain("Ada");
+
+    const select = container.querySelector(
+      "select.teacher-select",
+    ) as HTMLSelectElement | null;
+    expect(select).not.toBeNull();
+    const secondOption = select!.options[1];
+    expect(secondOption).toBeDefined();
+
+    await act(async () => {
+      select!.value = secondOption!.value;
+      select!.dispatchEvent(new Event("change", { bubbles: true }));
+      await flushMicrotasks();
+    });
+
+    const switchBtn = [...container.querySelectorAll("button")].find(
+      (b) => b.textContent === "Switch lesson",
+    ) as HTMLButtonElement | undefined;
+    expect(switchBtn).toBeDefined();
+
+    await act(async () => {
+      switchBtn!.click();
+      await vi.waitFor(() => {
+        expect(clientMocks.updateClassLesson).toHaveBeenCalledTimes(1);
+      });
+      await flushMicrotasks();
+    });
+
+    expect(clientMocks.updateClassLesson).toHaveBeenCalledWith(
+      "K7M4P",
+      "tok-123",
+      expect.objectContaining({ id: secondOption!.value }),
+    );
+    expect(container.textContent).toContain("Volume of a Cylinder");
+    expect(container.textContent).toContain("Ada");
   });
 });
