@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fetchClassState, hostClass, postProgress } from "./client";
+import {
+  fetchClassState,
+  hostClass,
+  postProgress,
+  updateClassLesson,
+} from "./client";
 import type { ClassState } from "./types";
 
 const sampleState: ClassState = {
@@ -174,5 +179,51 @@ describe("postProgress", () => {
     await vi.runAllTimersAsync();
 
     expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+});
+
+describe("updateClassLesson", () => {
+  it("posts code, token, and lesson to /api/class/lesson", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          lesson: { id: "lesson-2", title: "Lesson 2" },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const lesson = {
+      id: "lesson-2",
+      title: "Lesson 2",
+      level: "intro" as const,
+      objectives: ["Objective"],
+      steps: [
+        {
+          id: "s1",
+          title: "Step 1",
+          prompt: "Prompt",
+          level: "intro" as const,
+          checks: [],
+        },
+      ],
+    };
+
+    const res = await updateClassLesson("K7M4P", "tok-1", lesson);
+    expect(res).toEqual({
+      ok: true,
+      lesson: { id: "lesson-2", title: "Lesson 2" },
+    });
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("/api/class/lesson");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual({
+      code: "K7M4P",
+      token: "tok-1",
+      lesson,
+    });
   });
 });

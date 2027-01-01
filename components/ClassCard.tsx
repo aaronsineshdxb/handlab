@@ -18,6 +18,10 @@ import { useStatusAnnouncer } from "./LiveAnnouncer";
 export interface ClassCardProps {
   /** Currently persisted join state (null when not in a class). */
   classState: JoinState | null;
+  /** Optional class code prefilled from a deep link (?class=CODE). */
+  initialCode?: string;
+  /** Focus the name input on mount when arriving via a deep link. */
+  autoFocusName?: boolean;
   /** Joined (or re-joined) with the assigned lesson, if one is set. */
   onJoined: (state: JoinState, lesson: Lesson | null) => void;
   /** Left the class. */
@@ -31,12 +35,18 @@ export interface ClassCardProps {
  */
 export default function ClassCard({
   classState,
+  initialCode,
+  autoFocusName = false,
   onJoined,
   onLeft,
 }: ClassCardProps) {
   const errorId = useId();
+  const normalizedInitialCode = (initialCode ?? "")
+    .trim()
+    .toUpperCase()
+    .slice(0, CODE_LENGTH);
   const [name, setName] = useState(classState?.name ?? "");
-  const [code, setCode] = useState(classState?.code ?? "");
+  const [code, setCode] = useState(classState?.code ?? normalizedInitialCode);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Set by Leave: a re-join that is still in flight must not undo it.
@@ -44,8 +54,15 @@ export default function ClassCard({
   const cardRef = useRef<HTMLElement>(null);
   const leaveBtnRef = useRef<HTMLButtonElement>(null);
   const codeInputRef = useRef<HTMLInputElement>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
   const requestFocus = useFocusTransition();
   const { announce } = useStatusAnnouncer();
+
+  useEffect(() => {
+    if (autoFocusName && !classState) {
+      nameInputRef.current?.focus();
+    }
+  }, [autoFocusName, classState]);
 
   const doJoin = async (
     joinCode: string,
@@ -78,7 +95,7 @@ export default function ClassCard({
         const state: JoinState = {
           ...existing,
           studentId: res.studentId || existing.studentId,
-          lessonId: res.lesson?.id ?? existing.lessonId,
+          lessonId: res.lesson?.id ?? "",
         };
         saveJoinState(state);
         onJoined(state, res.lesson);
@@ -128,12 +145,28 @@ export default function ClassCard({
     }
   };
 
-  const canSubmit =
-    !busy && code.trim().length >= CODE_LENGTH && name.trim().length > 0;
-
   const handleSubmit = (e: FormEvent<HTMLFormElement>): void => {
     e.preventDefault();
-    if (!canSubmit) return;
+    if (busy) return;
+    const trimmedCode = code.trim().toUpperCase();
+    const trimmedName = name.trim();
+    if (trimmedCode.length < CODE_LENGTH && trimmedName.length === 0) {
+      setError(`Enter the ${CODE_LENGTH}-character class code and your name.`);
+      codeInputRef.current?.focus();
+      return;
+    }
+    if (trimmedCode.length < CODE_LENGTH) {
+      setError(
+        `Class code must be ${CODE_LENGTH} characters (${trimmedCode.length}/${CODE_LENGTH}).`,
+      );
+      codeInputRef.current?.focus();
+      return;
+    }
+    if (trimmedName.length === 0) {
+      setError("Enter your name to join the class.");
+      nameInputRef.current?.focus();
+      return;
+    }
     void handleJoin();
   };
 
@@ -190,9 +223,10 @@ export default function ClassCard({
                 ref={codeInputRef}
                 className="class-card__input"
                 value={code}
-                onChange={(e) =>
-                  setCode(e.target.value.toUpperCase().slice(0, CODE_LENGTH))
-                }
+                onChange={(e) => {
+                  setCode(e.target.value.toUpperCase().slice(0, CODE_LENGTH));
+                  if (error) setError(null);
+                }}
                 placeholder="ABCDE"
                 aria-label="Class code"
                 autoCapitalize="characters"
@@ -211,9 +245,13 @@ export default function ClassCard({
             {(controlProps) => (
               <input
                 {...controlProps}
+                ref={nameInputRef}
                 className="class-card__input class-card__input--name"
                 value={name}
-                onChange={(e) => setName(e.target.value.slice(0, 40))}
+                onChange={(e) => {
+                  setName(e.target.value.slice(0, 40));
+                  if (error) setError(null);
+                }}
                 placeholder="Your name"
                 aria-label="Your name"
                 autoComplete="name"
@@ -225,7 +263,7 @@ export default function ClassCard({
         <button
           type="submit"
           className="btn class-card__submit"
-          disabled={!canSubmit}
+          disabled={busy}
         >
           Join
         </button>
