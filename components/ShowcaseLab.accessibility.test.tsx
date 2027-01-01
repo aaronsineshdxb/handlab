@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { LabEngine, SceneObjectSummary } from "../lib/engine";
+import type { LabEngine, SceneObjectSummary, UiState } from "../lib/engine";
 import type { SceneSnap } from "../lib/lessons/checks";
 
 (
@@ -28,6 +28,7 @@ function setLastEngine(engine: MockFallbackEngine) {
 }
 
 class MockFallbackEngine {
+  private emit?: (updater: (prev: UiState) => UiState) => void;
   setCameraDistance = vi.fn();
   setShape = vi.fn();
   exportScene = vi.fn(() => ({ objects: [], chains: [] }));
@@ -38,6 +39,9 @@ class MockFallbackEngine {
   setClip = vi.fn();
   setShortcutsEnabled = vi.fn();
   setSpawnScale = vi.fn();
+  setLineMode = vi.fn((on: boolean) => {
+    this.emit?.((prev) => ({ ...prev, lineMode: on }));
+  });
   undo = vi.fn();
   toggleSpin = vi.fn();
   toggleGrid = vi.fn();
@@ -56,13 +60,16 @@ class MockFallbackEngine {
   deleteSelected = vi.fn();
   placeCurrentShape = vi.fn();
   dropLinePointAtCursor = vi.fn();
-  finishLine = vi.fn();
+  finishLine = vi.fn(() => {
+    this.emit?.((prev) => ({ ...prev, lineMode: false }));
+  });
   orbitCameraBy = vi.fn();
   zoomCameraBy = vi.fn();
   resetCameraView = vi.fn();
   dispose = vi.fn();
 
-  constructor() {
+  constructor(opts?: { emit?: (updater: (prev: UiState) => UiState) => void }) {
+    this.emit = opts?.emit;
     setLastEngine(this);
   }
 }
@@ -420,7 +427,7 @@ describe("ShowcaseLab SolidMath focus restoration", () => {
     expect(panel).not.toBeNull();
     expect(panel!.textContent).toContain("Mesh & material");
     expect(panel!.textContent).toContain("Cross-section slice");
-    expect(panel!.textContent).toContain("Unfold · 2D net");
+    expect(panel!.textContent).toContain("2D net");
 
     // Enable Wireframe and Y-axis cross-section slice.
     const findChip = (label: string) =>
@@ -571,6 +578,56 @@ describe("ShowcaseLab SolidMath focus restoration", () => {
     const lessonsDrawer = container.querySelector("#sc-drawer-lessons");
     expect(lessonsDrawer).not.toBeNull();
     expect(lessonsDrawer!.textContent ?? "").not.toContain("Teacher desk");
+  });
+
+  it("moves focus from Lines drawer Finish to Place shape chip when line mode exits", async () => {
+    const container = await mountLab();
+    const linesBtn = container.querySelector<HTMLButtonElement>(
+      'nav.sc-rail button[aria-label="Measure and line tools"]',
+    );
+    expect(linesBtn).not.toBeNull();
+
+    await act(async () => {
+      linesBtn!.click();
+      await Promise.resolve();
+    });
+
+    const drawer = container.querySelector<HTMLElement>("#sc-drawer-line");
+    expect(drawer).not.toBeNull();
+
+    const lineToggleBtn = [...drawer!.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Line: Off"),
+    ) as HTMLButtonElement | undefined;
+    expect(lineToggleBtn).toBeDefined();
+
+    await act(async () => {
+      lineToggleBtn!.click();
+      await Promise.resolve();
+    });
+
+    const placeBtn = [...drawer!.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Place "),
+    ) as HTMLButtonElement | undefined;
+    const finishBtn = [...drawer!.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Finish"),
+    ) as HTMLButtonElement | undefined;
+    expect(placeBtn).toBeDefined();
+    expect(finishBtn).toBeDefined();
+
+    finishBtn!.focus();
+    expect(document.activeElement).toBe(finishBtn);
+
+    await act(async () => {
+      finishBtn!.click();
+      await Promise.resolve();
+    });
+
+    expect(
+      [...drawer!.querySelectorAll("button")].find((b) =>
+        b.textContent?.includes("Finish"),
+      ),
+    ).toBeUndefined();
+    expect(document.activeElement).toBe(placeBtn);
   });
 });
 
