@@ -4,7 +4,7 @@ import { DEPTH_IDLE_GRACE_MS, HandLabEngine } from "./engine";
 import { DepthAnythingV2Provider } from "./depth/monocular";
 
 type StatusListener = (
-  status: "idle" | "loading" | "live" | "error",
+  status: "off" | "loading" | "live" | "error",
   detail?: string,
 ) => void;
 
@@ -47,19 +47,25 @@ const makeMapMsg = (val: number): Msg => ({
 const makeHand = () =>
   Array.from({ length: 21 }, () => ({ x: 0.5, y: 0.5, z: 0, visibility: 1 }));
 
-describe("HandLabEngine.attachDepthListener", () => {
-  it("fires live and error toasts without calling emit()", () => {
+describe("HandLabEngine Depth AI lifecycle", () => {
+  it("emits ui.depth status updates and routes errors to opts.onError", () => {
     let captured: StatusListener | null = null;
     const setStatusListener = vi.fn((cb: StatusListener) => {
       captured = cb;
     });
     const toast = vi.fn();
     const emit = vi.fn();
+    const onError = vi.fn();
 
     const fake = {
       depthListenerAttached: false,
+      _depthEnabled: true,
+      _depthStatus: "off",
+      _depthDetail: "",
       disposed: false,
-      mono: { setStatusListener },
+      mono: { setStatusListener, start: vi.fn(), stop: vi.fn() },
+      opts: { onError, video: {} as HTMLVideoElement },
+      pipeline: { isLive: true },
       toast,
       emit,
     };
@@ -71,22 +77,61 @@ describe("HandLabEngine.attachDepthListener", () => {
     expect(captured).not.toBeNull();
 
     captured!("loading", "fetching weights");
+    expect(fake._depthStatus).toBe("loading");
     expect(toast).not.toHaveBeenCalled();
-    expect(emit).not.toHaveBeenCalled();
+    expect(emit).toHaveBeenCalledTimes(1);
 
     captured!("live");
+    expect(fake._depthStatus).toBe("live");
     expect(toast).toHaveBeenCalledWith("depth AI live — push hand in/out");
-    expect(emit).not.toHaveBeenCalled();
+    expect(emit).toHaveBeenCalledTimes(2);
 
     captured!("error", "WebGPU unavailable");
-    expect(toast).toHaveBeenCalledWith("depth AI failed: WebGPU unavailable");
-    expect(emit).not.toHaveBeenCalled();
+    expect(fake._depthStatus).toBe("error");
+    expect(onError).toHaveBeenCalledWith({
+      source: "depth",
+      error: "WebGPU unavailable",
+    });
+    expect(emit).toHaveBeenCalledTimes(3);
 
     fake.disposed = true;
     captured!("live");
     captured!("error", "ignored");
-    expect(toast).toHaveBeenCalledTimes(2);
-    expect(emit).not.toHaveBeenCalled();
+    expect(toast).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(emit).toHaveBeenCalledTimes(3);
+  });
+
+  it("toggles Depth AI via setDepthEnabled()", () => {
+    const start = vi.fn();
+    const stop = vi.fn();
+    const setStatusListener = vi.fn();
+    const emit = vi.fn();
+
+    const fake = {
+      depthListenerAttached: false,
+      _depthEnabled: true,
+      _depthStatus: "live",
+      _depthDetail: "",
+      disposed: false,
+      mono: { setStatusListener, start, stop },
+      opts: { video: {} as HTMLVideoElement },
+      pipeline: { isLive: true },
+      attachDepthListener: HandLabEngine.prototype["attachDepthListener"],
+      toast: vi.fn(),
+      emit,
+    };
+
+    HandLabEngine.prototype.setDepthEnabled.call(fake, false);
+    expect(fake._depthEnabled).toBe(false);
+    expect(fake._depthStatus).toBe("off");
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(emit).toHaveBeenCalledTimes(1);
+
+    HandLabEngine.prototype.setDepthEnabled.call(fake, true);
+    expect(fake._depthEnabled).toBe(true);
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(emit).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -128,6 +173,9 @@ describe("HandLabEngine depth AI gating on hands, visibility, and device capabil
     const fake = {
       disposed: false,
       depthListenerAttached: false,
+      _depthEnabled: true,
+      _depthStatus: "off",
+      _depthDetail: "",
       depthStarted: false,
       depthHandIdle: true,
       depthPauseTimer: undefined as ReturnType<typeof setTimeout> | undefined,
@@ -144,6 +192,7 @@ describe("HandLabEngine depth AI gating on hands, visibility, and device capabil
       skelRenderer: { queue: vi.fn() },
       opts: { video, onCamLive: vi.fn() },
       toast,
+      emit: vi.fn(),
       setHandUI: vi.fn(),
       drive: vi.fn(),
       // Bind real prototype methods so internal calls resolve identically to an instance.

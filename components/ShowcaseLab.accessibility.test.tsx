@@ -471,7 +471,7 @@ describe("ShowcaseLab SolidMath focus restoration", () => {
     expect(lastEngine?.setClip).toHaveBeenLastCalledWith("y", 0);
   });
 
-  it("exposes Undo, Spin, Grid, and Recenter in the floating canvas action bar and omits them from Shapes", async () => {
+  it("exposes Undo, Redo, Spin, Grid, and Recenter in the floating canvas action bar and omits them from Shapes", async () => {
     const container = await mountLab();
 
     const actionButtons = Array.from(
@@ -481,6 +481,7 @@ describe("ShowcaseLab SolidMath focus restoration", () => {
     );
     expect(actionButtons.map((b) => normalizeText(b.textContent))).toEqual([
       "Undo",
+      "Redo",
       "Spin",
       "Grid",
       "Recenter",

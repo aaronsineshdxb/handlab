@@ -2,6 +2,9 @@
 
 import { useEffect } from "react";
 import Link from "next/link";
+import { mapRuntimeError } from "../lib/errorMessages";
+import "../components/bits/bits.css";
+import Wordmark from "../components/bits/Wordmark";
 
 export default function ErrorBoundary({
   error,
@@ -10,32 +13,28 @@ export default function ErrorBoundary({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  const mapped = mapRuntimeError(error);
+
   useEffect(() => {
     const prevTitle = document.title;
-    document.title = "500 — Tracking interrupted | HANDLAB";
+    document.title = `${mapped.title} | HANDLAB`;
     return () => {
       document.title = prevTitle;
     };
-  }, []);
+  }, [mapped.title]);
 
   return (
     <main id="main-content" tabIndex={-1} className="nf-wrap">
       <div className="nf-grid" aria-hidden="true" />
       <div className="nf-card" role="alert">
-        <p className="nf-brand">
-          HAND<span>LAB</span>
-        </p>
+        <Wordmark as="p" />
         <div className="nf-ring" aria-hidden="true">
           <span className="nf-core" />
         </div>
-        <h1 className="nf-code">500</h1>
-        <p className="nf-title">Tracking interrupted</p>
-        <p className="nf-sub">
-          {error.message || "An unexpected error interrupted this workspace."}
-        </p>
-        <p className="nf-status" aria-hidden="true">
-          ERR 500{error.digest ? ` · ${error.digest}` : ""} · state: paused
-        </p>
+        <h1 className="nf-title">{mapped.title}</h1>
+        <p className="nf-sub">{mapped.message}</p>
+        {mapped.recovery && <p className="nf-sub">{mapped.recovery}</p>}
+        {error.digest && <p className="nf-status">Reference: {error.digest}</p>}
         <div className="nf-actions">
           <button type="button" className="btn nf-btn" onClick={() => reset()}>
             Try again

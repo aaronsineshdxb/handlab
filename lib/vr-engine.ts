@@ -1584,7 +1584,9 @@ export class VRHandLabEngine implements SceneControlApi {
 
   private onCtxLost = (e: Event): void => {
     e.preventDefault();
-    this.opts.onFatal?.("The GPU (WebGL) context was lost — reload to retry.");
+    this.opts.onFatal?.(
+      "The GPU (WebGL) context was lost — press Retry below to reload with a fresh context.",
+    );
   };
 
   /* ---------------- helpers ---------------- */

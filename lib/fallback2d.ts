@@ -31,7 +31,7 @@ import {
 import { perf } from "./perf/recorder";
 import { PalmDepthProvider } from "./depth/palm";
 import { DEPTH_RANGE } from "./depth/fusion";
-import { HandCameraPipeline } from "./handPipeline";
+import { HandCameraPipeline, type CamStage } from "./handPipeline";
 import { HandSkeletonRenderer } from "./handSkeleton";
 import {
   importSceneJsonText,
@@ -142,6 +142,7 @@ export class HandLabFallbackEngine {
   private spin = false;
   private grid = true;
   private _cam: CamState = "idle";
+  private _camStage: CamStage = "idle";
 
   private objs: Obj2D[] = [];
   private chains: Chain2D[] = [];
@@ -303,6 +304,13 @@ export class HandLabFallbackEngine {
       fpsSuffix: " fps (2D)",
       setHudText: (id, text) => this.setText(id, text),
       emitCam: (state) => this.emitCam(state),
+      onCamStage: (stage) => {
+        this._camStage = stage;
+        this.emit();
+      },
+      onCamError: (error, context) => {
+        this.opts.onError?.({ source: "camera", error, context });
+      },
       toast: (msg) => this.toast(msg),
       onHands: (hands) => this.processHands(hands),
       onHandLost: () => this.resetHandInput(),
@@ -725,6 +733,8 @@ export class HandLabFallbackEngine {
       cam: this._cam,
       canUndo: this.history?.canUndo ?? false,
       canRedo: this.history?.canRedo ?? false,
+      camStage: this._camStage,
+      depth: { enabled: false, status: "off" },
     });
   }
 

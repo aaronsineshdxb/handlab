@@ -13,6 +13,7 @@ import { createPortal } from "react-dom";
 import type { LabEngine } from "../lib/engine";
 import LessonPanel, { type LessonPanelView } from "./LessonPanel";
 import ClassCard from "./ClassCard";
+import Button from "./bits/Button";
 import { DownloadIcon, UploadIcon } from "./icons";
 import { LESSONS } from "../lib/lessons/lessons.geometry";
 import { clearStep, loadProgress, saveStep } from "../lib/lessons/store";
@@ -381,23 +382,17 @@ function LessonsDrawerFeature({
         onViewChange={setLessonView}
       />
       <div className="sc-chips sc-chips--lessons">
-        <button
-          type="button"
-          className="sc-chip"
-          disabled={!lessonId}
-          onClick={onLessonExport}
-        >
+        <Button variant="compact" disabled={!lessonId} onClick={onLessonExport}>
           <DownloadIcon size={13} />
           <span>Export lesson</span>
-        </button>
-        <button
-          type="button"
-          className="sc-chip"
+        </Button>
+        <Button
+          variant="compact"
           onClick={() => lessonFileRef.current?.click()}
         >
           <UploadIcon size={13} />
           <span>Import lesson</span>
-        </button>
+        </Button>
       </div>
       <input
         ref={lessonFileRef}
