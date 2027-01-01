@@ -26,6 +26,7 @@ export const WASM_GZ_URL = "/wasm/gz";
 export const MODEL_GZ_URL = "/models/gz/hand_landmarker.task";
 
 let gzProbe: Promise<boolean> | null = null;
+let handAssetsPrefetched = false;
 
 /** True when the precompressed /gz/ siblings exist (HEAD probe, cached). */
 export function gzAssetsAvailable(
@@ -40,6 +41,11 @@ export function gzAssetsAvailable(
 /** Test hook: forget the cached probe result (per-test isolation). */
 export function resetGzProbe(): void {
   gzProbe = null;
+}
+
+/** Test hook: forget whether prefetchHandAssets has already run this session. */
+export function resetHandAssetPrefetch(): void {
+  handAssetsPrefetched = false;
 }
 
 /** The files `FilesetResolver.forVisionTasks` will fetch for this browser —
@@ -60,24 +66,59 @@ export const SIMD_PROBE = new Uint8Array([
   0, 65, 0, 253, 15, 253, 98, 11,
 ]);
 
+interface NetworkInformationLike {
+  saveData?: boolean;
+  effectiveType?: string;
+}
+
+function canPrefetchHandAssets(): boolean {
+  if (typeof WebAssembly === "undefined") return false;
+  if (typeof navigator === "undefined") return false;
+  if (typeof navigator.mediaDevices?.getUserMedia !== "function") return false;
+  // Safari and Firefox do not expose navigator.connection; treat it as optional.
+  const conn = (
+    navigator as Navigator & { connection?: NetworkInformationLike }
+  ).connection;
+  if (conn?.saveData === true) return false;
+  if (conn?.effectiveType === "slow-2g" || conn?.effectiveType === "2g") {
+    return false;
+  }
+  return true;
+}
+
+async function drainResponseBody(response: Response): Promise<void> {
+  if (response.ok === false || !response.body) return;
+  const reader = response.body.getReader();
+  try {
+    while (true) {
+      const { done } = await reader.read();
+      if (done) break;
+    }
+  } finally {
+    reader.releaseLock?.();
+  }
+}
+
 /**
- * Warm the HTTP cache for the hand-tracking payload while the student is
- * still reading onboarding, instead of on the camera click. Assets are
- * immutable-cached, so MediaPipe's own later fetches hit the cache. Reading
- * each body is what stores it; failures are irrelevant by design.
- *
- * Scheduled at idle: ~13MB of fetches competes with first-paint work for
- * bandwidth otherwise.
+ * Warm the HTTP cache for the hand-tracking payload on explicit user intent
+ * toward the "Enable hand tracking" control, instead of unconditionally on
+ * page mount. Assets are immutable-cached, so MediaPipe's own later fetches
+ * hit the cache. Draining each response stream via ReadableStreamDefaultReader
+ * populates the HTTP cache without retaining a ~19.9MB ArrayBuffer on the main
+ * thread; failures are silent by design.
  */
 export function prefetchHandAssets(fetchImpl: typeof fetch = fetch): void {
-  if (typeof WebAssembly === "undefined") return;
+  if (handAssetsPrefetched) return;
+  if (!canPrefetchHandAssets()) return;
+  handAssetsPrefetched = true;
+
   const run = (): void => {
     const simd = WebAssembly.validate(SIMD_PROBE);
     void gzAssetsAvailable(fetchImpl)
       .then((gz) => {
         for (const url of handAssetUrls(simd, gz)) {
           void fetchImpl(url)
-            .then((r) => r.arrayBuffer())
+            .then((r) => drainResponseBody(r))
             .catch(() => {});
         }
       })
