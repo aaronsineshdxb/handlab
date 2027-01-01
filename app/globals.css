@@ -17,7 +17,6 @@ body {
 h1,
 h2,
 h3,
-.brand h1,
 .nf-code {
   font-family: var(--font-display);
   font-weight: 500;
@@ -106,15 +105,6 @@ h3,
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-}
-.brand h1 {
-  font-size: 22px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  text-transform: lowercase;
-}
-.brand h1 span {
-  color: var(--color-ink);
 }
 .brand p {
   font-family: var(--font-body);
@@ -1130,18 +1120,6 @@ h3,
   padding: 44px 40px;
   box-shadow: var(--shadow-card);
 }
-.nf-brand {
-  font-size: 15px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  color: var(--color-muted);
-  font-family: var(--font-display);
-  font-style: normal;
-  text-transform: lowercase;
-}
-.nf-brand span {
-  color: var(--color-muted);
-}
 .nf-ring {
   width: 64px;
   height: 64px;
@@ -1231,16 +1209,6 @@ h3,
   border-radius: 20px;
   padding: 40px 44px;
   box-shadow: var(--shadow-card);
-}
-.vr-fatal h1 {
-  font-size: 20px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  text-transform: lowercase;
-  color: var(--color-ink);
-}
-.vr-fatal h1 span {
-  color: var(--color-ink);
 }
 .vr-fatal p {
   margin-top: 14px;
