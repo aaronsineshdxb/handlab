@@ -5,8 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as hostPost } from "../../app/api/class/host/route";
 import { POST as joinPost } from "../../app/api/class/join/route";
 import { joinSession, hostSession, loadSession, recordProgress } from "./store";
-import { MAX_HINTS, MAX_PROGRESS_STEP } from "./types";
+import { MAX_HINTS, MAX_PROGRESS_STEP, MAX_STUDENTS } from "./types";
 import { MAX_SMALL_BODY_BYTES, readSmallBody } from "./http";
+import { createSlidingWindowRateLimiter, getClientIp } from "./rateLimit";
 
 const unreachable = (): never => {
   throw new Error("unreachable");
@@ -14,12 +15,16 @@ const unreachable = (): never => {
 
 const originalEnv = process.env.HANDLAB_CLASSROOM_DIR;
 const originalHostSecret = process.env.HANDLAB_HOST_SECRET;
+const originalJoinRateLimitMax = process.env.HANDLAB_JOIN_RATE_LIMIT_MAX;
+const originalTrustProxy = process.env.HANDLAB_TRUST_PROXY;
 
 beforeEach(() => {
   process.env.HANDLAB_CLASSROOM_DIR = mkdtempSync(
     join(tmpdir(), "handlab-harden-"),
   );
   process.env.HANDLAB_HOST_SECRET = "test-teacher-secret";
+  delete process.env.HANDLAB_JOIN_RATE_LIMIT_MAX;
+  delete process.env.HANDLAB_TRUST_PROXY;
 });
 
 afterEach(() => {
@@ -27,6 +32,11 @@ afterEach(() => {
   else process.env.HANDLAB_CLASSROOM_DIR = originalEnv;
   if (originalHostSecret === undefined) delete process.env.HANDLAB_HOST_SECRET;
   else process.env.HANDLAB_HOST_SECRET = originalHostSecret;
+  if (originalJoinRateLimitMax === undefined)
+    delete process.env.HANDLAB_JOIN_RATE_LIMIT_MAX;
+  else process.env.HANDLAB_JOIN_RATE_LIMIT_MAX = originalJoinRateLimitMax;
+  if (originalTrustProxy === undefined) delete process.env.HANDLAB_TRUST_PROXY;
+  else process.env.HANDLAB_TRUST_PROXY = originalTrustProxy;
 });
 
 describe("progress uploads are stored bounded", () => {
@@ -461,5 +471,131 @@ describe("hosted lessons strip unknown fields before persistence and join", () =
         },
       ],
     });
+  });
+});
+
+describe("POST /api/class/join rate limiting", () => {
+  const joinUrl = "http://127.0.0.1:3000/api/class/join";
+
+  function makeJoinRequest(
+    ip: string,
+    code: string,
+    studentId: string,
+    name: string,
+  ): Request {
+    return new Request(joinUrl, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-forwarded-for": ip,
+      },
+      body: JSON.stringify({ code, studentId, name }),
+    });
+  }
+
+  it("throttles rapid new joins from one client IP before filling MAX_STUDENTS while allowing other IPs and existing student rejoins", async () => {
+    const hosted = await hostSession(null);
+    if ("error" in hosted) return unreachable();
+
+    const attackerIp = "198.51.100.10";
+    const legitIp = "198.51.100.20";
+
+    const statuses: number[] = [];
+    let firstThrottledRetryAfter: string | null = null;
+    for (let i = 1; i <= MAX_STUDENTS; i++) {
+      const id = `inert_student_${String(i).padStart(3, "0")}`;
+      const res = await joinPost(
+        makeJoinRequest(attackerIp, hosted.code, id, `Inert ${i}`),
+      );
+      statuses.push(res.status);
+      if (res.status === 429 && firstThrottledRetryAfter === null) {
+        firstThrottledRetryAfter = res.headers.get("retry-after");
+      }
+    }
+
+    const okCount = statuses.filter((s) => s === 200).length;
+    const throttledCount = statuses.filter((s) => s === 429).length;
+    expect(okCount).toBe(5);
+    expect(throttledCount).toBe(MAX_STUDENTS - 5);
+    expect(Number(firstThrottledRetryAfter)).toBeGreaterThanOrEqual(1);
+
+    // A second client IP can still join cleanly with HTTP 200.
+    const legitRes = await joinPost(
+      makeJoinRequest(legitIp, hosted.code, "legit_student_001", "Ada"),
+    );
+    expect(legitRes.status).toBe(200);
+
+    // An existing student from the throttled IP can still rejoin (reload).
+    const rejoinRes = await joinPost(
+      makeJoinRequest(
+        attackerIp,
+        hosted.code,
+        "inert_student_001",
+        "Inert 1 Reloaded",
+      ),
+    );
+    expect(rejoinRes.status).toBe(200);
+
+    const session = await loadSession(hosted.code);
+    if (!session) return unreachable();
+    expect(Object.keys(session.students).length).toBe(6);
+    expect(session.students["inert_student_001"]?.name).toBe(
+      "Inert 1 Reloaded",
+    );
+    expect(session.students["legit_student_001"]?.name).toBe("Ada");
+  });
+
+  it("respects HANDLAB_JOIN_RATE_LIMIT_MAX for school NAT environments", async () => {
+    process.env.HANDLAB_JOIN_RATE_LIMIT_MAX = "2";
+    const hosted = await hostSession(null);
+    if ("error" in hosted) return unreachable();
+
+    const ip = "198.51.100.30";
+    expect(
+      (await joinPost(makeJoinRequest(ip, hosted.code, "student_nat_001", "A")))
+        .status,
+    ).toBe(200);
+    expect(
+      (await joinPost(makeJoinRequest(ip, hosted.code, "student_nat_002", "B")))
+        .status,
+    ).toBe(200);
+    const third = await joinPost(
+      makeJoinRequest(ip, hosted.code, "student_nat_003", "C"),
+    );
+    expect(third.status).toBe(429);
+    expect(Number(third.headers.get("retry-after"))).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe("sliding-window rate limiter helper", () => {
+  it("expires hits after the window and bounds tracked keys", () => {
+    const limiter = createSlidingWindowRateLimiter({
+      windowMs: 1000,
+      maxRequests: 2,
+      maxKeys: 2,
+    });
+
+    expect(limiter.check("k1", 100)).toEqual({ allowed: true });
+    expect(limiter.check("k1", 200)).toEqual({ allowed: true });
+    expect(limiter.check("k1", 300)).toEqual({
+      allowed: false,
+      retryAfterSec: 1,
+    });
+    // After the first hit expires at t=1100, a new request is allowed.
+    expect(limiter.check("k1", 1101)).toEqual({ allowed: true });
+
+    // Adding more keys than maxKeys evicts the oldest key without throwing.
+    expect(limiter.check("k2", 1200)).toEqual({ allowed: true });
+    expect(limiter.check("k3", 1200)).toEqual({ allowed: true });
+  });
+
+  it("ignores forwarded headers when HANDLAB_TRUST_PROXY is disabled", () => {
+    const req = new Request("http://127.0.0.1:3000/api/class/join", {
+      headers: { "x-forwarded-for": "198.51.100.99, 10.0.0.1" },
+    });
+    expect(getClientIp(req)).toBe("198.51.100.99");
+
+    process.env.HANDLAB_TRUST_PROXY = "false";
+    expect(getClientIp(req)).toBe("local");
   });
 });

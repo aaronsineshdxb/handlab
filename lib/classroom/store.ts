@@ -15,6 +15,7 @@ import {
 } from "node:crypto";
 import { join } from "node:path";
 import { CODE_ALPHABET, CODE_LENGTH } from "./constants";
+import type { RateLimitResult } from "./rateLimit";
 import type { Lesson } from "../lessons/types";
 import {
   MAX_CLASS_NAME_LENGTH,
@@ -473,12 +474,19 @@ export type JoinResult =
       lesson: Lesson | null;
       student: ClassStudent;
     }
-  | { ok: false; status: number; error: string };
+  | { ok: false; status: number; error: string; retryAfterSec?: number };
+
+export interface JoinSessionOptions {
+  /** Checked inside the per-class lock before allocating a slot for a brand-new
+   *  studentId; existing students refreshing their session bypass it. */
+  checkNewStudentLimit?: () => RateLimitResult;
+}
 
 export async function joinSession(
   code: unknown,
   studentId: unknown,
   name: unknown,
+  options?: JoinSessionOptions,
 ): Promise<JoinResult> {
   if (!isValidCode(code)) {
     return {
@@ -512,6 +520,17 @@ export async function joinSession(
     const existing = Object.hasOwn(session.students, studentId)
       ? session.students[studentId]
       : undefined;
+    if (!existing && options?.checkNewStudentLimit) {
+      const rate = options.checkNewStudentLimit();
+      if (!rate.allowed) {
+        return {
+          ok: false,
+          status: 429,
+          error: "too many join requests — try again shortly",
+          retryAfterSec: rate.retryAfterSec,
+        };
+      }
+    }
     if (!existing && Object.keys(session.students).length >= MAX_STUDENTS) {
       return { ok: false, status: 409, error: "this class is full" };
     }
