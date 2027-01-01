@@ -13,14 +13,22 @@ import {
   HandLabEngine,
   SHAPES,
   initialUiState,
+  type CamStage,
   type ClipAxis,
   type HudNodes,
+  type LabAsyncError,
   type LabEngine,
   type SceneObjectSummary,
   type ShapeName,
   type StudioMaterial,
   type UiState,
 } from "../lib/engine";
+import {
+  mapCameraError,
+  mapDepthError,
+  mapWebGLError,
+} from "../lib/errorMessages";
+import StatusBanner from "./bits/StatusBanner";
 import SceneController from "./SceneController";
 import SolidMath, { mathIdFor, type StudioState } from "./SolidMath";
 import { prefetchHandAssets } from "../lib/handAssets";
@@ -136,6 +144,29 @@ function isNarrowViewport(): boolean {
   return typeof window !== "undefined" && window.innerWidth <= 900;
 }
 
+function camStageMessage(stage: CamStage): string {
+  switch (stage) {
+    case "loading-model":
+      return "Camera ready — loading hand-tracking model (~19.5 MB)…";
+    case "starting-video":
+      return "Starting webcam preview…";
+    case "requesting-camera":
+    default:
+      return "Requesting camera access & downloading hand-tracking model (~19.5 MB)…";
+  }
+}
+
+function depthStatusLabel(
+  enabled: boolean,
+  status: UiState["depth"]["status"],
+): string {
+  if (!enabled) return "Off";
+  if (status === "loading") return "Loading…";
+  if (status === "live") return "Live";
+  if (status === "error") return "Fallback";
+  return "On";
+}
+
 function UnifiedLab() {
   const { announce } = useStatusAnnouncer();
   const announceRef = useRef(announce);
@@ -163,6 +194,11 @@ function UnifiedLab() {
   const [previewOpen, setPreviewOpen] = useState(false);
   const [is2D, setIs2D] = useState(false);
   const [fatal, setFatal] = useState<string | null>(null);
+  const [asyncError, setAsyncError] = useState<{
+    source: "camera" | "depth";
+    message: string;
+    recovery?: string;
+  } | null>(null);
   const [engineRev, setEngineRev] = useState(0);
   const camLoadingAtRef = useRef(0);
   // ---- lessons: seed data, active lesson/step, persisted progress ----
@@ -280,11 +316,29 @@ function UnifiedLab() {
       hud,
       emit: setUi,
       onCamLive: () => {
+        setAsyncError((prev) => (prev?.source === "camera" ? null : prev));
         if (isNarrowViewport()) {
           setDrawer(null);
           setMathOpen(false);
         }
         setPreviewOpen(true);
+      },
+      onError: (err: LabAsyncError) => {
+        if (err.source === "camera") {
+          const mapped = mapCameraError(err.error, err.context);
+          setAsyncError({
+            source: "camera",
+            message: mapped.message,
+            recovery: mapped.recovery,
+          });
+        } else {
+          const mapped = mapDepthError(err.error);
+          setAsyncError({
+            source: "depth",
+            message: mapped.message,
+            recovery: mapped.recovery,
+          });
+        }
       },
       // A fatal engine (lost WebGL context) is replaced by the fatal view:
       // stop its loops and listeners now rather than at unmount.
@@ -881,14 +935,22 @@ function UnifiedLab() {
     engineRef.current?.resetCameraView();
   }, []);
 
+  const toggleDepthAi = useCallback(() => {
+    const next = !ui.depth.enabled;
+    setAsyncError((prev) => (prev?.source === "depth" ? null : prev));
+    engineRef.current?.setDepthEnabled?.(next);
+  }, [ui.depth.enabled]);
+
   if (fatal) {
+    const mapped = mapWebGLError(fatal);
     return (
       <PageShell mainClassName="vr-fatal">
         <div role="alert">
           <h1>
             hand<span>lab</span>
           </h1>
-          <p>{fatal}</p>
+          <p>{mapped.message}</p>
+          {mapped.recovery && <p>{mapped.recovery}</p>}
           <p>
             <button
               type="button"
@@ -943,6 +1005,7 @@ function UnifiedLab() {
                       return;
                     engineRef.current?.cancelWebcamLoad();
                   } else {
+                    setAsyncError(null);
                     camLoadingAtRef.current = performance.now();
                     void engineRef.current?.enableWebcam();
                   }
@@ -981,6 +1044,24 @@ function UnifiedLab() {
                 </b>{" "}
                 placed
               </span>
+              {!is2D && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <button
+                    type="button"
+                    className={
+                      "sc-depth-btn" + (ui.depth.enabled ? " is-on" : "")
+                    }
+                    aria-pressed={ui.depth.enabled}
+                    disabled={engineRev === 0}
+                    title="Toggle Depth Anything V2 monocular depth estimation"
+                    onClick={toggleDepthAi}
+                  >
+                    Depth AI:{" "}
+                    {depthStatusLabel(ui.depth.enabled, ui.depth.status)}
+                  </button>
+                </>
+              )}
               {is2D && (
                 <>
                   <span aria-hidden="true">·</span>
@@ -998,6 +1079,58 @@ function UnifiedLab() {
               )}
             </div>
           </div>
+
+          {ui.cam === "loading" ? (
+            <div className="sc-banner-wrap">
+              <StatusBanner
+                id="sc-async-banner"
+                tone="loading"
+                message={camStageMessage(ui.camStage)}
+                detail="Mouse and keyboard stay active while tracking loads."
+                secondaryAction={{
+                  label: "Cancel",
+                  onClick: () => engineRef.current?.cancelWebcamLoad(),
+                }}
+              />
+            </div>
+          ) : asyncError ? (
+            <div className="sc-banner-wrap">
+              <StatusBanner
+                id="sc-async-banner"
+                tone="error"
+                message={asyncError.message}
+                detail={asyncError.recovery}
+                action={{
+                  label: "Retry",
+                  onClick: () => {
+                    const src = asyncError.source;
+                    setAsyncError(null);
+                    if (src === "depth") {
+                      engineRef.current?.setDepthEnabled?.(true);
+                    } else {
+                      camLoadingAtRef.current = performance.now();
+                      void engineRef.current?.enableWebcam();
+                    }
+                  },
+                }}
+                onDismiss={() => setAsyncError(null)}
+                dismissLabel="Dismiss error banner"
+              />
+            </div>
+          ) : !is2D && ui.cam === "live" && ui.depth.status === "loading" ? (
+            <div className="sc-banner-wrap">
+              <StatusBanner
+                id="sc-async-banner"
+                tone="loading"
+                message="Loading Depth AI model…"
+                detail="Palm-size depth is active until weights finish loading."
+                secondaryAction={{
+                  label: "Turn off Depth AI",
+                  onClick: () => engineRef.current?.setDepthEnabled?.(false),
+                }}
+              />
+            </div>
+          ) : null}
         </div>
       }
     >
@@ -1132,6 +1265,32 @@ function UnifiedLab() {
               <h3 className="solid-math__h">Display</h3>
               <ThemeToggle />
               <AccentSection headingLevel={3} />
+              {!is2D && (
+                <>
+                  <h3 className="solid-math__h">Depth AI</h3>
+                  <div className="sc-chips">
+                    <button
+                      type="button"
+                      className={"sc-chip" + (ui.depth.enabled ? " on" : "")}
+                      aria-pressed={ui.depth.enabled}
+                      onClick={toggleDepthAi}
+                    >
+                      Depth AI: {ui.depth.enabled ? "On" : "Off"}
+                    </button>
+                  </div>
+                  <p className="sc-note">
+                    {!ui.depth.enabled
+                      ? "Depth AI is off — using palm-size depth estimation."
+                      : ui.depth.status === "loading"
+                        ? "Loading Depth Anything V2 weights (~27–50 MB)…"
+                        : ui.depth.status === "live"
+                          ? "Depth AI is live and fused with palm-size depth."
+                          : ui.depth.status === "error"
+                            ? "Depth AI fell back to palm-size depth."
+                            : "Starts automatically when hand tracking goes live."}
+                  </p>
+                </>
+              )}
               <h3 className="solid-math__h">Keyboard</h3>
               <div className="sc-chips">
                 <button

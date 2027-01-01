@@ -12,6 +12,14 @@ import {
 import type { ClassState } from "../../lib/classroom/types";
 import { useStatusAnnouncer } from "../../components/LiveAnnouncer";
 import PageShell from "../../components/bits/PageShell";
+import StatusBanner from "../../components/bits/StatusBanner";
+import { mapClassroomError } from "../../lib/classroom/errorMessages";
+
+type BannerError = {
+  message: string;
+  recovery?: string;
+  fatal?: boolean;
+};
 
 /**
  * Teacher desk: host a class (picking the lesson students receive on join),
@@ -68,8 +76,10 @@ function RelativeTime({ ts }: { ts: number }) {
 export default function TeacherPage() {
   const [hosting, setHosting] = useState<Hosting | null>(() => readHosting());
   const [state, setState] = useState<ClassState | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [bannerError, setBannerError] = useState<BannerError | null>(null);
+  const [busyAction, setBusyAction] = useState<"host" | "close" | null>(null);
+  const [pollStopped, setPollStopped] = useState(false);
+  const busy = busyAction !== null;
   const [lessonChoice, setLessonChoice] = useState<string>(
     LESSON_META[0]?.id ?? "",
   );
@@ -83,8 +93,23 @@ export default function TeacherPage() {
   const prevAssignedRef = useRef<string | null>(null);
   const prevEndedRef = useRef(false);
   const etagRef = useRef<string | null>(null);
-  const errorRef = useRef<string | null>(null);
-  errorRef.current = error;
+  const errorRef = useRef<BannerError | null>(null);
+  errorRef.current = bannerError;
+
+  const resetDesk = useCallback((): void => {
+    // Unbinding must work with site data blocked too.
+    try {
+      localStorage.removeItem(HOSTING_KEY);
+    } catch {
+      /* nothing persisted to remove */
+    }
+    etagRef.current = null;
+    setHosting(null);
+    setState(null);
+    setEnded(false);
+    setPollStopped(false);
+    setBannerError(null);
+  }, []);
 
   const code = hosting?.code ?? "";
   // "localhost" resolves to each student's own device: a teacher who opened
@@ -104,46 +129,66 @@ export default function TeacherPage() {
 
   // Roster poll while a class is live.
   useEffect(() => {
-    if (!hosting || ended) return;
+    if (!hosting || ended || pollStopped) return;
     let cancelled = false;
     etagRef.current = null;
+    let timer: ReturnType<typeof setInterval> | null = null;
     const poll = (): void => {
       fetchClassState(hosting.code, hosting.token, etagRef.current)
         .then((res) => {
           if (cancelled) return;
           if (res.etag) etagRef.current = res.etag;
-          // A poll that succeeds again clears an earlier failure: one Wi-Fi
-          // blip used to leave its error on screen for the rest of the class.
-          if (errorRef.current !== null) setError(null);
+          // A poll that succeeds again clears an earlier transient failure.
+          if (errorRef.current !== null) setBannerError(null);
           if (!res.modified) return;
           setState(res.state);
           if (res.state.closed) setEnded(true);
         })
         .catch((err: unknown) => {
           if (cancelled) return;
-          setError(
-            err instanceof Error ? err.message : "roster refresh failed",
-          );
+          const mapped = mapClassroomError(err);
+          if (mapped.stopPolling) {
+            cancelled = true;
+            if (timer !== null) {
+              clearInterval(timer);
+              timer = null;
+            }
+            setPollStopped(true);
+            setBannerError({
+              message: mapped.message,
+              recovery: mapped.recovery,
+              fatal: true,
+            });
+            return;
+          }
+          setBannerError({
+            message: mapped.message,
+            recovery: mapped.recovery,
+            fatal: false,
+          });
         });
     };
     poll();
-    const timer = setInterval(poll, 3000);
+    timer = setInterval(poll, 3000);
     return () => {
       cancelled = true;
-      clearInterval(timer);
+      if (timer !== null) clearInterval(timer);
     };
-  }, [hosting, ended]);
+  }, [hosting, ended, pollStopped]);
 
   const host = useCallback(async (): Promise<void> => {
     const trimmedSecret = hostSecret.trim();
     if (!trimmedSecret) {
-      setError(
-        "Enter the host passcode from the server terminal or HANDLAB_HOST_SECRET.",
-      );
+      setBannerError({
+        message: "Host passcode is required.",
+        recovery:
+          "Enter the passcode from the server terminal or HANDLAB_HOST_SECRET.",
+      });
       return;
     }
-    setBusy(true);
-    setError(null);
+    setBusyAction("host");
+    setBannerError(null);
+    setPollStopped(false);
     try {
       let lesson: Lesson | null = importedLesson;
       if (!lesson) {
@@ -159,22 +204,32 @@ export default function TeacherPage() {
       setHosting(res);
       setJoinUrl(window.location.origin);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "could not host");
+      const mapped = mapClassroomError(err);
+      setBannerError({
+        message: mapped.message,
+        recovery: mapped.recovery,
+      });
     } finally {
-      setBusy(false);
+      setBusyAction(null);
     }
   }, [hostSecret, importedLesson, lessonChoice]);
 
   const close = useCallback(async (): Promise<void> => {
     if (!hosting) return;
-    setBusy(true);
+    setBusyAction("close");
     try {
       await closeClass(hosting.code, hosting.token);
       setEnded(true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "could not close class");
+      const mapped = mapClassroomError(err);
+      setBannerError({
+        message: mapped.message,
+        recovery: mapped.recovery,
+        fatal: mapped.stopPolling,
+      });
+      if (mapped.stopPolling) setPollStopped(true);
     } finally {
-      setBusy(false);
+      setBusyAction(null);
     }
   }, [hosting]);
 
@@ -183,22 +238,28 @@ export default function TeacherPage() {
     try {
       parsed = JSON.parse(await f.text());
     } catch {
-      setError("not valid JSON");
+      setBannerError({
+        message: "That file isn't valid JSON.",
+        recovery: "Export a lesson JSON file from the lab and try again.",
+      });
       return;
     }
     try {
       const { sanitizeLesson } = await import("../../lib/lessons/validation");
       const sanitized = sanitizeLesson(parsed);
       if (!sanitized) {
-        setError("lesson JSON failed validation");
+        setBannerError({
+          message: "Lesson JSON failed validation.",
+          recovery: "Check that the file matches the HandLab lesson format.",
+        });
         return;
       }
       setImportedLesson(sanitized);
-      setError(null);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "could not validate lesson",
-      );
+      setBannerError(null);
+    } catch {
+      setBannerError({
+        message: "Could not validate the selected lesson file.",
+      });
     }
   };
 
@@ -226,8 +287,11 @@ export default function TeacherPage() {
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 5000);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "could not export CSV");
+    } catch {
+      setBannerError({
+        message: "Could not export the roster CSV.",
+        recovery: "Try exporting again once the roster finishes loading.",
+      });
     }
   };
 
@@ -255,6 +319,21 @@ export default function TeacherPage() {
     }
     prevEndedRef.current = ended;
   }, [announce, ended]);
+
+  const errorBanner = bannerError ? (
+    <StatusBanner
+      tone="error"
+      className="teacher-banner"
+      message={bannerError.message}
+      detail={bannerError.recovery}
+      action={
+        bannerError.fatal
+          ? { label: "Start a new class", onClick: resetDesk }
+          : undefined
+      }
+      onDismiss={bannerError.fatal ? undefined : () => setBannerError(null)}
+    />
+  ) : null;
 
   return (
     <PageShell
@@ -354,15 +433,12 @@ export default function TeacherPage() {
               type="submit"
               className="btn teacher-host-btn"
               disabled={busy}
+              aria-busy={busyAction === "host"}
             >
-              Host a class
+              {busyAction === "host" ? "Hosting class…" : "Host a class"}
             </button>
           </form>
-          {error && (
-            <p className="teacher-error" role="alert">
-              {error}
-            </p>
-          )}
+          {errorBanner}
         </section>
       )}
 
@@ -420,27 +496,37 @@ export default function TeacherPage() {
                 </tr>
               </thead>
               <tbody>
-                {(state?.students ?? []).map((st) => {
-                  const p =
-                    state?.lesson && Object.hasOwn(st.progress, state.lesson.id)
-                      ? st.progress[state.lesson.id]
-                      : undefined;
-                  return (
-                    <tr key={st.id}>
-                      <th scope="row">{st.name}</th>
-                      <td>{p ? p.stepIdx + 1 : "—"}</td>
-                      <td>{p ? `${Math.round(p.score * 100)}%` : "—"}</td>
-                      <td>{p?.hintsUsed ?? 0}</td>
-                      <td>
-                        <RelativeTime ts={st.updatedAt} />
-                      </td>
-                    </tr>
-                  );
-                })}
-                {state && state.students.length === 0 && (
+                {state === null ? (
+                  <tr aria-busy={!pollStopped}>
+                    <td colSpan={5} className="teacher-table__status">
+                      {pollStopped
+                        ? "Session unavailable — start a new class below."
+                        : "Loading student roster…"}
+                    </td>
+                  </tr>
+                ) : state.students.length === 0 ? (
                   <tr>
                     <td colSpan={5}>No students yet — share the code.</td>
                   </tr>
+                ) : (
+                  state.students.map((st) => {
+                    const p =
+                      state.lesson &&
+                      Object.hasOwn(st.progress, state.lesson.id)
+                        ? st.progress[state.lesson.id]
+                        : undefined;
+                    return (
+                      <tr key={st.id}>
+                        <th scope="row">{st.name}</th>
+                        <td>{p ? p.stepIdx + 1 : "—"}</td>
+                        <td>{p ? `${Math.round(p.score * 100)}%` : "—"}</td>
+                        <td>{p?.hintsUsed ?? 0}</td>
+                        <td>
+                          <RelativeTime ts={st.updatedAt} />
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -455,40 +541,22 @@ export default function TeacherPage() {
             >
               Export CSV
             </button>
-            {!ended && (
+            {!ended && !pollStopped && (
               <button
                 type="button"
                 className="btn ghost"
                 disabled={busy}
+                aria-busy={busyAction === "close"}
                 onClick={() => void close()}
               >
-                Close class
+                {busyAction === "close" ? "Closing class…" : "Close class"}
               </button>
             )}
-            <button
-              type="button"
-              className="btn ghost"
-              onClick={() => {
-                // Unbinding must work with site data blocked too.
-                try {
-                  localStorage.removeItem(HOSTING_KEY);
-                } catch {
-                  /* nothing persisted to remove */
-                }
-                etagRef.current = null;
-                setHosting(null);
-                setState(null);
-                setEnded(false);
-              }}
-            >
-              {ended ? "Start another" : "Unbind this desk"}
+            <button type="button" className="btn ghost" onClick={resetDesk}>
+              {ended || pollStopped ? "Start a new class" : "Unbind this desk"}
             </button>
           </div>
-          {error && (
-            <p className="teacher-error" role="alert">
-              {error}
-            </p>
-          )}
+          {errorBanner}
         </section>
       )}
     </PageShell>

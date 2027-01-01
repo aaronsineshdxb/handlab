@@ -2,13 +2,15 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import type { NormalizedLandmark } from "@mediapipe/tasks-vision";
 import { DEPTH_RANGE, fuseDepth } from "./depth/fusion";
-import { DepthAnythingV2Provider } from "./depth/monocular";
+import { DepthAnythingV2Provider, type DepthStatus } from "./depth/monocular";
 import { PalmDepthProvider } from "./depth/palm";
 import { perf } from "./perf/recorder";
 import type { TrackerFactory } from "./handTracker";
 import {
   HandCameraPipeline,
   unpackLandmarks,
+  type CamErrorContext,
+  type CamStage,
   type CamState,
 } from "./handPipeline";
 import { HandSkeletonRenderer } from "./handSkeleton";
@@ -91,7 +93,17 @@ export type ShapeName =
   | "hexPrism"
   | "triPrism";
 
-export type { CamState };
+export type { CamErrorContext, CamStage, CamState, DepthStatus };
+
+export interface DepthUiState {
+  enabled: boolean;
+  status: DepthStatus;
+  detail?: string;
+}
+
+export type LabAsyncError =
+  | { source: "camera"; error: unknown; context: CamErrorContext }
+  | { source: "depth"; error: unknown };
 
 export type StudioMaterial = "standard" | "clay" | "flat";
 export type ClipAxis = "x" | "y" | "z" | null;
@@ -130,6 +142,7 @@ export interface LabEngine extends SceneControlApi {
   clearGhost?: () => void;
   enableWebcam: () => Promise<void> | void;
   cancelWebcamLoad: () => void;
+  setDepthEnabled?: (on: boolean) => void;
   setCameraDistance?: (d: number) => void;
   placeCenter: () => void;
   placeCurrentShape: () => void;
@@ -144,6 +157,8 @@ export interface UiState {
   spin: boolean;
   grid: boolean;
   cam: CamState;
+  camStage: CamStage;
+  depth: DepthUiState;
 }
 
 export const initialUiState: UiState = {
@@ -154,6 +169,8 @@ export const initialUiState: UiState = {
   spin: false,
   grid: true,
   cam: "idle",
+  camStage: "idle",
+  depth: { enabled: true, status: "off" },
 };
 
 export const SHAPES: ShapeName[] = [
@@ -239,6 +256,7 @@ export interface EngineOpts {
   onMath?: (m: Measurement[]) => void;
   onCamLive?: () => void;
   onFatal?: (msg: string) => void;
+  onError?: (err: LabAsyncError) => void;
   /** Fired whenever the set of objects or the line geometry changes, so
    *  lesson checks can re-evaluate against the live scene. */
   onScene?: () => void;
@@ -892,6 +910,13 @@ export class HandLabEngine {
       fpsSuffix: " fps",
       setHudText: (id, text) => this.setText(id, text),
       emitCam: (state) => this.emitCam(state),
+      onCamStage: (stage) => {
+        this._camStage = stage;
+        this.emit();
+      },
+      onCamError: (error, context) => {
+        this.opts.onError?.({ source: "camera", error, context });
+      },
       toast: (msg) => this.toast(msg),
       onHands: (hands, handednesses) => this.processHands(hands, handednesses),
       onHandLost: () => this.handLost(),
@@ -910,8 +935,8 @@ export class HandLabEngine {
         document.addEventListener("visibilitychange", this.onVisibility);
         this.mono.setPaused(document.hidden);
         this.opts.onCamLive?.();
-        // Start Depth AI once the camera is live.
-        if (!this.disposed && this.pipeline.isLive) {
+        // Start Depth AI once the camera is live (when enabled).
+        if (!this.disposed && this.pipeline.isLive && this._depthEnabled) {
           this.attachDepthListener();
           void this.mono.start(this.opts.video);
         }
@@ -922,6 +947,9 @@ export class HandLabEngine {
           this.onVisibility = null;
         }
         this.mono.stop();
+        this._depthStatus = "off";
+        this._depthDetail = "";
+        this.emit();
       },
     });
 
@@ -945,14 +973,42 @@ export class HandLabEngine {
   /* ---------- Depth Anything V2 (monocular depth) ---------- */
 
   private depthListenerAttached = false;
+  private _depthEnabled = true;
+  private _depthStatus: DepthStatus = "off";
+  private _depthDetail = "";
+
+  setDepthEnabled(on: boolean): void {
+    this._depthEnabled = on;
+    if (!on) {
+      this.mono.stop();
+      this._depthStatus = "off";
+      this._depthDetail = "";
+      this.emit();
+      return;
+    }
+    if (!this.disposed && this.pipeline?.isLive) {
+      this.attachDepthListener();
+      void this.mono.start(this.opts.video);
+    }
+    this.emit();
+  }
 
   private attachDepthListener(): void {
     if (this.depthListenerAttached) return;
     this.depthListenerAttached = true;
     this.mono.setStatusListener((s, detail) => {
       if (this.disposed) return;
+      this._depthStatus = s;
+      this._depthDetail = detail ?? "";
+      this.emit();
       if (s === "live") this.toast("depth AI live — push hand in/out");
-      else if (s === "error") this.toast("depth AI failed: " + detail);
+      else if (s === "error") {
+        if (this.opts?.onError) {
+          this.opts.onError({ source: "depth", error: detail });
+        } else {
+          this.toast("depth AI failed: " + detail);
+        }
+      }
     });
   }
 
@@ -1581,6 +1637,12 @@ export class HandLabEngine {
       spin: this.controls.autoRotate,
       grid: this.chrome.gridVisible,
       cam: this.camState(),
+      camStage: this._camStage,
+      depth: {
+        enabled: this._depthEnabled,
+        status: this._depthStatus,
+        ...(this._depthDetail ? { detail: this._depthDetail } : {}),
+      },
     });
   }
 
@@ -1588,6 +1650,7 @@ export class HandLabEngine {
     return this._cam;
   }
   private _cam: CamState = "idle";
+  private _camStage: CamStage = "idle";
   private emitCam(s: CamState): void {
     this._cam = s;
     this.emit();
