@@ -27,25 +27,34 @@ function DomainSwitcher({ active }: { active?: SubjectDomain }) {
         ? "chemistry"
         : "geometry");
 
+  const showDomains = DOMAINS.length > 1;
+
   return (
-    <nav className="domain-switch" aria-label="Subject domain">
-      {DOMAINS.map(({ id, href, code, label }) => {
-        const current = resolved === id;
-        return (
-          <Link
-            key={id}
-            href={href}
-            className={"domain-btn" + (current ? " active" : "")}
-            aria-current={current ? "page" : undefined}
-          >
-            <span>
-              <span>{code}</span> {label}
-            </span>
-          </Link>
-        );
-      })}
+    <nav
+      className="domain-switch"
+      aria-label={showDomains ? "Subject domain" : "Workspace navigation"}
+    >
+      {showDomains &&
+        DOMAINS.map(({ id, href, code, label }) => {
+          const current = resolved === id;
+          return (
+            <Link
+              key={id}
+              href={href}
+              className={"domain-btn" + (current ? " active" : "")}
+              aria-current={current ? "page" : undefined}
+            >
+              <span>
+                <span>{code}</span> {label}
+              </span>
+            </Link>
+          );
+        })}
       <Link href="/vr" className="domain-btn ghost">
         <span>VR</span> Immersive
+      </Link>
+      <Link href="/teacher" className="domain-btn ghost">
+        Teacher desk
       </Link>
     </nav>
   );

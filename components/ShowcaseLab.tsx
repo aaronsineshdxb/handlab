@@ -57,6 +57,7 @@ import {
   SettingsIcon,
   ShapeGlyph,
   ShapesIcon,
+  UndoIcon,
   UploadIcon,
 } from "./icons";
 import { useStatusAnnouncer } from "./LiveAnnouncer";
@@ -92,8 +93,8 @@ type DrawerId =
 type LabMode = "learn" | "studio";
 
 const MODE_OPTIONS: readonly { id: LabMode; label: string }[] = [
-  { id: "learn", label: "Simple · Learn" },
-  { id: "studio", label: "Complex · Studio" },
+  { id: "learn", label: "Basic" },
+  { id: "studio", label: "Studio" },
 ];
 
 const DEFAULT_STUDIO: StudioState = {
@@ -368,24 +369,28 @@ function UnifiedLab() {
   }, []);
 
   // Sync lifted Studio inspection state to both WebGL and Rust/WASM 3D engines.
-  // Split per field so dragging the slice slider only calls setClip while
-  // unrelated setters stay idle, and engineRev still pushes all values to new
-  // engine instances after initialization or fallback switching.
-  useEffect(() => {
-    engineRef.current?.setWireframe?.(studioState.wireframe);
-  }, [studioState.wireframe, engineRev]);
+  // Apply DEFAULT_STUDIO while Basic mode is active while preserving studioState
+  // in memory so returning to Studio restores every inspection setting.
+  const effectiveStudio = studio ? studioState : DEFAULT_STUDIO;
 
   useEffect(() => {
-    engineRef.current?.setMaterialMode?.(studioState.matMode);
-  }, [studioState.matMode, engineRev]);
+    engineRef.current?.setWireframe?.(effectiveStudio.wireframe);
+  }, [effectiveStudio.wireframe, engineRev]);
 
   useEffect(() => {
-    engineRef.current?.setDetail?.(studioState.detail);
-  }, [studioState.detail, engineRev]);
+    engineRef.current?.setMaterialMode?.(effectiveStudio.matMode);
+  }, [effectiveStudio.matMode, engineRev]);
 
   useEffect(() => {
-    engineRef.current?.setClip?.(studioState.clipAxis, studioState.clipPos);
-  }, [studioState.clipAxis, studioState.clipPos, engineRev]);
+    engineRef.current?.setDetail?.(effectiveStudio.detail);
+  }, [effectiveStudio.detail, engineRev]);
+
+  useEffect(() => {
+    engineRef.current?.setClip?.(
+      effectiveStudio.clipAxis,
+      effectiveStudio.clipPos,
+    );
+  }, [effectiveStudio.clipAxis, effectiveStudio.clipPos, engineRev]);
 
   // Sync single-key shortcut preference with persisted storage and active engine.
   useEffect(() => {
@@ -590,8 +595,12 @@ function UnifiedLab() {
       const fromInsideDrawer =
         !!activeDrawerEl && activeDrawerEl.contains(document.activeElement);
       closeDrawer(fromInsideDrawer);
-      if (!isStudio) {
-        setStudioState(DEFAULT_STUDIO);
+      if (isStudio) {
+        setMathAutoFocus(false);
+        setMathOpen(true);
+        if (isNarrowViewport()) {
+          setPreviewOpen(false);
+        }
       }
     },
     [closeDrawer],
@@ -773,7 +782,7 @@ function UnifiedLab() {
             <div className="sc-mode-slot">
               <SegmentedControl
                 className="sc-mode seg"
-                label="Learning mode"
+                label="Workbench mode"
                 value={studio ? "studio" : "learn"}
                 onChange={setMode}
                 options={MODE_OPTIONS}
@@ -880,461 +889,472 @@ function UnifiedLab() {
       <div id="cursor2d" ref={cursor2dRef}></div>
 
       <div className="sc-hud-body">
-        <AnimatePresence mode="wait">
-          {drawer === "shapes" && (
-            <DrawerPanel
-              key="drawer-shapes"
-              id="sc-drawer-shapes"
-              className={drawerClass}
-              ariaLabel="Shape library"
-              title={studio ? "Full library" : "Foundations"}
-              onClose={() => closeDrawer(true)}
-              motionProps={drawerMotion}
+        <div className="sc-left-hud">
+          <div
+            className="sc-canvas-actions"
+            role="toolbar"
+            aria-label="Canvas actions"
+          >
+            <button
+              type="button"
+              className="sc-canvas-btn"
+              title="Undo"
+              onClick={() => engineRef.current?.undo()}
             >
-              <div className="sc-shape-grid">
-                {shapes.map((id) => (
-                  <button
-                    key={id}
-                    type="button"
-                    className={"sc-shape" + (ui.shape === id ? " on" : "")}
-                    aria-pressed={ui.shape === id}
-                    onClick={() => selectShape(id)}
-                  >
-                    <b className="sc-shape__title">
-                      <ShapeGlyph shape={id} size={16} />
-                      <span>{SHAPE_LABELS[id]}</span>
-                    </b>
-                  </button>
-                ))}
-              </div>
-              <h3 className="solid-math__h">Color</h3>
-              <ColorWell
-                color={ui.color}
-                onChange={(c) => engineRef.current?.setColor(c)}
-              />
-              <h3 className="solid-math__h">View</h3>
-              <div className="sc-chips">
-                <button
-                  type="button"
-                  className={"sc-chip" + (ui.spin ? " on" : "")}
-                  aria-pressed={ui.spin}
-                  onClick={() => engineRef.current?.toggleSpin()}
-                >
-                  <RotateCwIcon size={13} />
-                  <span>Spin</span>
-                </button>
-                <button
-                  type="button"
-                  className={"sc-chip" + (ui.grid ? " on" : "")}
-                  aria-pressed={ui.grid}
-                  onClick={() => engineRef.current?.toggleGrid()}
-                >
-                  <GridIcon size={13} />
-                  <span>Grid</span>
-                </button>
-                <button
-                  type="button"
-                  className="sc-chip"
-                  onClick={() => engineRef.current?.recenter()}
-                >
-                  <CrosshairIcon size={13} />
-                  <span>Recenter</span>
-                </button>
-              </div>
-            </DrawerPanel>
-          )}
-
-          {drawer === "controls" && (
-            <DrawerPanel
-              key="drawer-controls"
-              id="sc-drawer-controls"
-              className={drawerClass}
-              ariaLabel="Scene controller"
-              title="Scene controller"
-              onClose={() => closeDrawer(true)}
-              motionProps={drawerMotion}
+              <UndoIcon size={15} />
+              <span>Undo</span>
+            </button>
+            <button
+              type="button"
+              className={"sc-canvas-btn" + (ui.spin ? " on" : "")}
+              aria-pressed={ui.spin}
+              title="Spin"
+              onClick={() => engineRef.current?.toggleSpin()}
             >
-              <SceneController
-                variant="showcase"
-                objects={sceneObjects}
-                lineMode={ui.lineMode}
-                shapeLabel={shapeLabel}
-                onSelectObject={handleSelectObject}
-                onCycleSelection={handleCycleSelection}
-                onNudge={handleNudge}
-                onDeleteSelected={handleDeleteSelected}
-                onPlaceShape={handlePlaceShape}
-                onDropLinePoint={handleDropLinePoint}
-                onFinishLine={handleFinishLine}
-                onOrbit={handleOrbit}
-                onZoom={handleZoom}
-                onResetView={handleResetView}
-              />
-            </DrawerPanel>
-          )}
-
-          {drawer === "settings" && (
-            <DrawerPanel
-              key="drawer-settings"
-              id="sc-drawer-settings"
-              className={drawerClass}
-              ariaLabel="Settings and scene"
-              title="Settings & scene"
-              onClose={() => closeDrawer(true)}
-              motionProps={drawerMotion}
+              <RotateCwIcon size={15} />
+              <span>Spin</span>
+            </button>
+            <button
+              type="button"
+              className={"sc-canvas-btn" + (ui.grid ? " on" : "")}
+              aria-pressed={ui.grid}
+              title="Grid"
+              onClick={() => engineRef.current?.toggleGrid()}
             >
-              <h3 className="solid-math__h">Display</h3>
-              <ThemeToggle />
-              <AccentSection headingLevel={3} />
-              <h3 className="solid-math__h">Keyboard</h3>
-              <div className="sc-chips">
-                <button
-                  type="button"
-                  className={"sc-chip" + (shortcutsOn ? " on" : "")}
-                  aria-pressed={shortcutsOn}
-                  onClick={toggleShortcuts}
-                >
-                  Single-key shortcuts: {shortcutsOn ? "On" : "Off"}
-                </button>
-              </div>
-              <p className="sc-note">
-                {shortcutsOn
-                  ? "Single-key shortcuts (1–9, Shift+1–5, L, P, R, [, ], W/A/S/D, +/-, 0) work when the canvas has focus."
-                  : "Single-key shortcuts are off. Use the toolbar, drawers, or navigation keys instead."}
-              </p>
-              <h3 className="solid-math__h">Scene</h3>
-              <div className="sc-chips">
-                <button
-                  type="button"
-                  className="sc-chip"
-                  onClick={() => engineRef.current?.saveToStorage()}
-                >
-                  <SaveIcon size={13} />
-                  <span>Save</span>
-                </button>
-                <button
-                  type="button"
-                  className="sc-chip"
-                  onClick={() => engineRef.current?.loadFromStorage()}
-                >
-                  <FolderOpenIcon size={13} />
-                  <span>Load</span>
-                </button>
-                <button
-                  type="button"
-                  className="sc-chip"
-                  onClick={onExportFile}
-                >
-                  <DownloadIcon size={13} />
-                  <span>Export JSON</span>
-                </button>
-                <button
-                  type="button"
-                  className="sc-chip"
-                  onClick={() => fileRef.current?.click()}
-                >
-                  <UploadIcon size={13} />
-                  <span>Import JSON</span>
-                </button>
-              </div>
-              <input
-                ref={fileRef}
-                type="file"
-                accept="application/json,.json"
-                hidden
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) void onImportFile(f);
-                  e.target.value = "";
-                }}
-              />
-              <h3 className="solid-math__h">Ghost overlay</h3>
-              <div className="sc-chips">
-                <button
-                  type="button"
-                  className="sc-chip"
-                  onClick={() => ghostFileRef.current?.click()}
-                >
-                  Import ghost
-                </button>
-                <button
-                  type="button"
-                  className="sc-chip"
-                  onClick={onGhostClear}
-                >
-                  Clear ghost
-                </button>
-              </div>
-              <p className="sc-note">
-                Load a target scene as a translucent ghost to match — ghosts
-                ignore checks, picking, and exports.
-              </p>
-              <input
-                ref={ghostFileRef}
-                type="file"
-                accept="application/json,.json"
-                hidden
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) void onGhostImport(f);
-                  e.target.value = "";
-                }}
-              />
-            </DrawerPanel>
-          )}
-
-          {drawer === "line" && (
-            <DrawerPanel
-              key="drawer-line"
-              id="sc-drawer-line"
-              className={drawerClass}
-              ariaLabel="Lines and measure tools"
-              title={<>Measure · lines {shortcutsOn && <kbd>L</kbd>}</>}
-              onClose={() => closeDrawer(true)}
-              motionProps={drawerMotion}
+              <GridIcon size={15} />
+              <span>Grid</span>
+            </button>
+            <button
+              type="button"
+              className="sc-canvas-btn"
+              title="Recenter"
+              onClick={() => engineRef.current?.recenter()}
             >
-              <div className="sc-chips">
-                <button
-                  type="button"
-                  className={"sc-chip" + (ui.lineMode ? " on" : "")}
-                  aria-pressed={ui.lineMode}
-                  onClick={() => engineRef.current?.setLineMode(!ui.lineMode)}
-                >
-                  Line: {ui.lineMode ? "On" : "Off"}
-                </button>
-                <button
-                  type="button"
-                  className={"sc-chip" + (ui.snapOn ? " on" : "")}
-                  aria-pressed={ui.snapOn}
-                  onClick={() => engineRef.current?.toggleSnap()}
-                >
-                  Snap
-                </button>
-              </div>
-              <div className="sc-chips">
-                <button
-                  type="button"
-                  className="sc-chip"
-                  onClick={() => engineRef.current?.undo()}
-                >
-                  Undo
-                </button>
-                <button
-                  type="button"
-                  className="sc-chip"
-                  onClick={() => engineRef.current?.clearLines()}
-                >
-                  Clear lines
-                </button>
-                <button
-                  type="button"
-                  className="sc-chip"
-                  onClick={() => engineRef.current?.clearAll()}
-                >
-                  Clear solids
-                </button>
-              </div>
-              <div className="sc-chips">
-                <button
-                  type="button"
-                  className={"sc-chip" + (angleSumChip ? " on" : "")}
-                  aria-pressed={angleSumChip}
-                  onClick={() => {
-                    const on = !angleSumChip;
-                    setAngleSumChip(on);
-                    engineRef.current?.setChainMathMode?.("angleSum", on);
-                  }}
-                >
-                  Σ angles
-                </button>
-                <button
-                  type="button"
-                  className={"sc-chip" + (pythagChip ? " on" : "")}
-                  aria-pressed={pythagChip}
-                  onClick={() => {
-                    const on = !pythagChip;
-                    setPythagChip(on);
-                    engineRef.current?.setChainMathMode?.("pythag", on);
-                  }}
-                >
-                  a²+b²=c²
-                </button>
-              </div>
-              <div className="sc-chips">
-                <button
-                  type="button"
-                  className={"sc-chip" + (rulerChip ? " on" : "")}
-                  aria-pressed={rulerChip}
-                  onClick={() => {
-                    const on = !!engineRef.current?.toggleRuler();
-                    setRulerChip(on);
-                    if (on) engineRef.current?.setRulerSpanCm(spanCm);
-                  }}
-                >
-                  Ruler
-                </button>
-              </div>
-              <label className="sc-slider">
-                <span className="sc-slider__head">
-                  <span>Hand span</span>
-                  <b>{spanCm.toFixed(0)} cm</b>
-                </span>
-                <input
-                  type="range"
-                  min={10}
-                  max={30}
-                  step={1}
-                  value={spanCm}
-                  style={sliderTrackStyle(spanCm, 10, 30)}
-                  onChange={(e) => {
-                    const cm = Number(e.target.value);
-                    setSpanCm(cm);
-                    if (rulerChip) engineRef.current?.setRulerSpanCm(cm);
-                  }}
-                  aria-label="My hand span in centimeters"
+              <CrosshairIcon size={15} />
+              <span>Recenter</span>
+            </button>
+          </div>
+          <AnimatePresence mode="wait">
+            {drawer === "shapes" && (
+              <DrawerPanel
+                key="drawer-shapes"
+                id="sc-drawer-shapes"
+                className={drawerClass}
+                ariaLabel="Shape library"
+                title={studio ? "Full library" : "Foundations"}
+                onClose={() => closeDrawer(true)}
+                motionProps={drawerMotion}
+              >
+                <div className="sc-shape-grid">
+                  {shapes.map((id) => (
+                    <button
+                      key={id}
+                      type="button"
+                      className={"sc-shape" + (ui.shape === id ? " on" : "")}
+                      aria-pressed={ui.shape === id}
+                      onClick={() => selectShape(id)}
+                    >
+                      <b className="sc-shape__title">
+                        <ShapeGlyph shape={id} size={16} />
+                        <span>{SHAPE_LABELS[id]}</span>
+                      </b>
+                    </button>
+                  ))}
+                </div>
+                <h3 className="solid-math__h">Color</h3>
+                <ColorWell
+                  color={ui.color}
+                  onChange={(c) => engineRef.current?.setColor(c)}
                 />
-              </label>
-              <p className="sc-note">
-                Ruler: pinch both hands to measure the distance between pinch
-                points. Set your real span above, then pinch that span to
-                calibrate readouts in ≈ cm.
-              </p>
-              <div className="sc-chips">
-                <button
-                  ref={linePlaceShapeRef}
-                  type="button"
-                  className="sc-chip"
-                  title={
-                    shortcutsOn
-                      ? "Place the current shape without leaving line mode (P when canvas is focused / Shift+click)"
-                      : "Place the current shape without leaving line mode (Shift+click)"
-                  }
-                  onClick={() => engineRef.current?.placeCurrentShape()}
-                >
-                  <span>Place {shapeLabel}</span>
-                  {shortcutsOn && <kbd>P</kbd>}
-                </button>
-                {ui.lineMode && (
-                  <>
-                    <button
-                      type="button"
-                      className="sc-chip on"
-                      onClick={() => engineRef.current?.dropLinePointAtCursor()}
-                    >
-                      <span>Drop line point</span>
-                      <kbd>Space</kbd>
-                    </button>
-                    <button
-                      type="button"
-                      className="sc-chip"
-                      onClick={() => {
-                        requestFocus(linePlaceShapeRef);
-                        engineRef.current?.finishLine();
-                      }}
-                    >
-                      <span>Finish</span>
-                      <kbd>Enter</kbd>
-                    </button>
-                  </>
-                )}
-              </div>
-              <p className="sc-note">
-                Tap points, press <kbd>Space</kbd> on the canvas, or click Drop
-                line point to measure — lengths, angles, and area update live.
-                Finish with <kbd>Enter</kbd>. Solids stay creatable in line mode
-                via Place
+              </DrawerPanel>
+            )}
+
+            {drawer === "controls" && (
+              <DrawerPanel
+                key="drawer-controls"
+                id="sc-drawer-controls"
+                className={drawerClass}
+                ariaLabel="Scene controller"
+                title="Scene controller"
+                onClose={() => closeDrawer(true)}
+                motionProps={drawerMotion}
+              >
+                <SceneController
+                  variant="showcase"
+                  objects={sceneObjects}
+                  lineMode={ui.lineMode}
+                  shapeLabel={shapeLabel}
+                  onSelectObject={handleSelectObject}
+                  onCycleSelection={handleCycleSelection}
+                  onNudge={handleNudge}
+                  onDeleteSelected={handleDeleteSelected}
+                  onPlaceShape={handlePlaceShape}
+                  onDropLinePoint={handleDropLinePoint}
+                  onFinishLine={handleFinishLine}
+                  onOrbit={handleOrbit}
+                  onZoom={handleZoom}
+                  onResetView={handleResetView}
+                />
+              </DrawerPanel>
+            )}
+
+            {drawer === "settings" && (
+              <DrawerPanel
+                key="drawer-settings"
+                id="sc-drawer-settings"
+                className={drawerClass}
+                ariaLabel="Settings and scene"
+                title="Settings & scene"
+                onClose={() => closeDrawer(true)}
+                motionProps={drawerMotion}
+              >
+                <h3 className="solid-math__h">Display</h3>
+                <ThemeToggle />
+                <AccentSection headingLevel={3} />
+                <h3 className="solid-math__h">Keyboard</h3>
+                <div className="sc-chips">
+                  <button
+                    type="button"
+                    className={"sc-chip" + (shortcutsOn ? " on" : "")}
+                    aria-pressed={shortcutsOn}
+                    onClick={toggleShortcuts}
+                  >
+                    Single-key shortcuts: {shortcutsOn ? "On" : "Off"}
+                  </button>
+                </div>
+                <p className="sc-note">
+                  {shortcutsOn
+                    ? "Single-key shortcuts (1–9, Shift+1–5, L, P, R, [, ], W/A/S/D, +/-, 0) work when the canvas has focus."
+                    : "Single-key shortcuts are off. Use the toolbar, drawers, or navigation keys instead."}
+                </p>
+                <h3 className="solid-math__h">Scene</h3>
+                <div className="sc-chips">
+                  <button
+                    type="button"
+                    className="sc-chip"
+                    onClick={() => engineRef.current?.saveToStorage()}
+                  >
+                    <SaveIcon size={13} />
+                    <span>Save</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="sc-chip"
+                    onClick={() => engineRef.current?.loadFromStorage()}
+                  >
+                    <FolderOpenIcon size={13} />
+                    <span>Load</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="sc-chip"
+                    onClick={onExportFile}
+                  >
+                    <DownloadIcon size={13} />
+                    <span>Export JSON</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="sc-chip"
+                    onClick={() => fileRef.current?.click()}
+                  >
+                    <UploadIcon size={13} />
+                    <span>Import JSON</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="sc-chip"
+                    onClick={() => engineRef.current?.clearAll()}
+                  >
+                    <span>Clear solids</span>
+                  </button>
+                </div>
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept="application/json,.json"
+                  hidden
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void onImportFile(f);
+                    e.target.value = "";
+                  }}
+                />
+                <h3 className="solid-math__h">Ghost overlay</h3>
+                <div className="sc-chips">
+                  <button
+                    type="button"
+                    className="sc-chip"
+                    onClick={() => ghostFileRef.current?.click()}
+                  >
+                    Import ghost
+                  </button>
+                  <button
+                    type="button"
+                    className="sc-chip"
+                    onClick={onGhostClear}
+                  >
+                    Clear ghost
+                  </button>
+                </div>
+                <p className="sc-note">
+                  Load a target scene as a translucent ghost to match — ghosts
+                  ignore checks, picking, and exports.
+                </p>
+                <input
+                  ref={ghostFileRef}
+                  type="file"
+                  accept="application/json,.json"
+                  hidden
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void onGhostImport(f);
+                    e.target.value = "";
+                  }}
+                />
+              </DrawerPanel>
+            )}
+
+            {drawer === "line" && (
+              <DrawerPanel
+                key="drawer-line"
+                id="sc-drawer-line"
+                className={drawerClass}
+                ariaLabel="Measure and line tools"
+                title={<>Measure · lines {shortcutsOn && <kbd>L</kbd>}</>}
+                onClose={() => closeDrawer(true)}
+                motionProps={drawerMotion}
+              >
+                <div className="sc-chips">
+                  <button
+                    type="button"
+                    className={"sc-chip" + (ui.lineMode ? " on" : "")}
+                    aria-pressed={ui.lineMode}
+                    onClick={() => engineRef.current?.setLineMode(!ui.lineMode)}
+                  >
+                    Line: {ui.lineMode ? "On" : "Off"}
+                  </button>
+                  <button
+                    type="button"
+                    className={"sc-chip" + (ui.snapOn ? " on" : "")}
+                    aria-pressed={ui.snapOn}
+                    onClick={() => engineRef.current?.toggleSnap()}
+                  >
+                    Snap
+                  </button>
+                  <button
+                    type="button"
+                    className="sc-chip"
+                    onClick={() => engineRef.current?.clearLines()}
+                  >
+                    Clear lines
+                  </button>
+                </div>
+                <div className="sc-chips">
+                  <button
+                    type="button"
+                    className={"sc-chip" + (angleSumChip ? " on" : "")}
+                    aria-pressed={angleSumChip}
+                    onClick={() => {
+                      const on = !angleSumChip;
+                      setAngleSumChip(on);
+                      engineRef.current?.setChainMathMode?.("angleSum", on);
+                    }}
+                  >
+                    Σ angles
+                  </button>
+                  <button
+                    type="button"
+                    className={"sc-chip" + (pythagChip ? " on" : "")}
+                    aria-pressed={pythagChip}
+                    onClick={() => {
+                      const on = !pythagChip;
+                      setPythagChip(on);
+                      engineRef.current?.setChainMathMode?.("pythag", on);
+                    }}
+                  >
+                    a²+b²=c²
+                  </button>
+                </div>
+                <div className="sc-chips">
+                  <button
+                    type="button"
+                    className={"sc-chip" + (rulerChip ? " on" : "")}
+                    aria-pressed={rulerChip}
+                    onClick={() => {
+                      const on = !!engineRef.current?.toggleRuler();
+                      setRulerChip(on);
+                      if (on) engineRef.current?.setRulerSpanCm(spanCm);
+                    }}
+                  >
+                    Ruler
+                  </button>
+                </div>
+                <label className="sc-slider">
+                  <span className="sc-slider__head">
+                    <span>Hand span</span>
+                    <b>{spanCm.toFixed(0)} cm</b>
+                  </span>
+                  <input
+                    type="range"
+                    min={10}
+                    max={30}
+                    step={1}
+                    value={spanCm}
+                    style={sliderTrackStyle(spanCm, 10, 30)}
+                    onChange={(e) => {
+                      const cm = Number(e.target.value);
+                      setSpanCm(cm);
+                      if (rulerChip) engineRef.current?.setRulerSpanCm(cm);
+                    }}
+                    aria-label="My hand span in centimeters"
+                  />
+                </label>
+                <p className="sc-note">
+                  Ruler: pinch both hands to measure the distance between pinch
+                  points. Set your real span above, then pinch that span to
+                  calibrate readouts in ≈ cm.
+                </p>
+                <div className="sc-chips">
+                  <button
+                    ref={linePlaceShapeRef}
+                    type="button"
+                    className="sc-chip"
+                    title={
+                      shortcutsOn
+                        ? "Place the current shape without leaving line mode (P when canvas is focused / Shift+click)"
+                        : "Place the current shape without leaving line mode (Shift+click)"
+                    }
+                    onClick={() => engineRef.current?.placeCurrentShape()}
+                  >
+                    <span>Place {shapeLabel}</span>
+                    {shortcutsOn && <kbd>P</kbd>}
+                  </button>
+                  {ui.lineMode && (
+                    <>
+                      <button
+                        type="button"
+                        className="sc-chip on"
+                        onClick={() =>
+                          engineRef.current?.dropLinePointAtCursor()
+                        }
+                      >
+                        <span>Drop line point</span>
+                        <kbd>Space</kbd>
+                      </button>
+                      <button
+                        type="button"
+                        className="sc-chip"
+                        onClick={() => {
+                          requestFocus(linePlaceShapeRef);
+                          engineRef.current?.finishLine();
+                        }}
+                      >
+                        <span>Finish</span>
+                        <kbd>Enter</kbd>
+                      </button>
+                    </>
+                  )}
+                </div>
+                <p className="sc-note">
+                  Tap points, press <kbd>Space</kbd> on the canvas, or click
+                  Drop line point to measure — lengths, angles, and area update
+                  live. Finish with <kbd>Enter</kbd>. Solids stay creatable in
+                  line mode via Place
+                  {shortcutsOn ? (
+                    <>
+                      {" "}
+                      / <kbd>P</kbd> (with canvas focus)
+                    </>
+                  ) : null}
+                  {" / Shift+click. "}
+                  {shortcutsOn
+                    ? "Single-key shortcuts require canvas focus and can be turned off in Settings."
+                    : "Single-key shortcuts are off in Settings."}
+                </p>
+              </DrawerPanel>
+            )}
+
+            {drawer === "help" && (
+              <DrawerPanel
+                key="drawer-help"
+                id="sc-drawer-help"
+                className={drawerClass}
+                ariaLabel="Gesture and keyboard map"
+                title="Controls & shortcuts"
+                onClose={() => closeDrawer(true)}
+                motionProps={drawerMotion}
+              >
+                <p className="sc-note">
+                  <kbd>Tab</kbd> focus canvas · <kbd>Space</kbd> place solid /
+                  drop line point
+                </p>
+                <p className="sc-note">
+                  {shortcutsOn && (
+                    <>
+                      <kbd>[</kbd> <kbd>]</kbd> select solid ·{" "}
+                    </>
+                  )}
+                  <kbd>Arrows</kbd> / <kbd>PgUp</kbd> <kbd>PgDn</kbd> move X/Y/Z
+                  (<kbd>Shift</kbd> fine)
+                </p>
                 {shortcutsOn ? (
                   <>
-                    {" "}
-                    / <kbd>P</kbd> (with canvas focus)
+                    <p className="sc-note">
+                      <kbd>Del</kbd> delete selected · <kbd>W</kbd>
+                      <kbd>A</kbd>
+                      <kbd>S</kbd>
+                      <kbd>D</kbd> orbit · <kbd>+</kbd> <kbd>-</kbd> zoom ·{" "}
+                      <kbd>0</kbd> reset view
+                    </p>
+                    <p className="sc-note">
+                      <kbd>L</kbd> line mode · <kbd>Enter</kbd> finish line ·{" "}
+                      <kbd>P</kbd> place shape · <kbd>R</kbd> recenter
+                    </p>
                   </>
-                ) : null}
-                {" / Shift+click. "}
-                {shortcutsOn
-                  ? "Single-key shortcuts require canvas focus and can be turned off in Scene (Settings & scene)."
-                  : "Single-key shortcuts are off in Scene (Settings & scene)."}
-              </p>
-            </DrawerPanel>
-          )}
-
-          {drawer === "help" && (
-            <DrawerPanel
-              key="drawer-help"
-              id="sc-drawer-help"
-              className={drawerClass}
-              ariaLabel="Gesture and keyboard map"
-              title="Controls & shortcuts"
-              onClose={() => closeDrawer(true)}
-              motionProps={drawerMotion}
-            >
-              <p className="sc-note">
-                <kbd>Tab</kbd> focus canvas · <kbd>Space</kbd> place solid /
-                drop line point
-              </p>
-              <p className="sc-note">
-                {shortcutsOn && (
-                  <>
-                    <kbd>[</kbd> <kbd>]</kbd> select solid ·{" "}
-                  </>
+                ) : (
+                  <p className="sc-note">
+                    <kbd>Del</kbd> delete selected · <kbd>Enter</kbd> finish
+                    line
+                  </p>
                 )}
-                <kbd>Arrows</kbd> / <kbd>PgUp</kbd> <kbd>PgDn</kbd> move X/Y/Z (
-                <kbd>Shift</kbd> fine)
-              </p>
-              {shortcutsOn ? (
-                <>
-                  <p className="sc-note">
-                    <kbd>Del</kbd> delete selected · <kbd>W</kbd>
-                    <kbd>A</kbd>
-                    <kbd>S</kbd>
-                    <kbd>D</kbd> orbit · <kbd>+</kbd> <kbd>-</kbd> zoom ·{" "}
-                    <kbd>0</kbd> reset view
-                  </p>
-                  <p className="sc-note">
-                    <kbd>L</kbd> line mode · <kbd>Enter</kbd> finish line ·{" "}
-                    <kbd>P</kbd> place shape · <kbd>R</kbd> recenter
-                  </p>
-                </>
-              ) : (
                 <p className="sc-note">
-                  <kbd>Del</kbd> delete selected · <kbd>Enter</kbd> finish line
+                  {shortcutsOn
+                    ? "Single-key shortcuts (1–9, Shift+1–5, L, P, R, [, ], W/A/S/D, +/-, 0) work when the canvas has focus and can be turned off in Settings."
+                    : "Single-key shortcuts are turned off in Settings."}
                 </p>
-              )}
-              <p className="sc-note">
-                {shortcutsOn
-                  ? "Single-key shortcuts (1–9, Shift+1–5, L, P, R, [, ], W/A/S/D, +/-, 0) work when the canvas has focus and can be turned off in Scene (Settings & scene)."
-                  : "Single-key shortcuts are turned off in Scene (Settings & scene)."}
-              </p>
-              <p className="sc-note">
-                No dragging? Open the <b>Control</b> drawer for single-pointer
-                object, nudge, line, and camera buttons.
-              </p>
-              <p className="sc-note">
-                Webcam: <kbd>pinch tap</kbd> place / select · <kbd>hold</kbd>{" "}
-                grab + drag · <kbd>fist 0.6s</kbd> delete hovered.
-              </p>
-            </DrawerPanel>
-          )}
+                <p className="sc-note">
+                  No dragging? Open the <b>Control</b> drawer for single-pointer
+                  object, nudge, line, and camera buttons.
+                </p>
+                <p className="sc-note">
+                  Webcam: <kbd>pinch tap</kbd> place / select · <kbd>hold</kbd>{" "}
+                  grab + drag · <kbd>fist 0.6s</kbd> delete hovered.
+                </p>
+              </DrawerPanel>
+            )}
 
-          {drawer === "lessons" && (
-            <DrawerPanel
-              key="drawer-lessons"
-              id="sc-drawer-lessons"
-              className={`${drawerClass} sc-lessons`}
-              ariaLabel="Guided lessons"
-              title="Lessons"
-              onClose={() => closeDrawer(true)}
-              motionProps={drawerMotion}
-            >
-              <div ref={setLessonsSlot} className="sc-lessons__slot">
-                {!lessonsReady && (
-                  <p className="sc-note" role="status">
-                    Loading lessons…
-                  </p>
-                )}
-              </div>
-            </DrawerPanel>
-          )}
-        </AnimatePresence>
+            {drawer === "lessons" && (
+              <DrawerPanel
+                key="drawer-lessons"
+                id="sc-drawer-lessons"
+                className={`${drawerClass} sc-lessons`}
+                ariaLabel="Guided lessons"
+                title="Lessons"
+                onClose={() => closeDrawer(true)}
+                motionProps={drawerMotion}
+              >
+                <div ref={setLessonsSlot} className="sc-lessons__slot">
+                  {!lessonsReady && (
+                    <p className="sc-note" role="status">
+                      Loading lessons…
+                    </p>
+                  )}
+                </div>
+              </DrawerPanel>
+            )}
+          </AnimatePresence>
+        </div>
 
         {lessonsActivated && (
           <LessonsDrawerFeature
@@ -1511,14 +1531,14 @@ function UnifiedLab() {
             className={"sc-fab" + (drawer === "line" ? " active" : "")}
             aria-expanded={drawer === "line"}
             aria-controls={drawer === "line" ? "sc-drawer-line" : undefined}
-            aria-label="Lines and measure tools"
-            title="Line + measure tools"
+            aria-label="Measure and line tools"
+            title="Measure & line tools"
             onClick={() => toggleDrawer("line")}
           >
             <span>
               <LineToolIcon size={18} />
             </span>
-            <i>lines</i>
+            <i>measure</i>
           </button>
           <button
             ref={(el) => {
@@ -1577,14 +1597,14 @@ function UnifiedLab() {
             aria-controls={
               drawer === "lessons" ? "sc-drawer-lessons" : undefined
             }
-            aria-label="Learn lessons"
+            aria-label="Lessons"
             title="Guided lessons"
             onClick={() => toggleDrawer("lessons")}
           >
             <span>
               <LessonsIcon size={18} />
             </span>
-            <i>learn</i>
+            <i>lessons</i>
           </button>
           <button
             ref={(el) => {
@@ -1596,14 +1616,14 @@ function UnifiedLab() {
             aria-controls={
               drawer === "settings" ? "sc-drawer-settings" : undefined
             }
-            aria-label="Scene and settings"
+            aria-label="Settings and scene"
             title="Settings & scene"
             onClick={() => toggleDrawer("settings")}
           >
             <span>
               <SettingsIcon size={18} />
             </span>
-            <i>scene</i>
+            <i>settings</i>
           </button>
           <button
             ref={(el) => {

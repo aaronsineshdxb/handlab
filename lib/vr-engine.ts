@@ -48,19 +48,12 @@ import {
   zoomThreeCamera,
 } from "./three/sceneHelpers";
 import {
-  KEYBOARD_FINE_STEP,
-  KEYBOARD_STEP,
-  ORBIT_FINE_STEP,
-  ORBIT_STEP,
-  ZOOM_FINE_STEP,
-  ZOOM_STEP,
   cycleSelectionIndex,
+  dispatchSceneKeyDown,
   formatCoords,
   type SceneControlApi,
   type SceneObjectSummary,
 } from "./sceneControl";
-import { isEditableTarget } from "./labShortcuts";
-import { canFireSingleKeyShortcut } from "./shortcuts";
 
 export type VrShapeName =
   | "cube"
@@ -1351,119 +1344,18 @@ export class VRHandLabEngine implements SceneControlApi {
 
   private handleKeyDown(e: KeyboardEvent): void {
     if (this.presenting) return;
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
-    if (isEditableTarget(e.target)) return;
-
-    const target = e.target as HTMLElement | null;
-    const canvasFocused = document.activeElement === this.opts.canvas;
-
-    if (canvasFocused) {
-      const step = e.shiftKey ? KEYBOARD_FINE_STEP : KEYBOARD_STEP;
-      switch (e.key) {
-        case "ArrowLeft":
-          e.preventDefault();
-          this.nudgeSelectedOrCursor(-step, 0, 0);
-          return;
-        case "ArrowRight":
-          e.preventDefault();
-          this.nudgeSelectedOrCursor(step, 0, 0);
-          return;
-        case "ArrowUp":
-          e.preventDefault();
-          this.nudgeSelectedOrCursor(0, step, 0);
-          return;
-        case "ArrowDown":
-          e.preventDefault();
-          this.nudgeSelectedOrCursor(0, -step, 0);
-          return;
-        case "PageUp":
-          e.preventDefault();
-          this.nudgeSelectedOrCursor(0, 0, step);
-          return;
-        case "PageDown":
-          e.preventDefault();
-          this.nudgeSelectedOrCursor(0, 0, -step);
-          return;
-      }
-    }
-
-    if (
-      canFireSingleKeyShortcut(e, this.opts.canvas, this.shortcutsEnabled, true)
-    ) {
-      const orbitStep = e.shiftKey ? ORBIT_FINE_STEP : ORBIT_STEP;
-      const zoomStep = e.shiftKey ? ZOOM_FINE_STEP : ZOOM_STEP;
-      switch (e.key) {
-        case "w":
-        case "W":
-          e.preventDefault();
-          this.orbitCameraBy(0, -orbitStep);
-          return;
-        case "s":
-        case "S":
-          e.preventDefault();
-          this.orbitCameraBy(0, orbitStep);
-          return;
-        case "a":
-        case "A":
-          e.preventDefault();
-          this.orbitCameraBy(orbitStep, 0);
-          return;
-        case "d":
-        case "D":
-          e.preventDefault();
-          this.orbitCameraBy(-orbitStep, 0);
-          return;
-        case "+":
-        case "=":
-          e.preventDefault();
-          this.zoomCameraBy(-zoomStep);
-          return;
-        case "-":
-        case "_":
-          e.preventDefault();
-          this.zoomCameraBy(zoomStep);
-          return;
-      }
-    }
-
-    if (e.repeat) return;
-
-    if (canvasFocused && (e.key === " " || e.code === "Space")) {
-      e.preventDefault();
-      if (this.lineMode) this.dropLinePointAtCursor();
-      else this.placeCurrentShape();
-      return;
-    }
-
-    if (canFireSingleKeyShortcut(e, this.opts.canvas, this.shortcutsEnabled)) {
-      if (e.key === "[") {
-        e.preventDefault();
-        this.cycleSelection(-1);
-        return;
-      }
-      if (e.key === "]") {
-        e.preventDefault();
-        this.cycleSelection(1);
-        return;
-      }
-      if (e.key === "0") {
-        e.preventDefault();
-        this.resetCameraView();
-        return;
-      }
-    }
-
-    if (e.key === "Escape") {
-      if (this.lineMode) this.finishLine();
-    } else if (e.key === "Enter") {
-      if (target?.closest("button, a, select")) return;
-      if (this.lineMode) this.finishLine();
-    }
-    if (e.key === "Delete" || e.key === "Backspace") {
-      if (this.deleteSelected()) {
-        e.preventDefault();
-      }
-    }
+    dispatchSceneKeyDown(e, this.opts.canvas, this, {
+      lineMode: this.lineMode,
+      shortcutsEnabled: this.shortcutsEnabled,
+      onEscape: () => {
+        if (this.lineMode) this.finishLine();
+      },
+      onEnter: (ev) => {
+        const target = ev.target as HTMLElement | null;
+        if (target?.closest?.("button, a, select")) return;
+        if (this.lineMode) this.finishLine();
+      },
+    });
   }
 
   private onCtxLost = (e: Event): void => {
