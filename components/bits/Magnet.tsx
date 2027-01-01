@@ -1,17 +1,12 @@
 "use client";
 
 import { memo, useEffect, useRef, type ReactNode } from "react";
-import {
-  motion,
-  useMotionValue,
-  useReducedMotion,
-  useSpring,
-} from "motion/react";
 import { useFinePointer } from "../../lib/useFinePointer";
+import { useReducedMotion } from "../../lib/useReducedMotion";
 
 /** React Bits Magnet pattern, tokenized. Pulls the child toward the cursor
- *  with a spring, releases on leave. Plain passthrough on touch /
- *  reduced-motion so the affordance never depends on the effect. */
+ *  with a CSS transform transition, releases on leave. Plain passthrough on
+ *  touch / reduced-motion so the affordance never depends on the effect. */
 function Magnet({
   children,
   strength = 0.3,
@@ -27,10 +22,6 @@ function Magnet({
   const rafRef = useRef(0);
   const fine = useFinePointer();
   const reduce = useReducedMotion();
-  const x = useMotionValue(0);
-  const y = useMotionValue(0);
-  const sx = useSpring(x, { stiffness: 180, damping: 22 });
-  const sy = useSpring(y, { stiffness: 180, damping: 22 });
 
   const coordsRef = useRef({ x: 0, y: 0 });
 
@@ -49,10 +40,10 @@ function Magnet({
     );
 
   return (
-    <motion.div
+    <div
       ref={ref}
       className={className}
-      style={{ x: sx, y: sy, ...style }}
+      style={style}
       onMouseMove={(e) => {
         coordsRef.current = { x: e.clientX, y: e.clientY };
         if (rafRef.current) return;
@@ -63,8 +54,9 @@ function Magnet({
           const el = ref.current;
           if (!el) return;
           const r = el.getBoundingClientRect();
-          x.set((coordsRef.current.x - (r.left + r.width / 2)) * strength);
-          y.set((coordsRef.current.y - (r.top + r.height / 2)) * strength);
+          const dx = (coordsRef.current.x - (r.left + r.width / 2)) * strength;
+          const dy = (coordsRef.current.y - (r.top + r.height / 2)) * strength;
+          el.style.transform = `translate3d(${dx.toFixed(2)}px, ${dy.toFixed(2)}px, 0)`;
         });
       }}
       onMouseLeave={() => {
@@ -72,12 +64,12 @@ function Magnet({
           cancelAnimationFrame(rafRef.current);
           rafRef.current = 0;
         }
-        x.set(0);
-        y.set(0);
+        const el = ref.current;
+        if (el) el.style.transform = "translate3d(0, 0, 0)";
       }}
     >
       {children}
-    </motion.div>
+    </div>
   );
 }
 
