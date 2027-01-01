@@ -56,6 +56,7 @@ import {
   SettingsIcon,
   ShapeGlyph,
   ShapesIcon,
+  UndoIcon,
   UploadIcon,
 } from "./icons";
 import { CODE_LENGTH } from "../lib/classroom/constants";
@@ -92,8 +93,8 @@ type DrawerId =
 type LabMode = "learn" | "studio";
 
 const MODE_OPTIONS: readonly { id: LabMode; label: string }[] = [
-  { id: "learn", label: "Simple · Learn" },
-  { id: "studio", label: "Complex · Studio" },
+  { id: "learn", label: "Basic" },
+  { id: "studio", label: "Studio" },
 ];
 
 const DEFAULT_STUDIO: StudioState = {
@@ -362,24 +363,28 @@ function UnifiedLab() {
   }, []);
 
   // Sync lifted Studio inspection state to both WebGL and Rust/WASM 3D engines.
-  // Split per field so dragging the slice slider only calls setClip while
-  // unrelated setters stay idle, and engineRev still pushes all values to new
-  // engine instances after initialization or fallback switching.
-  useEffect(() => {
-    engineRef.current?.setWireframe?.(studioState.wireframe);
-  }, [studioState.wireframe, engineRev]);
+  // Apply DEFAULT_STUDIO while Basic mode is active while preserving studioState
+  // in memory so returning to Studio restores every inspection setting.
+  const effectiveStudio = studio ? studioState : DEFAULT_STUDIO;
 
   useEffect(() => {
-    engineRef.current?.setMaterialMode?.(studioState.matMode);
-  }, [studioState.matMode, engineRev]);
+    engineRef.current?.setWireframe?.(effectiveStudio.wireframe);
+  }, [effectiveStudio.wireframe, engineRev]);
 
   useEffect(() => {
-    engineRef.current?.setDetail?.(studioState.detail);
-  }, [studioState.detail, engineRev]);
+    engineRef.current?.setMaterialMode?.(effectiveStudio.matMode);
+  }, [effectiveStudio.matMode, engineRev]);
 
   useEffect(() => {
-    engineRef.current?.setClip?.(studioState.clipAxis, studioState.clipPos);
-  }, [studioState.clipAxis, studioState.clipPos, engineRev]);
+    engineRef.current?.setDetail?.(effectiveStudio.detail);
+  }, [effectiveStudio.detail, engineRev]);
+
+  useEffect(() => {
+    engineRef.current?.setClip?.(
+      effectiveStudio.clipAxis,
+      effectiveStudio.clipPos,
+    );
+  }, [effectiveStudio.clipAxis, effectiveStudio.clipPos, engineRev]);
 
   // Sync single-key shortcut preference with persisted storage and active engine.
   useEffect(() => {
@@ -539,8 +544,12 @@ function UnifiedLab() {
       const fromInsideDrawer =
         !!activeDrawerEl && activeDrawerEl.contains(document.activeElement);
       closeDrawer(fromInsideDrawer);
-      if (!isStudio) {
-        setStudioState(DEFAULT_STUDIO);
+      if (isStudio) {
+        setMathAutoFocus(false);
+        setMathOpen(true);
+        if (isNarrowViewport()) {
+          setPreviewOpen(false);
+        }
       }
     },
     [closeDrawer],
@@ -723,7 +732,7 @@ function UnifiedLab() {
             <div className="sc-mode-slot">
               <SegmentedControl
                 className="sc-mode seg"
-                label="Learning mode"
+                label="Workbench mode"
                 value={studio ? "studio" : "learn"}
                 onChange={setMode}
                 options={MODE_OPTIONS}
@@ -830,6 +839,51 @@ function UnifiedLab() {
       <div id="cursor2d" ref={cursor2dRef}></div>
 
       <div className="sc-hud-body">
+        <div className="sc-left-hud">
+          <div
+            className="sc-canvas-actions"
+            role="toolbar"
+            aria-label="Canvas actions"
+          >
+            <button
+              type="button"
+              className="sc-canvas-btn"
+              title="Undo"
+              onClick={() => engineRef.current?.undo()}
+            >
+              <UndoIcon size={15} />
+              <span>Undo</span>
+            </button>
+            <button
+              type="button"
+              className={"sc-canvas-btn" + (ui.spin ? " on" : "")}
+              aria-pressed={ui.spin}
+              title="Spin"
+              onClick={() => engineRef.current?.toggleSpin()}
+            >
+              <RotateCwIcon size={15} />
+              <span>Spin</span>
+            </button>
+            <button
+              type="button"
+              className={"sc-canvas-btn" + (ui.grid ? " on" : "")}
+              aria-pressed={ui.grid}
+              title="Grid"
+              onClick={() => engineRef.current?.toggleGrid()}
+            >
+              <GridIcon size={15} />
+              <span>Grid</span>
+            </button>
+            <button
+              type="button"
+              className="sc-canvas-btn"
+              title="Recenter"
+              onClick={() => engineRef.current?.recenter()}
+            >
+              <CrosshairIcon size={15} />
+              <span>Recenter</span>
+            </button>
+          </div>
         <AnimatePresence mode="wait">
           {drawer === "shapes" && (
             <DrawerPanel
@@ -862,35 +916,6 @@ function UnifiedLab() {
                 color={ui.color}
                 onChange={(c) => engineRef.current?.setColor(c)}
               />
-              <h3 className="solid-math__h">View</h3>
-              <div className="sc-chips">
-                <button
-                  type="button"
-                  className={"sc-chip" + (ui.spin ? " on" : "")}
-                  aria-pressed={ui.spin}
-                  onClick={() => engineRef.current?.toggleSpin()}
-                >
-                  <RotateCwIcon size={13} />
-                  <span>Spin</span>
-                </button>
-                <button
-                  type="button"
-                  className={"sc-chip" + (ui.grid ? " on" : "")}
-                  aria-pressed={ui.grid}
-                  onClick={() => engineRef.current?.toggleGrid()}
-                >
-                  <GridIcon size={13} />
-                  <span>Grid</span>
-                </button>
-                <button
-                  type="button"
-                  className="sc-chip"
-                  onClick={() => engineRef.current?.recenter()}
-                >
-                  <CrosshairIcon size={13} />
-                  <span>Recenter</span>
-                </button>
-              </div>
             </DrawerPanel>
           )}
 
@@ -986,6 +1011,13 @@ function UnifiedLab() {
                   <UploadIcon size={13} />
                   <span>Import JSON</span>
                 </button>
+                  <button
+                    type="button"
+                    className="sc-chip"
+                    onClick={() => engineRef.current?.clearAll()}
+                  >
+                    <span>Clear solids</span>
+                  </button>
               </div>
               <input
                 ref={fileRef}
@@ -1038,7 +1070,7 @@ function UnifiedLab() {
               key="drawer-line"
               id="sc-drawer-line"
               className={drawerClass}
-              ariaLabel="Lines and measure tools"
+                ariaLabel="Measure and line tools"
               title={<>Measure · lines {shortcutsOn && <kbd>L</kbd>}</>}
               onClose={() => closeDrawer(true)}
               motionProps={drawerMotion}
@@ -1060,28 +1092,12 @@ function UnifiedLab() {
                 >
                   Snap
                 </button>
-              </div>
-              <div className="sc-chips">
-                <button
-                  type="button"
-                  className="sc-chip"
-                  onClick={() => engineRef.current?.undo()}
-                >
-                  Undo
-                </button>
                 <button
                   type="button"
                   className="sc-chip"
                   onClick={() => engineRef.current?.clearLines()}
                 >
                   Clear lines
-                </button>
-                <button
-                  type="button"
-                  className="sc-chip"
-                  onClick={() => engineRef.current?.clearAll()}
-                >
-                  Clear solids
                 </button>
               </div>
               <div className="sc-chips">
@@ -1169,7 +1185,9 @@ function UnifiedLab() {
                     <button
                       type="button"
                       className="sc-chip on"
-                      onClick={() => engineRef.current?.dropLinePointAtCursor()}
+                        onClick={() =>
+                          engineRef.current?.dropLinePointAtCursor()
+                        }
                     >
                       <span>Drop line point</span>
                       <kbd>Space</kbd>
@@ -1189,10 +1207,10 @@ function UnifiedLab() {
                 )}
               </div>
               <p className="sc-note">
-                Tap points, press <kbd>Space</kbd> on the canvas, or click Drop
-                line point to measure — lengths, angles, and area update live.
-                Finish with <kbd>Enter</kbd>. Solids stay creatable in line mode
-                via Place
+                  Tap points, press <kbd>Space</kbd> on the canvas, or click
+                  Drop line point to measure — lengths, angles, and area update
+                  live. Finish with <kbd>Enter</kbd>. Solids stay creatable in
+                  line mode via Place
                 {shortcutsOn ? (
                   <>
                     {" "}
@@ -1201,8 +1219,8 @@ function UnifiedLab() {
                 ) : null}
                 {" / Shift+click. "}
                 {shortcutsOn
-                  ? "Single-key shortcuts require canvas focus and can be turned off in Scene (Settings & scene)."
-                  : "Single-key shortcuts are off in Scene (Settings & scene)."}
+                    ? "Single-key shortcuts require canvas focus and can be turned off in Settings."
+                    : "Single-key shortcuts are off in Settings."}
               </p>
             </DrawerPanel>
           )}
@@ -1227,8 +1245,8 @@ function UnifiedLab() {
                     <kbd>[</kbd> <kbd>]</kbd> select solid ·{" "}
                   </>
                 )}
-                <kbd>Arrows</kbd> / <kbd>PgUp</kbd> <kbd>PgDn</kbd> move X/Y/Z (
-                <kbd>Shift</kbd> fine)
+                  <kbd>Arrows</kbd> / <kbd>PgUp</kbd> <kbd>PgDn</kbd> move X/Y/Z
+                  (<kbd>Shift</kbd> fine)
               </p>
               {shortcutsOn ? (
                 <>
@@ -1246,13 +1264,14 @@ function UnifiedLab() {
                 </>
               ) : (
                 <p className="sc-note">
-                  <kbd>Del</kbd> delete selected · <kbd>Enter</kbd> finish line
+                    <kbd>Del</kbd> delete selected · <kbd>Enter</kbd> finish
+                    line
                 </p>
               )}
               <p className="sc-note">
                 {shortcutsOn
-                  ? "Single-key shortcuts (1–9, Shift+1–5, L, P, R, [, ], W/A/S/D, +/-, 0) work when the canvas has focus and can be turned off in Scene (Settings & scene)."
-                  : "Single-key shortcuts are turned off in Scene (Settings & scene)."}
+                    ? "Single-key shortcuts (1–9, Shift+1–5, L, P, R, [, ], W/A/S/D, +/-, 0) work when the canvas has focus and can be turned off in Settings."
+                    : "Single-key shortcuts are turned off in Settings."}
               </p>
               <p className="sc-note">
                 No dragging? Open the <b>Control</b> drawer for single-pointer
@@ -1289,6 +1308,7 @@ function UnifiedLab() {
             </DrawerPanel>
           )}
         </AnimatePresence>
+        </div>
 
         {lessonsActivated && (
           <LessonsDrawerFeature
@@ -1458,14 +1478,14 @@ function UnifiedLab() {
             className={"sc-fab" + (drawer === "line" ? " active" : "")}
             aria-expanded={drawer === "line"}
             aria-controls={drawer === "line" ? "sc-drawer-line" : undefined}
-            aria-label="Lines and measure tools"
-            title="Line + measure tools"
+            aria-label="Measure and line tools"
+            title="Measure & line tools"
             onClick={() => toggleDrawer("line")}
           >
             <span>
               <LineToolIcon size={18} />
             </span>
-            <i>lines</i>
+            <i>measure</i>
           </button>
           <button
             ref={(el) => {
@@ -1524,14 +1544,14 @@ function UnifiedLab() {
             aria-controls={
               drawer === "lessons" ? "sc-drawer-lessons" : undefined
             }
-            aria-label="Learn lessons"
+            aria-label="Lessons"
             title="Guided lessons"
             onClick={() => toggleDrawer("lessons")}
           >
             <span>
               <LessonsIcon size={18} />
             </span>
-            <i>learn</i>
+            <i>lessons</i>
           </button>
           <button
             ref={(el) => {
@@ -1543,14 +1563,14 @@ function UnifiedLab() {
             aria-controls={
               drawer === "settings" ? "sc-drawer-settings" : undefined
             }
-            aria-label="Scene and settings"
+            aria-label="Settings and scene"
             title="Settings & scene"
             onClick={() => toggleDrawer("settings")}
           >
             <span>
               <SettingsIcon size={18} />
             </span>
-            <i>scene</i>
+            <i>settings</i>
           </button>
           <button
             ref={(el) => {
