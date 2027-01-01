@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import * as THREE from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { VRHandLabEngine, type VrSceneData, type VrUiState } from "./vr-engine";
@@ -59,6 +61,12 @@ vi.mock("three", async () => {
 });
 
 interface EngineInternals {
+  renderer: {
+    xr: {
+      setSession: ReturnType<typeof vi.fn>;
+      setReferenceSpaceType: ReturnType<typeof vi.fn>;
+    };
+  };
   spawnables: THREE.Mesh[];
   geoCache: Partial<Record<string, THREE.BufferGeometry>>;
   chainGroup: THREE.Group;
@@ -68,6 +76,12 @@ interface EngineInternals {
   presenting: boolean;
   controllers: THREE.Group[];
   lasers: THREE.Line[];
+  hands: THREE.Group[];
+  handModelsAttached: boolean;
+  handModelsPromise: Promise<void> | null;
+  loadXRHandModelFactory: () => Promise<{
+    XRHandModelFactory: typeof import("three/addons/webxr/XRHandModelFactory.js").XRHandModelFactory;
+  }>;
   tick: () => void;
   dropLinePoint: (p: THREE.Vector3) => void;
   nearestTo: (p: THREE.Vector3, r?: number) => THREE.Mesh | null;
@@ -138,8 +152,100 @@ describe("VRHandLabEngine performance and correctness", () => {
     expect(ctx.emit).toHaveBeenCalledTimes(1);
     expect(ctx.onCount).toHaveBeenCalledTimes(1);
     expect(ctx.onCount).toHaveBeenCalledWith(500);
-    expect(ctx.emit.mock.calls[0][0].count).toBe(500);
-    expect(ctx.emit.mock.calls[0][0].objects).toHaveLength(500);
+    const emitted = ctx.emit.mock.calls[0][0];
+    expect(emitted.count).toBe(500);
+    expect("objects" in emitted).toBe(false);
+    expect(emitted.sceneVersion).toBe(1);
+    expect(ctx.engine.getSceneObjects()).toHaveLength(500);
+  });
+
+  it("omits getSceneObjects() from emit() during unrelated UI updates and increments sceneVersion on solid, selection, and drag-drop mutations", () => {
+    const ctx = makeEngine();
+    cleanups.push(ctx.cleanup);
+
+    const data: VrSceneData = {
+      version: 1,
+      objects: Array.from({ length: 500 }, (_, i) => ({
+        s: i % 2 === 0 ? "cube" : "sphere",
+        c: "#2563eb",
+        p: [(i % 10) * 0.3 - 1.5, 0.2, Math.floor(i / 50) * 0.3 - 1.5],
+        r: [0, 0, 0],
+        k: [1, 1, 1],
+      })),
+      chains: [],
+    };
+
+    const summarySpy = vi.spyOn(ctx.engine, "getSceneObjects");
+    expect(ctx.engine.importScene(data)).toBe(true);
+    expect(summarySpy).toHaveBeenCalledTimes(0);
+
+    let lastVersion = ctx.emit.mock.calls[0][0].sceneVersion;
+    expect(lastVersion).toBeGreaterThan(0);
+    ctx.emit.mockClear();
+
+    // Unrelated UI updates must not call getSceneObjects() or bump sceneVersion.
+    ctx.engine.setColor("#ef4444");
+    ctx.engine.toggleGrid();
+    ctx.engine.setShape("sphere");
+    ctx.engine.setLineMode(true);
+    ctx.engine.setLineMode(false);
+    ctx.internals.onSessionStart();
+    ctx.internals.onSessionEnd();
+
+    expect(summarySpy).toHaveBeenCalledTimes(0);
+    expect(ctx.emit).toHaveBeenCalledTimes(7);
+    for (const [payload] of ctx.emit.mock.calls) {
+      expect("objects" in payload).toBe(false);
+      expect(payload.sceneVersion).toBe(lastVersion);
+    }
+
+    // Solid and selection mutations bump sceneVersion.
+    const expectVersionBump = () => {
+      const latest = ctx.emit.mock.calls.at(-1)?.[0];
+      expect(latest).toBeDefined();
+      expect(latest!.sceneVersion).toBeGreaterThan(lastVersion);
+      lastVersion = latest!.sceneVersion;
+    };
+
+    ctx.engine.selectObjectByIndex(0);
+    expectVersionBump();
+
+    ctx.engine.nudgeSelectedOrCursor(0.35, 0, 0);
+    expectVersionBump();
+
+    // Dragging a grabbed solid and releasing pointer bumps sceneVersion and emits.
+    const mesh = ctx.internals.spawnables[0];
+    ctx.canvas.dispatchEvent(
+      new MouseEvent("pointerdown", {
+        clientX: 150,
+        clientY: 200,
+        bubbles: true,
+      }),
+    );
+    ctx.internals.grabbed = mesh;
+    ctx.emit.mockClear();
+    ctx.canvas.dispatchEvent(
+      new MouseEvent("pointermove", {
+        clientX: 500,
+        clientY: 200,
+        bubbles: true,
+      }),
+    );
+    window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
+    expect(ctx.emit).toHaveBeenCalledTimes(1);
+    expectVersionBump();
+
+    ctx.engine.deleteSelected();
+    expectVersionBump();
+
+    ctx.engine.undo();
+    expectVersionBump();
+
+    ctx.engine.clearAll();
+    expectVersionBump();
+
+    expect(summarySpy).toHaveBeenCalledTimes(0);
+    expect(ctx.engine.getSceneObjects()).toHaveLength(0);
   });
 
   it("exportScene reads cached mesh shape names and leaves unused geoCache entries empty", () => {
@@ -273,3 +379,304 @@ describe("VRHandLabEngine performance and correctness", () => {
     expect(raySpy).toHaveBeenCalledTimes(11);
   });
 });
+
+function stubNavigatorXR(
+  requestSession: (
+    mode: string,
+    opts?: { optionalFeatures?: string[]; requiredFeatures?: string[] },
+  ) => Promise<XRSession>,
+): () => void {
+  const original = Object.getOwnPropertyDescriptor(navigator, "xr");
+  Object.defineProperty(navigator, "xr", {
+    configurable: true,
+    value: { requestSession },
+  });
+  return () => {
+    if (original) {
+      Object.defineProperty(navigator, "xr", original);
+    } else {
+      delete (navigator as Navigator & { xr?: unknown }).xr;
+    }
+  };
+}
+
+function makeFakeSession() {
+  return {
+    enabledFeatures: ["local-floor", "hand-tracking"],
+    end: vi.fn(async () => undefined),
+  } as unknown as XRSession & {
+    enabledFeatures: string[];
+    end: ReturnType<typeof vi.fn>;
+  };
+}
+
+describe("VRHandLabEngine lazy XRHandModelFactory loading", () => {
+  const cleanups: Array<() => void> = [];
+
+  afterEach(() => {
+    while (cleanups.length) cleanups.pop()?.();
+  });
+
+  it("does not attach hand models during constructor mount", () => {
+    const ctx = makeEngine();
+    cleanups.push(ctx.cleanup);
+
+    expect(ctx.internals.hands).toHaveLength(2);
+    expect(ctx.internals.hands[0].children).toHaveLength(0);
+    expect(ctx.internals.hands[1].children).toHaveLength(0);
+    expect(ctx.internals.handModelsAttached).toBe(false);
+    expect(ctx.internals.handModelsPromise).toBeNull();
+  });
+
+  it("loads XRHandModelFactory once before setSession and does not duplicate models on repeated enterVR calls", async () => {
+    const ctx = makeEngine();
+    cleanups.push(ctx.cleanup);
+
+    const session1 = makeFakeSession();
+    const session2 = makeFakeSession();
+    const requestSession = vi
+      .fn()
+      .mockResolvedValueOnce(session1)
+      .mockResolvedValueOnce(session2);
+    cleanups.push(stubNavigatorXR(requestSession));
+
+    const events: string[] = [];
+    const setPathCalls: string[] = [];
+    const createHandModelCalls: Array<{ hand: THREE.Group; profile?: string }> =
+      [];
+    let factoryInstances = 0;
+
+    class FakeXRHandModelFactory {
+      constructor() {
+        factoryInstances++;
+      }
+      setPath(path: string) {
+        setPathCalls.push(path);
+        return this;
+      }
+      createHandModel(hand: THREE.Group, profile?: string) {
+        events.push(`createHandModel:${profile}`);
+        createHandModelCalls.push({ hand, profile });
+        return new THREE.Group();
+      }
+    }
+
+    const loadSpy = vi
+      .spyOn(ctx.internals, "loadXRHandModelFactory")
+      .mockImplementation(async () => {
+        events.push("loadFactory");
+        return {
+          XRHandModelFactory:
+            FakeXRHandModelFactory as unknown as typeof import("three/addons/webxr/XRHandModelFactory.js").XRHandModelFactory,
+        };
+      });
+
+    ctx.internals.renderer.xr.setSession.mockImplementation(async () => {
+      events.push("setSession");
+    });
+
+    const ok1 = await ctx.engine.enterVR();
+    expect(ok1).toBe(true);
+    expect(loadSpy).toHaveBeenCalledTimes(1);
+    expect(factoryInstances).toBe(1);
+    expect(setPathCalls).toEqual(["/models/hand/"]);
+    expect(createHandModelCalls).toHaveLength(2);
+    expect(createHandModelCalls[0]).toEqual({
+      hand: ctx.internals.hands[0],
+      profile: "mesh",
+    });
+    expect(createHandModelCalls[1]).toEqual({
+      hand: ctx.internals.hands[1],
+      profile: "mesh",
+    });
+    expect(ctx.internals.hands[0].children).toHaveLength(1);
+    expect(ctx.internals.hands[1].children).toHaveLength(1);
+    expect(events).toEqual([
+      "loadFactory",
+      "createHandModel:mesh",
+      "createHandModel:mesh",
+      "setSession",
+    ]);
+
+    const ok2 = await ctx.engine.enterVR();
+    expect(ok2).toBe(true);
+    expect(loadSpy).toHaveBeenCalledTimes(1);
+    expect(factoryInstances).toBe(1);
+    expect(ctx.internals.hands[0].children).toHaveLength(1);
+    expect(ctx.internals.hands[1].children).toHaveLength(1);
+  });
+
+  it("skips hand model attachment and ends the pending session when disposed mid-load", async () => {
+    const ctx = makeEngine();
+    cleanups.push(ctx.cleanup);
+
+    const session = makeFakeSession();
+    cleanups.push(stubNavigatorXR(vi.fn(async () => session)));
+
+    let resolveImport!: (mod: {
+      XRHandModelFactory: typeof import("three/addons/webxr/XRHandModelFactory.js").XRHandModelFactory;
+    }) => void;
+    const importStarted = new Promise<void>((resolve) => {
+      vi.spyOn(ctx.internals, "loadXRHandModelFactory").mockImplementation(
+        () => {
+          resolve();
+          return new Promise((res) => {
+            resolveImport = res;
+          });
+        },
+      );
+    });
+
+    const enterPromise = ctx.engine.enterVR();
+    await importStarted;
+
+    ctx.engine.dispose();
+
+    let factoryConstructed = false;
+    class FakeXRHandModelFactory {
+      constructor() {
+        factoryConstructed = true;
+      }
+      setPath() {
+        return this;
+      }
+      createHandModel() {
+        return new THREE.Group();
+      }
+    }
+    resolveImport({
+      XRHandModelFactory:
+        FakeXRHandModelFactory as unknown as typeof import("three/addons/webxr/XRHandModelFactory.js").XRHandModelFactory,
+    });
+
+    const ok = await enterPromise;
+    expect(ok).toBe(false);
+    expect(factoryConstructed).toBe(false);
+    expect(ctx.internals.hands[0].children).toHaveLength(0);
+    expect(ctx.internals.hands[1].children).toHaveLength(0);
+    expect(ctx.internals.renderer.xr.setSession).not.toHaveBeenCalled();
+    expect(session.end).toHaveBeenCalledTimes(1);
+  });
+
+  it("ends the pending session without loading hand models if disposed while requestVRSession is pending", async () => {
+    const ctx = makeEngine();
+    cleanups.push(ctx.cleanup);
+
+    const session = makeFakeSession();
+    let resolveSession!: (s: XRSession) => void;
+    cleanups.push(
+      stubNavigatorXR(
+        () =>
+          new Promise<XRSession>((resolve) => {
+            resolveSession = resolve;
+          }),
+      ),
+    );
+
+    const loadSpy = vi.spyOn(ctx.internals, "loadXRHandModelFactory");
+
+    const enterPromise = ctx.engine.enterVR();
+    ctx.engine.dispose();
+    resolveSession(session);
+
+    const ok = await enterPromise;
+    expect(ok).toBe(false);
+    expect(loadSpy).not.toHaveBeenCalled();
+    expect(ctx.internals.renderer.xr.setSession).not.toHaveBeenCalled();
+    expect(session.end).toHaveBeenCalledTimes(1);
+  });
+
+  it("completes enterVR if dynamic import rejects and retries on a later session", async () => {
+    const ctx = makeEngine();
+    cleanups.push(ctx.cleanup);
+
+    const session1 = makeFakeSession();
+    const session2 = makeFakeSession();
+    cleanups.push(
+      stubNavigatorXR(
+        vi.fn().mockResolvedValueOnce(session1).mockResolvedValueOnce(session2),
+      ),
+    );
+
+    const loadSpy = vi
+      .spyOn(ctx.internals, "loadXRHandModelFactory")
+      .mockRejectedValueOnce(new Error("chunk load failed"));
+
+    const ok1 = await ctx.engine.enterVR();
+    expect(ok1).toBe(true);
+    expect(ctx.internals.renderer.xr.setSession).toHaveBeenCalledTimes(1);
+    expect(ctx.internals.renderer.xr.setSession).toHaveBeenCalledWith(session1);
+    expect(ctx.internals.hands[0].children).toHaveLength(0);
+    expect(ctx.internals.hands[1].children).toHaveLength(0);
+    expect(ctx.internals.handModelsAttached).toBe(false);
+    expect(ctx.internals.handModelsPromise).toBeNull();
+
+    // Subsequent session retries using the real dynamic import and attaches models.
+    const ok2 = await ctx.engine.enterVR();
+    expect(ok2).toBe(true);
+    expect(loadSpy).toHaveBeenCalledTimes(2);
+    expect(ctx.internals.renderer.xr.setSession).toHaveBeenCalledTimes(2);
+    expect(ctx.internals.hands[0].children).toHaveLength(1);
+    expect(ctx.internals.hands[1].children).toHaveLength(1);
+    expect(ctx.internals.handModelsAttached).toBe(true);
+  });
+});
+
+const loadableManifestPath = join(
+  process.cwd(),
+  ".next/react-loadable-manifest.json",
+);
+
+if (existsSync(loadableManifestPath)) {
+  describe("HandLabVR startup bundle regression", () => {
+    it("splits XRHandModelFactory and GLTFLoader out of the initial HandLabVR chunk group", () => {
+      const manifest = JSON.parse(
+        readFileSync(loadableManifestPath, "utf8"),
+      ) as Record<string, { files?: string[] }>;
+      const vrEntry = Object.entries(manifest).find(([k]) =>
+        k.includes("HandLabVR"),
+      );
+      expect(
+        vrEntry,
+        "HandLabVR entry missing from .next/react-loadable-manifest.json",
+      ).toBeDefined();
+      const handFactoryEntry = Object.entries(manifest).find(([k]) =>
+        k.includes("XRHandModelFactory"),
+      );
+      expect(
+        handFactoryEntry,
+        "XRHandModelFactory lazy chunk entry missing from .next/react-loadable-manifest.json",
+      ).toBeDefined();
+
+      const vrFiles = (vrEntry?.[1].files ?? []).filter((f) =>
+        f.endsWith(".js"),
+      );
+      const handFactoryFiles = (handFactoryEntry?.[1].files ?? []).filter((f) =>
+        f.endsWith(".js"),
+      );
+      expect(vrFiles.length).toBeGreaterThan(0);
+      expect(handFactoryFiles.length).toBeGreaterThan(0);
+
+      // The lazy XRHandModelFactory chunk(s) must not be part of HandLabVR's startup group.
+      const overlap = handFactoryFiles.filter((f) => vrFiles.includes(f));
+      expect(
+        overlap,
+        `XRHandModelFactory chunk(s) loaded eagerly with HandLabVR: ${overlap.join(", ")}`,
+      ).toHaveLength(0);
+
+      // GLTFLoader must not appear in any initial HandLabVR chunk.
+      const offenders = vrFiles.filter((f) => {
+        const src = readFileSync(join(process.cwd(), ".next", f), "utf8");
+        return src.includes("GLTFLoader");
+      });
+      expect(
+        offenders,
+        `GLTFLoader found in initial HandLabVR chunks: ${offenders.join(", ")}`,
+      ).toHaveLength(0);
+    });
+  });
+} else {
+  describe.skip("HandLabVR startup bundle regression (requires a production build)", () => {
+    it("requires a production build", () => {});
+  });
+}

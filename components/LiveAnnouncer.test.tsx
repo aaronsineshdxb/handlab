@@ -187,10 +187,10 @@ describe("Accessible control primitives", () => {
     expect(controlsId).toBeTruthy();
     expect(dom.querySelector(`[id="${controlsId}"]`)).not.toBeNull();
 
-    const unfoldSlider = dom.querySelector<HTMLInputElement>(
-      'input[aria-label="Unfold amount"]',
+    const spacingSlider = dom.querySelector<HTMLInputElement>(
+      'input[aria-label="Face spacing"]',
     )!;
-    expect(unfoldSlider.getAttribute("aria-valuetext")).toBe("70%");
+    expect(spacingSlider.getAttribute("aria-valuetext")).toBe("0%");
 
     vi.unstubAllGlobals();
   });

@@ -207,3 +207,16 @@ export function dispatchSceneKeyDown<TShape = ShapeName>(
 export function formatCoords(x: number, y: number, z: number): string {
   return `(${x.toFixed(1)}, ${y.toFixed(1)}, ${z.toFixed(1)})`;
 }
+
+export function cycleSelectionIndex(
+  count: number,
+  currentIndex: number,
+  delta = 1,
+): number | null {
+  if (count <= 0) return null;
+  const step = delta >= 0 ? 1 : -1;
+  if (currentIndex < 0 || currentIndex >= count) {
+    return step > 0 ? 0 : count - 1;
+  }
+  return (currentIndex + step + count) % count;
+}
