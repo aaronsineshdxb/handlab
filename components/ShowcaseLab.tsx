@@ -8,6 +8,7 @@ import {
   useState,
   type CSSProperties,
 } from "react";
+import dynamic from "next/dynamic";
 import { AnimatePresence, useReducedMotion } from "motion/react";
 import {
   HandLabEngine,
@@ -29,7 +30,6 @@ import {
   mapWebGLError,
 } from "../lib/errorMessages";
 import StatusBanner from "./bits/StatusBanner";
-import SceneController from "./SceneController";
 import SolidMath, { mathIdFor, type StudioState } from "./SolidMath";
 import { prefetchHandAssets } from "../lib/handAssets";
 import { createWorkerTracker } from "../lib/handTracker";
@@ -47,7 +47,6 @@ import DrawerPanel from "./bits/DrawerPanel";
 import PageShell from "./bits/PageShell";
 import SegmentedControl from "./bits/SegmentedControl";
 import DomainSwitcher from "./DomainSwitcher";
-import LessonPanel, { type LessonPanelView } from "./LessonPanel";
 import {
   CameraIcon,
   CrosshairIcon,
@@ -67,34 +66,24 @@ import {
   ShapesIcon,
   UploadIcon,
 } from "./icons";
-import { LESSONS } from "../lib/lessons/lessons.geometry";
-import { clearStep, loadProgress, saveStep } from "../lib/lessons/store";
-import { addImportedLesson } from "../lib/lessons/validation";
-import { PLAYLISTS } from "../lib/lessons/playlists";
-import { progressAt, progressWithHints } from "../lib/lessons/progress";
-import {
-  ensureRolls,
-  instantiateLesson,
-  rerollLesson,
-} from "../lib/lessons/vars";
-import type {
-  Lesson,
-  NumericCheck,
-  Progress,
-  QuizCheck,
-} from "../lib/lessons/types";
-import { evalChecks, type SceneSnap } from "../lib/lessons/checks";
-import {
-  clearJoinState,
-  loadJoinState,
-  postProgress,
-  type JoinState,
-} from "../lib/classroom/client";
-import ClassCard from "./ClassCard";
 import { useStatusAnnouncer } from "./LiveAnnouncer";
 import { createSceneSync } from "../lib/sceneSync";
 import { loadShortcutsEnabled, saveShortcutsEnabled } from "../lib/shortcuts";
 import { useFocusTransition } from "../lib/useFocusTransition";
+
+const SceneController = dynamic(() => import("./SceneController"), {
+  ssr: false,
+  loading: () => (
+    <p className="sc-note" role="status">
+      Loading scene controls…
+    </p>
+  ),
+});
+
+const LessonsDrawerFeature = dynamic(() => import("./LessonsDrawerFeature"), {
+  ssr: false,
+  loading: () => null,
+});
 
 const FOUNDATIONS: ShapeName[] = [
   "cube",
@@ -203,30 +192,12 @@ function UnifiedLab() {
   } | null>(null);
   const [engineRev, setEngineRev] = useState(0);
   const camLoadingAtRef = useRef(0);
-  // ---- lessons: seed data, active lesson/step, persisted progress ----
-  const [lessons, setLessons] = useState<Lesson[]>(LESSONS);
-  const lessonsRef = useRef<Lesson[]>(LESSONS);
-  const [lessonId, setLessonId] = useState<string | null>(null);
-  const lessonIdRef = useRef<string | null>(lessonId);
-  lessonIdRef.current = lessonId;
-  const [lessonStep, setLessonStep] = useState(0);
-  const [progressMap, setProgressMap] = useState<Record<string, Progress>>({});
-  const lessonFileRef = useRef<HTMLInputElement>(null);
-  const quizRef = useRef<Record<string, number>>({});
-  // Randomized template vars (#5): one roll per templated lesson, persisted
-  // per browser; rollsVersion re-renders instantiated lessons after re-roll.
-  const [rollsVersion, setRollsVersion] = useState(0);
-  // Classroom (#13): joined class + per-lesson hint-ladder usage that rides
-  // along with classroom progress uploads.
-  const [classState, setClassState] = useState<JoinState | null>(() =>
-    loadJoinState(),
-  );
-  const hintsRef = useRef<Record<string, number>>({});
-  // The class assignment already started on this page (`code:lessonId`).
-  const appliedClassRef = useRef<string | null>(null);
-  // Lessons/Courses tab. The drawer unmounts LessonPanel whenever it closes,
-  // so the tab lives here or it snaps back to "Lessons" on every reopen.
-  const [lessonView, setLessonView] = useState<LessonPanelView>("lessons");
+  // Sticky activation keeps the lazy LessonsDrawerFeature runtime mounted
+  // after first drawer open so active lesson checks keep running after close.
+  const [lessonsActivated, setLessonsActivated] = useState(false);
+  const [lessonsReady, setLessonsReady] = useState(false);
+  const [lessonsSlot, setLessonsSlot] = useState<HTMLDivElement | null>(null);
+  const activeLessonRef = useRef(false);
   const ghostFileRef = useRef<HTMLInputElement>(null);
   const [sceneTick, setSceneTick] = useState(0);
   const engineRef = useRef<LabEngine | null>(null);
@@ -353,7 +324,7 @@ function UnifiedLab() {
         setFatal(msg);
       },
       onScene: (): void => {
-        if (lessonIdRef.current || drawerRef.current === "controls") {
+        if (activeLessonRef.current || drawerRef.current === "controls") {
           sceneSync();
         }
       },
@@ -462,8 +433,13 @@ function UnifiedLab() {
     });
   }, []);
 
-  // Lessons progress (handlab.progress.v1) — persisted in this browser only.
-  useEffect(() => setProgressMap(loadProgress()), []);
+  const handleActiveLessonChange = useCallback((active: boolean) => {
+    activeLessonRef.current = active;
+  }, []);
+
+  const handleLessonsReady = useCallback(() => {
+    setLessonsReady(true);
+  }, []);
 
   const camPrefetchStartedRef = useRef(false);
   const prefetchOnCamIntent = useCallback(() => {
@@ -543,6 +519,9 @@ function UnifiedLab() {
       const next = cur === id ? null : id;
       if (next) {
         lastDrawerRef.current = next;
+        if (next === "lessons") {
+          setLessonsActivated(true);
+        }
         if (isNarrowViewport()) {
           setMathOpen(false);
           setPreviewOpen(false);
@@ -662,227 +641,6 @@ function UnifiedLab() {
   const onGhostClear = useCallback(() => {
     engineRef.current?.clearGhost?.();
   }, []);
-
-  // ---- lessons: live scene snapshot + step flow handlers ----
-  const engineSnap = useMemo<SceneSnap | undefined>(() => {
-    void sceneTick;
-    void engineRev;
-    if (!lessonId) return undefined;
-    const eng = engineRef.current;
-    if (!eng) return undefined;
-    return eng.exportCheckSnap({ ...quizRef.current });
-  }, [lessonId, sceneTick, engineRev]);
-
-  // Lessons the panel sees: templated lessons are instantiated with the
-  // browser's persisted roll; plain lessons pass through unchanged.
-  const rolledLessons = useMemo<Lesson[]>(() => {
-    void rollsVersion;
-    return lessons.map((l) => {
-      if (!l.vars || Object.keys(l.vars).length === 0) return l;
-      return instantiateLesson(l, ensureRolls(l));
-    });
-  }, [lessons, rollsVersion]);
-
-  const handleReroll = useCallback(() => {
-    if (!lessonId) return;
-    const template = lessonsRef.current.find(({ id }) => id === lessonId);
-    if (!template?.vars) return;
-    rerollLesson(template);
-    quizRef.current = {};
-    // A new roll is a new attempt: every question changed, so the record of
-    // the last attempt must not let the steps pass unanswered.
-    clearStep(lessonId);
-    hintsRef.current[lessonId] = 0;
-    setProgressMap((cur) => {
-      const next = { ...cur };
-      delete next[lessonId];
-      return next;
-    });
-    setLessonStep(0);
-    setRollsVersion((v) => v + 1);
-  }, [lessonId]);
-
-  const handleShowSolution = useCallback(
-    (json: string | null): boolean | void => {
-      const eng = engineRef.current;
-      if (!eng) return false;
-      if (json === null) {
-        eng.clearGhost?.();
-        return;
-      }
-      if (typeof eng.setGhostScene !== "function") {
-        showToast("Ghost overlay needs the 3D engine");
-        return false;
-      }
-      return eng.setGhostScene(json);
-    },
-    [showToast],
-  );
-
-  const handleHintUsed = useCallback(() => {
-    if (!lessonId) return;
-    const hints = (hintsRef.current[lessonId] ?? 0) + 1;
-    hintsRef.current[lessonId] = hints;
-    const cls = classState;
-    if (cls && cls.lessonId === lessonId) {
-      postProgress(
-        cls.code,
-        cls.studentId,
-        progressWithHints(lessonId, progressMap[lessonId], hints),
-      );
-    }
-  }, [lessonId, classState, progressMap]);
-
-  const handleClassJoined = useCallback(
-    (state: JoinState, lesson: Lesson | null) => {
-      setClassState(state);
-      if (!lesson) {
-        appliedClassRef.current = null;
-        return;
-      }
-      const next = addImportedLesson(lessonsRef.current, lesson);
-      if (next !== lessonsRef.current) {
-        lessonsRef.current = next;
-        setLessons(next);
-      }
-      // A step already recorded in this browser is never recorded again, so
-      // without this the roster would miss work done before joining or offline.
-      const recorded = loadProgress()[lesson.id];
-      if (recorded) postProgress(state.code, state.studentId, recorded);
-      // Start the assignment at step 0 only when it is new to this page — a
-      // page load, or a lesson the teacher just reassigned. ClassCard
-      // re-joins every time the Lessons drawer opens, and resetting there
-      // threw the student back to step 1 in the middle of a lesson.
-      const key = `${state.code}:${lesson.id}`;
-      if (appliedClassRef.current === key) return;
-      appliedClassRef.current = key;
-      quizRef.current = {};
-      setLessonId(lesson.id);
-      setLessonStep(0);
-    },
-    [],
-  );
-
-  const handleClassLeft = useCallback(() => {
-    appliedClassRef.current = null;
-    setClassState(null);
-    clearJoinState();
-  }, []);
-
-  const selectLesson = useCallback(
-    (nextId: string) => {
-      quizRef.current = {};
-      if (lessonId === nextId) {
-        setLessonId(null);
-        setLessonStep(0);
-        return;
-      }
-      setLessonId(nextId);
-      const lesson = lessons.find(({ id }) => id === nextId);
-      const last = Math.max((lesson?.steps.length ?? 1) - 1, 0);
-      const stored = progressMap[nextId]?.stepIdx ?? 0;
-      setLessonStep(Math.min(Math.max(Math.floor(stored), 0), last));
-    },
-    [lessonId, lessons, progressMap],
-  );
-
-  /** A step's checks just passed: persist the record and let the class know. */
-  const bumpProgress = useCallback(
-    (stepIdx: number) => {
-      if (!lessonId) return;
-      const steps =
-        lessonsRef.current.find(({ id }) => id === lessonId)?.steps.length ?? 1;
-      const next = progressAt(
-        lessonId,
-        steps,
-        stepIdx,
-        progressMap[lessonId],
-        hintsRef.current[lessonId] ?? 0,
-      );
-      saveStep(next);
-      setProgressMap((cur) => ({ ...cur, [lessonId]: next }));
-      const cls = classState;
-      if (cls && cls.lessonId === lessonId) {
-        postProgress(cls.code, cls.studentId, next);
-      }
-    },
-    [lessonId, classState, progressMap],
-  );
-
-  // A step is recorded the moment all of its checks pass against the live
-  // scene. Quiz and numeric answers ride in the snapshot, so answered steps
-  // record exactly as before — and scene-driven steps (place-count,
-  // chain-closed, …) now record too. They never did, so "Measure & Close" and
-  // the last step of "Estimate Then Verify" could not be completed at all.
-  useEffect(() => {
-    if (!lessonId || !engineSnap) return;
-    const step = rolledLessons.find(({ id }) => id === lessonId)?.steps[
-      lessonStep
-    ];
-    if (!step || step.checks.length === 0) return;
-    // Already at or past this step (resumed, or revisited via Back).
-    if ((progressMap[lessonId]?.stepIdx ?? -1) >= lessonStep) return;
-    if (!evalChecks(step.checks, engineSnap)) return;
-    bumpProgress(lessonStep);
-  }, [
-    lessonId,
-    lessonStep,
-    engineSnap,
-    rolledLessons,
-    progressMap,
-    bumpProgress,
-  ]);
-
-  // Answers only land in the snapshot; the effect above records the step.
-  const handleQuizAnswer = useCallback(
-    (check: QuizCheck, answerIndex: number) => {
-      if (answerIndex !== check.answer || !lessonId) return;
-      quizRef.current[check.question] = answerIndex;
-      setSceneTick((t) => t + 1);
-    },
-    [lessonId],
-  );
-
-  const handleNumericAnswer = useCallback(
-    (check: NumericCheck, value: number) => {
-      quizRef.current[check.question] = value;
-      setSceneTick((t) => t + 1);
-    },
-    [],
-  );
-
-  const onLessonExport = useCallback(() => {
-    const lesson = lessons.find(({ id }) => id === lessonId);
-    if (!lesson) return;
-    const blob = new Blob([JSON.stringify(lesson, null, 2)], {
-      type: "application/json",
-    });
-    const url = URL.createObjectURL(blob);
-    download(`handlab-lesson-${lesson.id}.json`, url);
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
-  }, [lessonId, lessons]);
-
-  const onLessonImport = useCallback(
-    async (f: File) => {
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(await f.text()) as unknown;
-      } catch {
-        showToast("Invalid lesson JSON file");
-        return;
-      }
-      const cur = lessonsRef.current;
-      const next = addImportedLesson(cur, parsed);
-      if (next === cur) {
-        showToast("Lesson file was invalid or already imported");
-        return;
-      }
-      lessonsRef.current = next;
-      setLessons(next);
-      showToast("Lesson imported");
-    },
-    [showToast],
-  );
 
   const shapes = useMemo(() => (studio ? [...SHAPES] : FOUNDATIONS), [studio]);
 
@@ -1326,8 +1084,8 @@ function UnifiedLab() {
               </div>
               <p className="sc-note">
                 {shortcutsOn
-                  ? "Single-key shortcuts (1–9, Shift+1–5, L, P, R) work when the canvas has focus."
-                  : "Single-key shortcuts are off. Use the toolbar and drawers instead."}
+                  ? "Single-key shortcuts (1–9, Shift+1–5, L, P, R, [, ], W/A/S/D, +/-, 0) work when the canvas has focus."
+                  : "Single-key shortcuts are off. Use the toolbar, drawers, or navigation keys instead."}
               </p>
               <h3 className="solid-math__h">Scene</h3>
               <div className="sc-chips">
@@ -1578,8 +1336,8 @@ function UnifiedLab() {
                 ) : null}
                 {" / Shift+click. "}
                 {shortcutsOn
-                  ? "Single-key shortcuts require canvas focus and can be turned off in Settings."
-                  : "Single-key shortcuts are off in Settings."}
+                  ? "Single-key shortcuts require canvas focus and can be turned off in Scene (Settings & scene)."
+                  : "Single-key shortcuts are off in Scene (Settings & scene)."}
               </p>
             </DrawerPanel>
           )}
@@ -1599,33 +1357,37 @@ function UnifiedLab() {
                 drop line point
               </p>
               <p className="sc-note">
-                <kbd>[</kbd> <kbd>]</kbd> select solid · <kbd>Arrows</kbd> /{" "}
-                <kbd>PgUp</kbd> <kbd>PgDn</kbd> move X/Y/Z (<kbd>Shift</kbd>{" "}
-                fine)
-              </p>
-              <p className="sc-note">
-                <kbd>Del</kbd> delete selected · <kbd>W</kbd>
-                <kbd>A</kbd>
-                <kbd>S</kbd>
-                <kbd>D</kbd> orbit · <kbd>+</kbd> <kbd>-</kbd> zoom ·{" "}
-                <kbd>0</kbd> reset view
-              </p>
-              <p className="sc-note">
-                {shortcutsOn ? (
+                {shortcutsOn && (
                   <>
-                    <kbd>L</kbd> line mode · <kbd>Enter</kbd> finish line ·{" "}
-                    <kbd>P</kbd> place shape · <kbd>R</kbd> recenter
-                  </>
-                ) : (
-                  <>
-                    <kbd>Enter</kbd> finish line
+                    <kbd>[</kbd> <kbd>]</kbd> select solid ·{" "}
                   </>
                 )}
+                <kbd>Arrows</kbd> / <kbd>PgUp</kbd> <kbd>PgDn</kbd> move X/Y/Z (
+                <kbd>Shift</kbd> fine)
               </p>
+              {shortcutsOn ? (
+                <>
+                  <p className="sc-note">
+                    <kbd>Del</kbd> delete selected · <kbd>W</kbd>
+                    <kbd>A</kbd>
+                    <kbd>S</kbd>
+                    <kbd>D</kbd> orbit · <kbd>+</kbd> <kbd>-</kbd> zoom ·{" "}
+                    <kbd>0</kbd> reset view
+                  </p>
+                  <p className="sc-note">
+                    <kbd>L</kbd> line mode · <kbd>Enter</kbd> finish line ·{" "}
+                    <kbd>P</kbd> place shape · <kbd>R</kbd> recenter
+                  </p>
+                </>
+              ) : (
+                <p className="sc-note">
+                  <kbd>Del</kbd> delete selected · <kbd>Enter</kbd> finish line
+                </p>
+              )}
               <p className="sc-note">
                 {shortcutsOn
-                  ? "Single-key shortcuts (1–9, Shift+1–5, L, P, R) work when the canvas has focus and can be turned off in Settings."
-                  : "Single-key shortcuts are turned off in Settings."}
+                  ? "Single-key shortcuts (1–9, Shift+1–5, L, P, R, [, ], W/A/S/D, +/-, 0) work when the canvas has focus and can be turned off in Scene (Settings & scene)."
+                  : "Single-key shortcuts are turned off in Scene (Settings & scene)."}
               </p>
               <p className="sc-note">
                 No dragging? Open the <b>Control</b> drawer for single-pointer
@@ -1648,68 +1410,29 @@ function UnifiedLab() {
               onClose={() => closeDrawer(true)}
               motionProps={drawerMotion}
             >
-              <LessonPanel
-                embedded
-                lessons={rolledLessons}
-                active={lessonId}
-                stepIdx={lessonStep}
-                onSelect={selectLesson}
-                onNext={setLessonStep}
-                onBack={setLessonStep}
-                progress={lessonId ? progressMap[lessonId] : undefined}
-                onQuizAnswer={handleQuizAnswer}
-                onNumericAnswer={handleNumericAnswer}
-                snap={engineSnap}
-                playlists={PLAYLISTS}
-                progressAll={progressMap}
-                showReroll={!!lessonId}
-                onReroll={handleReroll}
-                onShowSolution={handleShowSolution}
-                onHintUsed={handleHintUsed}
-                view={lessonView}
-                onViewChange={setLessonView}
-              />
-              <ClassCard
-                classState={classState}
-                onJoined={handleClassJoined}
-                onLeft={handleClassLeft}
-              />
-              <div className="sc-chips sc-chips--lessons">
-                <button
-                  type="button"
-                  className="sc-chip"
-                  disabled={!lessonId}
-                  onClick={onLessonExport}
-                >
-                  <DownloadIcon size={13} />
-                  <span>Export lesson</span>
-                </button>
-                <button
-                  type="button"
-                  className="sc-chip"
-                  onClick={() => lessonFileRef.current?.click()}
-                >
-                  <UploadIcon size={13} />
-                  <span>Import lesson</span>
-                </button>
-                <a className="sc-chip" href="/teacher">
-                  Teacher desk
-                </a>
+              <div ref={setLessonsSlot} className="sc-lessons__slot">
+                {!lessonsReady && (
+                  <p className="sc-note" role="status">
+                    Loading lessons…
+                  </p>
+                )}
               </div>
-              <input
-                ref={lessonFileRef}
-                type="file"
-                accept="application/json,.json"
-                hidden
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) void onLessonImport(f);
-                  e.target.value = "";
-                }}
-              />
             </DrawerPanel>
           )}
         </AnimatePresence>
+
+        {lessonsActivated && (
+          <LessonsDrawerFeature
+            isOpen={drawer === "lessons"}
+            portalTarget={lessonsSlot}
+            engineRef={engineRef}
+            engineRev={engineRev}
+            sceneTick={sceneTick}
+            showToast={showToast}
+            onActiveLessonChange={handleActiveLessonChange}
+            onReady={handleLessonsReady}
+          />
+        )}
 
         <AnimatePresence>
           {mathOpen && (
