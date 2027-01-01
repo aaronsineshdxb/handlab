@@ -44,16 +44,23 @@ jobs:
 
       - run: npm ci
 
-      - run: npm run lint
+      - run: npm run audit
 
-      - run: npm run typecheck
+      - run: npm run lint
 
       # Build before tests: lib/perf-budget.test.ts only asserts when a
       # .next/app-build-manifest.json exists, so building first makes the
       # bundle-budget checks run for real instead of silently skipping.
+      # CI_SKIP_NEXT_CHECKS relies on `npm run lint` above and `npm run
+      # typecheck` below; keep both steps if either check is changed.
       - run: npm run build
         env:
           NODE_ENV: production
+          CI_SKIP_NEXT_CHECKS: "1"
+
+      # Run after build so Next-generated route types in .next/types are
+      # included in the TypeScript check.
+      - run: npm run typecheck
 
       - run: npm test
 
