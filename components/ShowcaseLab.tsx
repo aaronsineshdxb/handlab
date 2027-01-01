@@ -114,6 +114,29 @@ const DEFAULT_STUDIO: StudioState = {
 
 const EMPTY_SCENE_OBJECTS: SceneObjectSummary[] = [];
 
+const MOUSE_HINT_DISMISSED_KEY = "handlab.mouseHintDismissed.v1";
+
+function loadMouseHintDismissed(): boolean {
+  try {
+    if (typeof localStorage !== "undefined") {
+      return localStorage.getItem(MOUSE_HINT_DISMISSED_KEY) === "1";
+    }
+  } catch {
+    /* private mode / sandboxed storage */
+  }
+  return false;
+}
+
+function saveMouseHintDismissed(): void {
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(MOUSE_HINT_DISMISSED_KEY, "1");
+    }
+  } catch {
+    /* private mode / sandboxed storage */
+  }
+}
+
 function sliderTrackStyle(
   value: number,
   min: number,
@@ -161,6 +184,13 @@ function UnifiedLab() {
   const [mathOpen, setMathOpen] = useState(() => !isNarrowViewport());
   const [mathAutoFocus, setMathAutoFocus] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [hintDismissed, setHintDismissed] = useState(() =>
+    loadMouseHintDismissed(),
+  );
+  const hintDismissedRef = useRef(hintDismissed);
+  hintDismissedRef.current = hintDismissed;
+  const initPlacedRef = useRef(false);
+  const lastPlacedCountRef = useRef(0);
   const [is2D, setIs2D] = useState(false);
   const [fatal, setFatal] = useState<string | null>(null);
   const [engineRev, setEngineRev] = useState(0);
@@ -233,6 +263,25 @@ function UnifiedLab() {
     showToastEl(toastRef.current, msg, 2600);
   }, []);
 
+  const dismissHint = useCallback(() => {
+    if (hintDismissedRef.current) return;
+    hintDismissedRef.current = true;
+    setHintDismissed(true);
+    saveMouseHintDismissed();
+  }, []);
+
+  const handleWebcamAction = useCallback(() => {
+    if (ui.cam === "loading") {
+      // The label flips to "Cancel" the moment a start begins, so
+      // the second click of a double-click cancelled its own start.
+      if (performance.now() - camLoadingAtRef.current < 500) return;
+      engineRef.current?.cancelWebcamLoad();
+    } else {
+      camLoadingAtRef.current = performance.now();
+      void engineRef.current?.enableWebcam();
+    }
+  }, [ui.cam]);
+
   // ---- engine lifecycle (sandbox scene, hand tracking, lines, depth) ----
   useEffect(() => {
     if (
@@ -295,6 +344,15 @@ function UnifiedLab() {
         setFatal(msg);
       },
       onScene: (): void => {
+        if (initPlacedRef.current && !hintDismissedRef.current) {
+          const nextCount = Number(tCountRef.current?.textContent ?? 0);
+          if (nextCount > lastPlacedCountRef.current) {
+            hintDismissedRef.current = true;
+            setHintDismissed(true);
+            saveMouseHintDismissed();
+          }
+          lastPlacedCountRef.current = nextCount;
+        }
         if (lessonIdRef.current || drawerRef.current === "controls") {
           sceneSync();
         }
@@ -343,6 +401,8 @@ function UnifiedLab() {
       engine.setCameraDistance?.(5.8);
       engine.setShape("cylinder");
       if (engine.exportScene().objects.length === 0) engine.placeCenter();
+      lastPlacedCountRef.current = Number(tCountRef.current?.textContent ?? 0);
+      initPlacedRef.current = true;
     })();
     return () => {
       disposed = true;
@@ -863,8 +923,9 @@ function UnifiedLab() {
     engineRef.current?.deleteSelected();
   }, []);
   const handlePlaceShape = useCallback(() => {
+    dismissHint();
     engineRef.current?.placeCurrentShape();
-  }, []);
+  }, [dismissHint]);
   const handleDropLinePoint = useCallback(() => {
     engineRef.current?.dropLinePointAtCursor();
   }, []);
@@ -935,18 +996,7 @@ function UnifiedLab() {
                 // Every handler below is a no-op until the engine exists (it is
                 // built after a dynamic import), so an early click was dropped.
                 disabled={engineRev === 0}
-                onClick={() => {
-                  if (ui.cam === "loading") {
-                    // The label flips to "Cancel" the moment a start begins, so
-                    // the second click of a double-click cancelled its own start.
-                    if (performance.now() - camLoadingAtRef.current < 500)
-                      return;
-                    engineRef.current?.cancelWebcamLoad();
-                  } else {
-                    camLoadingAtRef.current = performance.now();
-                    void engineRef.current?.enableWebcam();
-                  }
-                }}
+                onClick={handleWebcamAction}
               >
                 {ui.cam === "live"
                   ? "Restart camera"
@@ -966,12 +1016,20 @@ function UnifiedLab() {
             aria-label="Hand status"
           >
             <div className="sc-status">
-              <span id="d-hand" className="dot off" ref={dHandRef}></span>
-              <span id="t-hand" ref={tHandRef}>
+              <span hidden={ui.cam === "live"}>Mouse mode</span>
+              <span
+                id="d-hand"
+                className="dot off"
+                ref={dHandRef}
+                hidden={ui.cam !== "live"}
+              ></span>
+              <span id="t-hand" ref={tHandRef} hidden={ui.cam !== "live"}>
                 none
               </span>
-              <span aria-hidden="true">·</span>
-              <span id="t-pinch" ref={tPinchRef}>
+              <span aria-hidden="true" hidden={ui.cam !== "live"}>
+                ·
+              </span>
+              <span id="t-pinch" ref={tPinchRef} hidden={ui.cam !== "live"}>
                 open
               </span>
               <span aria-hidden="true">·</span>
@@ -998,6 +1056,40 @@ function UnifiedLab() {
               )}
             </div>
           </div>
+
+          {(!hintDismissed || ui.lineMode) && (
+            <div className="sc-stage-cues">
+              {ui.lineMode && (
+                <div className="sc-line-pill" role="status" aria-live="polite">
+                  <span className="sc-line-pill__dot" aria-hidden="true" />
+                  <span>Line mode · On</span>
+                  <button
+                    type="button"
+                    className="sc-line-pill__exit"
+                    onClick={() => engineRef.current?.setLineMode(false)}
+                  >
+                    Exit
+                  </button>
+                </div>
+              )}
+              {!hintDismissed && (
+                <div className="sc-hint-pill" data-purpose="first-run-hint">
+                  <span>
+                    Click canvas to place · Drag to move · Open Learn for guided
+                    lessons
+                  </span>
+                  <button
+                    type="button"
+                    className="sc-hint-pill__close"
+                    aria-label="Dismiss hint"
+                    onClick={dismissHint}
+                  >
+                    ×
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       }
     >
@@ -1320,31 +1412,35 @@ function UnifiedLab() {
                   Ruler
                 </button>
               </div>
-              <label className="sc-slider">
-                <span className="sc-slider__head">
-                  <span>Hand span</span>
-                  <b>{spanCm.toFixed(0)} cm</b>
-                </span>
-                <input
-                  type="range"
-                  min={10}
-                  max={30}
-                  step={1}
-                  value={spanCm}
-                  style={sliderTrackStyle(spanCm, 10, 30)}
-                  onChange={(e) => {
-                    const cm = Number(e.target.value);
-                    setSpanCm(cm);
-                    if (rulerChip) engineRef.current?.setRulerSpanCm(cm);
-                  }}
-                  aria-label="My hand span in centimeters"
-                />
-              </label>
-              <p className="sc-note">
-                Ruler: pinch both hands to measure the distance between pinch
-                points. Set your real span above, then pinch that span to
-                calibrate readouts in ≈ cm.
-              </p>
+              {rulerChip && (
+                <>
+                  <label className="sc-slider">
+                    <span className="sc-slider__head">
+                      <span>Hand span</span>
+                      <b>{spanCm.toFixed(0)} cm</b>
+                    </span>
+                    <input
+                      type="range"
+                      min={10}
+                      max={30}
+                      step={1}
+                      value={spanCm}
+                      style={sliderTrackStyle(spanCm, 10, 30)}
+                      onChange={(e) => {
+                        const cm = Number(e.target.value);
+                        setSpanCm(cm);
+                        engineRef.current?.setRulerSpanCm(cm);
+                      }}
+                      aria-label="My hand span in centimeters"
+                    />
+                  </label>
+                  <p className="sc-note">
+                    Ruler: pinch both hands to measure the distance between
+                    pinch points. Set your real span above, then pinch that span
+                    to calibrate readouts in ≈ cm.
+                  </p>
+                </>
+              )}
               <div className="sc-chips">
                 <button
                   type="button"
@@ -1404,51 +1500,58 @@ function UnifiedLab() {
               key="drawer-help"
               id="sc-drawer-help"
               className={drawerClass}
-              ariaLabel="Gesture and keyboard map"
-              title="Controls & shortcuts"
+              ariaLabel="Controls and gestures"
+              title="Controls & gestures"
               onClose={() => closeDrawer(true)}
               motionProps={drawerMotion}
             >
+              <h3 className="solid-math__h">Mouse &amp; keyboard</h3>
+              <p className="sc-note">
+                <b>Mouse:</b> click canvas to place / select · drag solid to
+                move · drag empty canvas to orbit · scroll to zoom ·{" "}
+                <kbd>Shift+click</kbd> place shape (works in line mode)
+              </p>
+              <p className="sc-note">
+                <kbd>1–0</kbd> select shapes 1–10 · <kbd>Shift+1–5</kbd> select
+                shapes 11–15
+              </p>
+              <p className="sc-note">
+                <kbd>P</kbd> place shape (works in line mode) · <kbd>L</kbd>{" "}
+                line mode · <kbd>Esc</kbd> / <kbd>Enter</kbd> finish line chain
+                / exit line mode · <kbd>R</kbd> recenter
+              </p>
+              <p className="sc-note">
+                <kbd>Delete</kbd> / <kbd>Backspace</kbd> delete selected or
+                hovered object
+              </p>
               <p className="sc-note">
                 <kbd>Tab</kbd> focus canvas · <kbd>Space</kbd> place solid /
-                drop line point
-              </p>
-              <p className="sc-note">
-                <kbd>[</kbd> <kbd>]</kbd> select solid · <kbd>Arrows</kbd> /{" "}
-                <kbd>PgUp</kbd> <kbd>PgDn</kbd> move X/Y/Z (<kbd>Shift</kbd>{" "}
-                fine)
-              </p>
-              <p className="sc-note">
-                <kbd>Del</kbd> delete selected · <kbd>W</kbd>
+                drop line point · <kbd>[</kbd> <kbd>]</kbd> select solid ·{" "}
+                <kbd>Arrows</kbd> / <kbd>PgUp</kbd> <kbd>PgDn</kbd> move X/Y/Z (
+                <kbd>Shift</kbd> fine) · <kbd>W</kbd>
                 <kbd>A</kbd>
                 <kbd>S</kbd>
                 <kbd>D</kbd> orbit · <kbd>+</kbd> <kbd>-</kbd> zoom ·{" "}
                 <kbd>0</kbd> reset view
               </p>
               <p className="sc-note">
-                {shortcutsOn ? (
-                  <>
-                    <kbd>L</kbd> line mode · <kbd>Enter</kbd> finish line ·{" "}
-                    <kbd>P</kbd> place shape · <kbd>R</kbd> recenter
-                  </>
-                ) : (
-                  <>
-                    <kbd>Enter</kbd> finish line
-                  </>
-                )}
-              </p>
-              <p className="sc-note">
                 {shortcutsOn
-                  ? "Single-key shortcuts (1–9, Shift+1–5, L, P, R) work when the canvas has focus and can be turned off in Settings."
+                  ? "Single-key shortcuts (1–0, Shift+1–5, L, P, R) work when the canvas has focus and can be turned off in Settings."
                   : "Single-key shortcuts are turned off in Settings."}
               </p>
               <p className="sc-note">
                 No dragging? Open the <b>Control</b> drawer for single-pointer
                 object, nudge, line, and camera buttons.
               </p>
+              <h3 className="solid-math__h">Webcam gestures</h3>
               <p className="sc-note">
-                Webcam: <kbd>pinch tap</kbd> place / select · <kbd>hold</kbd>{" "}
-                grab + drag · <kbd>fist 0.6s</kbd> delete hovered.
+                Move index finger to aim cursor · push hand in / out or use left
+                hand height for depth (Z)
+              </p>
+              <p className="sc-note">
+                <kbd>Pinch tap</kbd> place / select / drop line point ·{" "}
+                <kbd>Pinch hold</kbd> grab + drag · <kbd>Fist 0.6s</kbd> delete
+                hovered · <kbd>Two-hand pinch + spread/close</kbd> resize shape
               </p>
             </DrawerPanel>
           )}
@@ -1556,15 +1659,15 @@ function UnifiedLab() {
         >
           <div className="bar">
             <span id="t-model" ref={tModelRef}>
-              hand model: loading…
+              Camera off
             </span>
-            <span id="t-fps" ref={tFpsRef}>
+            <span id="t-fps" ref={tFpsRef} hidden={ui.cam !== "live"}>
               — fps
             </span>
-            <span id="t-detect" ref={tDetectRef}>
+            <span id="t-detect" ref={tDetectRef} hidden={ui.cam !== "live"}>
               — ms
             </span>
-            <span id="t-pr" ref={tPrRef}>
+            <span id="t-pr" ref={tPrRef} hidden={ui.cam !== "live"}>
               render —
             </span>
           </div>
@@ -1585,6 +1688,20 @@ function UnifiedLab() {
               height={140}
               aria-hidden="true"
             ></canvas>
+            {ui.cam === "idle" && (
+              <div className="video-dock__idle">
+                <span className="video-dock__idle-label">Camera off</span>
+                <button
+                  type="button"
+                  className="sc-btn video-dock__idle-btn"
+                  disabled={engineRev === 0}
+                  tabIndex={previewOpen ? 0 : -1}
+                  onClick={handleWebcamAction}
+                >
+                  Enable hand tracking
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -1639,6 +1756,7 @@ function UnifiedLab() {
             aria-valuemin={-4}
             aria-valuemax={4}
             aria-valuenow={0}
+            hidden={ui.cam !== "live"}
           >
             <span className="sc-slider__head">
               <span>depth&nbsp;(z)</span>
@@ -1675,7 +1793,9 @@ function UnifiedLab() {
               drawerTriggerRefs.current.line = el;
             }}
             type="button"
-            className={"sc-fab" + (drawer === "line" ? " active" : "")}
+            className={
+              "sc-fab" + (drawer === "line" || ui.lineMode ? " active" : "")
+            }
             aria-expanded={drawer === "line"}
             aria-controls={drawer === "line" ? "sc-drawer-line" : undefined}
             aria-label="Lines and measure tools"

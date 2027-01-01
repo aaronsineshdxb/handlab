@@ -152,6 +152,9 @@ export class HandCameraPipeline {
     // The pipeline being replaced. Nothing touches it until the swap below,
     // so a restart that fails before then keeps tracking on it.
     const prevStream = this.stream;
+    if (!prevStream) {
+      this.opts.setHudText("t-model", "hand model: loading…");
+    }
     this.opts.emitCam("loading");
     const timeoutMs = this.opts.timeoutMs ?? 30000;
     const acquire = this.opts.acquireCameraFn ?? acquireCamera;
