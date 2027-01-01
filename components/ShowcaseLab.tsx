@@ -63,6 +63,7 @@ import {
   LessonsIcon,
   LineToolIcon,
   MathSigmaIcon,
+  RedoIcon,
   RotateCwIcon,
   SHAPE_LABELS,
   SaveIcon,
@@ -1051,11 +1052,22 @@ function UnifiedLab() {
             <button
               type="button"
               className="sc-canvas-btn"
-              title="Undo"
+              disabled={engineRev === 0 || !ui.canUndo}
+              title="Undo (Ctrl+Z)"
               onClick={() => engineRef.current?.undo()}
             >
               <UndoIcon size={15} />
               <span>Undo</span>
+            </button>
+            <button
+              type="button"
+              className="sc-canvas-btn"
+              disabled={engineRev === 0 || !ui.canRedo}
+              title="Redo (Ctrl+Shift+Z)"
+              onClick={() => engineRef.current?.redo()}
+            >
+              <RedoIcon size={15} />
+              <span>Redo</span>
             </button>
             <button
               type="button"
@@ -1247,7 +1259,7 @@ function UnifiedLab() {
                 </button>
                 <button
                   type="button"
-                  className="sc-chip"
+                  className="sc-chip sc-chip--danger"
                   onClick={() => engineRef.current?.clearAll()}
                 >
                   <span>Clear solids</span>
@@ -1329,9 +1341,11 @@ function UnifiedLab() {
                 >
                   Snap
                 </button>
+              </div>
+              <div className="sc-chips sc-chips--danger">
                 <button
                   type="button"
-                  className="sc-chip"
+                  className="sc-chip sc-chip--danger"
                   onClick={() => engineRef.current?.clearLines()}
                 >
                   Clear lines

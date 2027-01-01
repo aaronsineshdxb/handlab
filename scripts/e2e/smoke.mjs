@@ -652,9 +652,13 @@ if (part === "all" || part === "teacher") {
     );
     await page.screenshot({ path: OUT + "e2e-teacher-live-focus.png" });
 
-    // 3. Close class with Enter -> focus moves to Start a new class button.
+    // 3. Close class with Enter -> confirm inline -> focus moves to Start a new class button.
     const closeBtn = page.locator('button:has-text("Close class")');
     await closeBtn.focus();
+    await page.keyboard.press("Enter");
+    const confirmCloseBtn = page.locator('button:has-text("Confirm close")');
+    await confirmCloseBtn.waitFor({ state: "visible", timeout: 10000 });
+    await confirmCloseBtn.focus();
     await page.keyboard.press("Enter");
     const startNewClassBtn = page.locator(
       'button:has-text("Start a new class")',
@@ -681,7 +685,7 @@ if (part === "all" || part === "teacher") {
       JSON.stringify(afterStartAnother),
     );
 
-    // 5. Host again and activate Leave this class view with Enter -> focus returns to select.
+    // 5. Host again and activate Leave this class view with Enter -> confirm inline -> focus returns to select.
     await hostBtn.focus();
     await page.keyboard.press("Enter");
     await page.waitForSelector('section[aria-label="Live class"]', {
@@ -693,6 +697,10 @@ if (part === "all" || part === "teacher") {
     });
     const unbindBtn = page.locator('button:has-text("Leave this class view")');
     await unbindBtn.focus();
+    await page.keyboard.press("Enter");
+    const confirmUnbindBtn = page.locator('button:has-text("Confirm unbind")');
+    await confirmUnbindBtn.waitFor({ state: "visible", timeout: 10000 });
+    await confirmUnbindBtn.focus();
     await page.keyboard.press("Enter");
     await page.waitForSelector('section[aria-label="Host a class"]', {
       timeout: 10000,

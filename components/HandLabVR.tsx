@@ -38,6 +38,8 @@ const initial: VrUiState = {
   count: 0,
   hint: "",
   sceneVersion: 0,
+  canUndo: false,
+  canRedo: false,
 };
 
 function matchesMobileVrViewport(): boolean {
@@ -553,7 +555,7 @@ export default function HandLabVR() {
             </button>
             <button
               type="button"
-              className="mini"
+              className="mini mini--danger"
               onClick={() => eng()?.clearLines()}
             >
               Clear lines
@@ -578,6 +580,8 @@ export default function HandLabVR() {
             <button
               type="button"
               className="mini"
+              disabled={!ui.canUndo}
+              title="Undo (Ctrl+Z)"
               onClick={() => eng()?.undo()}
             >
               Undo
@@ -585,9 +589,20 @@ export default function HandLabVR() {
             <button
               type="button"
               className="mini"
+              disabled={!ui.canRedo}
+              title="Redo (Ctrl+Shift+Z)"
+              onClick={() => eng()?.redo()}
+            >
+              Redo
+            </button>
+          </div>
+          <div className="tool-row">
+            <button
+              type="button"
+              className="mini mini--full mini--danger"
               onClick={() => eng()?.clearAll()}
             >
-              Clear
+              Clear solids
             </button>
           </div>
           <h2>SCENE CONTROLS</h2>

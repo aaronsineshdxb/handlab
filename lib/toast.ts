@@ -8,19 +8,48 @@
  */
 const timers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
 
+export interface ToastAction {
+  label: string;
+  onAction: () => void;
+}
+
 export function showToast(
   el: HTMLElement | null | undefined,
   msg: string,
   ms = 1400,
+  action?: ToastAction,
 ): void {
   if (!el) return;
   const prev = timers.get(el);
   if (prev !== undefined) clearTimeout(prev);
-  el.textContent = msg;
+
+  if (action) {
+    el.textContent = "";
+    const span = document.createElement("span");
+    span.className = "toast__msg";
+    span.textContent = msg;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "toast__action";
+    btn.textContent = action.label;
+    btn.addEventListener("click", () => {
+      action.onAction();
+    });
+    el.append(span, btn);
+    el.classList.add("toast--action");
+  } else {
+    el.classList.remove("toast--action");
+    el.textContent = msg;
+  }
+
   el.style.opacity = "1";
   const id = setTimeout(() => {
     if (timers.get(el) === id) timers.delete(el);
     el.style.opacity = "0";
+    if (action) {
+      el.classList.remove("toast--action");
+      el.textContent = msg;
+    }
   }, ms);
   timers.set(el, id);
 }

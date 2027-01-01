@@ -440,7 +440,7 @@ describe("TeacherPage ETag 304 polling", () => {
     ).length;
     expect(addedBeforeClose).toBeGreaterThanOrEqual(1);
 
-    // Click "Close class" — must abort in-flight poll #2 and remove polling visibility listener.
+    // Click "Close class" then "Confirm close" — must abort in-flight poll #2 and remove polling visibility listener.
     const closeBtn = Array.from(container.querySelectorAll("button")).find(
       (b) => b.textContent === "Close class",
     );
@@ -448,6 +448,17 @@ describe("TeacherPage ETag 304 polling", () => {
 
     await act(async () => {
       closeBtn!.click();
+      await flushMicrotasks();
+    });
+    expect(signals[0]?.aborted).toBe(false);
+
+    const confirmCloseBtn = Array.from(
+      container.querySelectorAll("button"),
+    ).find((b) => b.textContent === "Confirm close");
+    expect(confirmCloseBtn).toBeDefined();
+
+    await act(async () => {
+      confirmCloseBtn!.click();
       await flushMicrotasks();
     });
     expect(signals[0]?.aborted).toBe(true);
@@ -767,8 +778,16 @@ describe("TeacherPage loading row, pending labels, and 404/401 poll recovery", (
       closeBtn!.click();
       await flushMicrotasks();
     });
-    expect(closeBtn!.disabled).toBe(true);
-    expect(closeBtn!.textContent).toBe("Closing class…");
+    const confirmBtn = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent === "Confirm close",
+    ) as HTMLButtonElement | undefined;
+    expect(confirmBtn).toBeDefined();
+    await act(async () => {
+      confirmBtn!.click();
+      await flushMicrotasks();
+    });
+    expect(confirmBtn!.disabled).toBe(true);
+    expect(confirmBtn!.textContent).toBe("Closing class…");
 
     await act(async () => {
       resolveClose();
@@ -906,5 +925,101 @@ describe("TeacherPage deep-link join URL and live lesson switching", () => {
     );
     expect(container.textContent).toContain("Volume of a Cylinder");
     expect(container.textContent).toContain("Ada");
+  });
+});
+
+describe("TeacherPage destructive action confirmation", () => {
+  async function mountLiveClass() {
+    vi.useRealTimers();
+    localStorage.setItem(
+      HOSTING_KEY,
+      JSON.stringify({ code: "ABCDE", token: "tok-123" }),
+    );
+    clientMocks.fetchClassState.mockResolvedValue({
+      modified: true,
+      state: initialState,
+      etag: '"etag-live"',
+    });
+    clientMocks.closeClass.mockResolvedValue(undefined);
+
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root!.render(<TeacherPage />);
+      await flushMicrotasks();
+    });
+  }
+
+  function findButton(label: string): HTMLButtonElement | undefined {
+    return Array.from(container!.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === label,
+    );
+  }
+
+  it("styles Close class and Unbind this desk as destructive and requires inline confirmation before closing", async () => {
+    await mountLiveClass();
+
+    const exportBtn = findButton("Export CSV");
+    const closeBtn = findButton("Close class");
+    const unbindBtn = findButton("Leave this class view");
+
+    expect(exportBtn?.className).not.toContain("danger");
+    expect(closeBtn?.className).toContain("danger");
+    expect(unbindBtn?.className).toContain("danger");
+
+    // First click reveals inline confirmation without calling closeClass.
+    await act(async () => {
+      closeBtn!.click();
+      await flushMicrotasks();
+    });
+    expect(clientMocks.closeClass).not.toHaveBeenCalled();
+    expect(findButton("Confirm close")).toBeDefined();
+    expect(findButton("Cancel")).toBeDefined();
+
+    // Cancel dismisses the confirmation without calling closeClass.
+    await act(async () => {
+      findButton("Cancel")!.click();
+      await flushMicrotasks();
+    });
+    expect(clientMocks.closeClass).not.toHaveBeenCalled();
+    expect(findButton("Confirm close")).toBeUndefined();
+
+    // Second flow: click Close class, then Confirm close -> calls closeClass.
+    await act(async () => {
+      findButton("Close class")!.click();
+      await flushMicrotasks();
+    });
+    await act(async () => {
+      findButton("Confirm close")!.click();
+      await flushMicrotasks();
+    });
+    expect(clientMocks.closeClass).toHaveBeenCalledTimes(1);
+    expect(clientMocks.closeClass).toHaveBeenCalledWith("ABCDE", "tok-123");
+  });
+
+  it("requires inline confirmation for Unbind this desk and warns about stranding the live session", async () => {
+    await mountLiveClass();
+
+    await act(async () => {
+      findButton("Leave this class view")!.click();
+      await flushMicrotasks();
+    });
+
+    // Local host token must still exist until confirmed.
+    expect(localStorage.getItem(HOSTING_KEY)).not.toBeNull();
+    expect(container!.textContent).toMatch(/local host token/i);
+    expect(container!.textContent).toMatch(/strands the live session/i);
+    expect(findButton("Confirm unbind")).toBeDefined();
+    expect(findButton("Cancel")).toBeDefined();
+
+    // Confirming removes handlab.teacher.v1 and returns to hosting form.
+    await act(async () => {
+      findButton("Confirm unbind")!.click();
+      await flushMicrotasks();
+    });
+    expect(localStorage.getItem(HOSTING_KEY)).toBeNull();
+    expect(findButton("Host a class")).toBeDefined();
   });
 });

@@ -43,6 +43,10 @@ class MockFallbackEngine {
     this.emit?.((prev) => ({ ...prev, lineMode: on }));
   });
   undo = vi.fn();
+  redo = vi.fn();
+  setHistory(canUndo: boolean, canRedo: boolean) {
+    this.emit?.((prev) => ({ ...prev, canUndo, canRedo }));
+  }
   toggleSpin = vi.fn();
   toggleGrid = vi.fn();
   recenter = vi.fn();
@@ -471,7 +475,7 @@ describe("ShowcaseLab SolidMath focus restoration", () => {
     expect(lastEngine?.setClip).toHaveBeenLastCalledWith("y", 0);
   });
 
-  it("exposes Undo, Spin, Grid, and Recenter in the floating canvas action bar and omits them from Shapes", async () => {
+  it("exposes Undo, Redo, Spin, Grid, and Recenter in the floating canvas action bar and omits them from Shapes", async () => {
     const container = await mountLab();
 
     const actionButtons = Array.from(
@@ -481,19 +485,22 @@ describe("ShowcaseLab SolidMath focus restoration", () => {
     );
     expect(actionButtons.map((b) => normalizeText(b.textContent))).toEqual([
       "Undo",
+      "Redo",
       "Spin",
       "Grid",
       "Recenter",
     ]);
 
+    // Nothing to step through yet, so history buttons start disabled.
+    expect(actionButtons.slice(0, 2).every((b) => b.disabled)).toBe(true);
+    await act(async () => lastEngine!.setHistory(true, true));
+
     await act(async () => {
-      actionButtons[0].click();
-      actionButtons[1].click();
-      actionButtons[2].click();
-      actionButtons[3].click();
+      for (const b of actionButtons) b.click();
       await Promise.resolve();
     });
     expect(lastEngine?.undo).toHaveBeenCalledTimes(1);
+    expect(lastEngine?.redo).toHaveBeenCalledTimes(1);
     expect(lastEngine?.toggleSpin).toHaveBeenCalledTimes(1);
     expect(lastEngine?.toggleGrid).toHaveBeenCalledTimes(1);
     expect(lastEngine?.recenter).toHaveBeenCalledTimes(1);
