@@ -23,6 +23,7 @@
 
 import type {
   HandLandmarker,
+  HandLandmarkerResult,
   NormalizedLandmark,
 } from "@mediapipe/tasks-vision";
 import { createLandmarker } from "../lib/landmarker";
@@ -127,10 +128,7 @@ function detect(msg: DetectMsg): void {
     return;
   }
   const t0 = performance.now();
-  let res: {
-    landmarks?: NormalizedLandmark[][];
-    handednesses?: { categoryName?: string }[][];
-  };
+  let res: HandLandmarkerResult;
   try {
     res = landmarker.detectForVideo(msg.bitmap, msg.ts);
   } catch (err) {
@@ -148,7 +146,7 @@ function detect(msg: DetectMsg): void {
   const lms = res.landmarks ?? [];
   for (let h = 0; h < lms.length; h++) {
     hands.push(pack(lms[h]));
-    handed.push(res.handednesses?.[h]?.[0]?.categoryName ?? "");
+    handed.push(res.handedness?.[h]?.[0]?.categoryName ?? "");
   }
   ctx.postMessage(
     { type: "result", ts: msg.ts, detectMs, hands, handed },

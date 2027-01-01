@@ -103,7 +103,7 @@ function SolidMath({
   const id = mathIdFor(shape);
   const netPanelId = useId();
   const [netOpen, setNetOpen] = useState(false);
-  const [unfold, setUnfold] = useState(0.7);
+  const [netSpacing, setNetSpacing] = useState(0);
   const { wireframe, matMode, detail, clipAxis, clipPos } = studioState;
   const unfoldable = hasUnfoldableNet(id);
 
@@ -254,7 +254,7 @@ function SolidMath({
 
       {studio && (
         <>
-          <h3 className="solid-math__h">Unfold · 2D net</h3>
+          <h3 className="solid-math__h">2D net</h3>
           <div className="sc-chips">
             <button
               type="button"
@@ -270,25 +270,33 @@ function SolidMath({
             <div id={netPanelId}>
               {id !== "knot" ? (
                 <>
-                  <NetSvg shape={id} unfold={unfold} />
+                  <NetSvg shape={id} dims={dims} spacing={netSpacing} />
                   {unfoldable && (
-                    <label className="sc-slider">
-                      <span className="sc-slider__head">
-                        <span>Unfold</span>
-                        <b>{Math.round(unfold * 100)}%</b>
-                      </span>
-                      <input
-                        type="range"
-                        min={0}
-                        max={1}
-                        step={0.01}
-                        value={unfold}
-                        style={sliderTrackStyle(unfold, 0, 1)}
-                        onChange={(e) => setUnfold(Number(e.target.value))}
-                        aria-label="Unfold amount"
-                        aria-valuetext={`${Math.round(unfold * 100)}%`}
-                      />
-                    </label>
+                    <>
+                      <label className="sc-slider">
+                        <span className="sc-slider__head">
+                          <span>Face spacing</span>
+                          <b>{Math.round(netSpacing * 100)}%</b>
+                        </span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={1}
+                          step={0.01}
+                          value={netSpacing}
+                          style={sliderTrackStyle(netSpacing, 0, 1)}
+                          onChange={(e) =>
+                            setNetSpacing(Number(e.target.value))
+                          }
+                          aria-label="Face spacing"
+                          aria-valuetext={`${Math.round(netSpacing * 100)}%`}
+                        />
+                      </label>
+                      <p className="sc-note">
+                        Joined along fold creases — slide right to separate
+                        faces.
+                      </p>
+                    </>
                   )}
                 </>
               ) : (
