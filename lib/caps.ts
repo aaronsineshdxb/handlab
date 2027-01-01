@@ -17,6 +17,7 @@ export interface DeviceSignals {
 
 /** Read the signals this browser exposes. Missing APIs stay undefined. */
 export function readDeviceSignals(): DeviceSignals {
+  if (typeof navigator === "undefined") return {};
   const nav = navigator as Navigator & {
     deviceMemory?: number;
     connection?: { saveData?: boolean; effectiveType?: string };
