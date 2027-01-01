@@ -104,6 +104,7 @@ export interface LabEngine extends SceneControlApi {
   setDetail?: (level: number) => void;
   setClip?: (axis: ClipAxis, pos: number) => void;
   setSpawnScale?: (x: number, y: number, z: number) => void;
+  setSelectedScale?: (x: number, y: number, z: number) => void;
   setShape: (s: ShapeName) => void;
   setColor: (c: string) => void;
   setLineMode: (on: boolean) => void;
@@ -136,6 +137,11 @@ export interface LabEngine extends SceneControlApi {
   dispose: () => void;
 }
 
+export interface SelectedSolidState {
+  shape: ShapeName;
+  scale: [number, number, number];
+}
+
 export interface UiState {
   shape: ShapeName;
   color: string;
@@ -144,6 +150,7 @@ export interface UiState {
   spin: boolean;
   grid: boolean;
   cam: CamState;
+  selected: SelectedSolidState | null;
 }
 
 export const initialUiState: UiState = {
@@ -154,6 +161,7 @@ export const initialUiState: UiState = {
   spin: false,
   grid: true,
   cam: "idle",
+  selected: null,
 };
 
 export const SHAPES: ShapeName[] = [
@@ -562,9 +570,12 @@ export class HandLabEngine {
       this.toast("scaling — spread to enlarge, close to shrink");
       this.opts.onAnnounce?.("Scaling started", "polite");
     },
-    onEnd: (_t, factor) => {
+    onEnd: (t, factor) => {
       this.toast(`scaled x${factor.toFixed(2)}`);
       this.opts.onAnnounce?.(`Scaled ${factor.toFixed(2)} times`, "polite");
+      if (t === this.selected) {
+        this.emit();
+      }
       this.opts.onScene?.();
     },
   });
@@ -1083,6 +1094,11 @@ export class HandLabEngine {
 
   setShape(s: ShapeName): void {
     this.shape = s;
+    if (this.selected && this.shapeOf(this.selected) !== s) {
+      this.selected = null;
+      this.selectRing.visible = false;
+      this.opts.onScene?.();
+    }
     this.emit();
   }
 
@@ -1095,8 +1111,29 @@ export class HandLabEngine {
    *  blow up the scene. Existing meshes keep their scale. */
   setSpawnScale(x: number, y: number, z: number): void {
     const cl = (v: number): number =>
-      Number.isFinite(v) ? Math.min(4, Math.max(0.2, v)) : 1;
+      Number.isFinite(v) ? Math.min(SCALE_MAX, Math.max(SCALE_MIN, v)) : 1;
     this.spawnScale = [cl(x), cl(y), cl(z)];
+  }
+
+  /** Resize the currently selected mesh live (driven by dimension sliders).
+   *  Clamps each axis to SCALE_MIN..SCALE_MAX, updates hit radius, marks
+   *  shadows dirty, and resizes the selection ring immediately. */
+  setSelectedScale(x: number, y: number, z: number): void {
+    const m = this.selected;
+    if (!m) return;
+    const cl = (v: number): number =>
+      Number.isFinite(v) ? Math.min(SCALE_MAX, Math.max(SCALE_MIN, v)) : 1;
+    const sx = cl(x);
+    const sy = cl(y);
+    const sz = cl(z);
+    m.scale.set(sx, sy, sz);
+    const s = this.shapeOf(m);
+    const hr = this.hrFor(s) * Math.max(sx, sy, sz);
+    m.userData.hr = hr;
+    this.shadowsDirty = true;
+    if (this.selectRing.visible) {
+      this.selectRing.scale.setScalar(hr * 1.12);
+    }
   }
 
   /** Place the current shape at the scene centre — the hero solid that
@@ -1572,6 +1609,15 @@ export class HandLabEngine {
 
   /* ================= internals ================= */
 
+  private selectedState(): SelectedSolidState | null {
+    const m = this.selected;
+    if (!m) return null;
+    return {
+      shape: this.shapeOf(m),
+      scale: [m.scale.x, m.scale.y, m.scale.z],
+    };
+  }
+
   private emit(): void {
     this.opts.emit({
       shape: this.shape,
@@ -1581,6 +1627,7 @@ export class HandLabEngine {
       spin: this.controls.autoRotate,
       grid: this.chrome.gridVisible,
       cam: this.camState(),
+      selected: this.selectedState(),
     });
   }
 
@@ -1893,7 +1940,16 @@ export class HandLabEngine {
     const changed = this.selected !== m;
     this.selected = m;
     this.selectRing.visible = !!m;
-    if (changed) this.opts.onScene?.();
+    if (m) {
+      this.selectRing.position.copy(m.position);
+      this.selectRing.scale.setScalar(
+        ((m.userData.hr as number | undefined) || 1) * 1.12,
+      );
+    }
+    if (changed) {
+      this.emit?.();
+      this.opts.onScene?.();
+    }
   }
 
   /* ---------- pinch = click/down ; release = up ---------- */
@@ -1953,7 +2009,7 @@ export class HandLabEngine {
           /* tapped a vertex — nothing to place */
         } else if (this.shiftAtDown) {
           // Shift+tap forces shape creation even in line mode.
-          this.placeOrSelectAtCursor();
+          this.placeOrSelectAtCursor(true);
         } else if (this.lineMode) {
           if (this.grabbed) {
             // Press started on a solid — select it instead of dropping a
@@ -1964,7 +2020,7 @@ export class HandLabEngine {
             this.placeLinePoint(this.cursor.position);
           }
         } else {
-          this.placeOrSelectAtCursor();
+          this.placeOrSelectAtCursor(false);
         }
       }
       this.grabbed = null;
@@ -1974,9 +2030,14 @@ export class HandLabEngine {
     this.emitMath();
   }
 
-  private placeOrSelectAtCursor(): void {
+  private placeOrSelectAtCursor(forcePlace = false): void {
     const hit = this.nearestTo(this.cursor.position, 0.8);
     if (!hit) {
+      if (!forcePlace && this.selected) {
+        this.setSelected(null);
+        this.toast("selection cleared");
+        return;
+      }
       this.setSelected(this.placeAt(this.cursor.position));
       this.toast("placed " + this.shape);
     } else {

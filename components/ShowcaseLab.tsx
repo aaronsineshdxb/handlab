@@ -28,6 +28,7 @@ import { createWorkerTracker } from "../lib/handTracker";
 import { clearToast, showToast as showToastEl } from "../lib/toast";
 import {
   SHAPE_DEFS,
+  dimsFromScale,
   spawnScaleFor,
   type ShapeDims,
 } from "../lib/geometry/math";
@@ -130,6 +131,31 @@ function defaultsFor(shape: ShapeName): ShapeDims {
   const mid = mathIdFor(shape);
   if (mid === "knot") return { a: 1 };
   return { ...SHAPE_DEFS[mid].defaults };
+}
+
+function scaleForDims(
+  shape: ShapeName,
+  dims: ShapeDims,
+): [number, number, number] {
+  const mid = mathIdFor(shape);
+  if (mid === "knot") {
+    const k = dims.a ?? 1;
+    return [k, k, k];
+  }
+  return spawnScaleFor(mid, dims);
+}
+
+function dimsForSelection(
+  shape: ShapeName,
+  scale: readonly [number, number, number],
+): ShapeDims {
+  const mid = mathIdFor(shape);
+  if (mid === "knot") {
+    const avg = (scale[0] + scale[1] + scale[2]) / 3;
+    const k = Number.isFinite(avg) ? Math.min(2.5, Math.max(0.4, avg)) : 1;
+    return { a: k };
+  }
+  return dimsFromScale(mid, scale);
 }
 
 function isNarrowViewport(): boolean {
@@ -400,13 +426,42 @@ function UnifiedLab() {
     prefetchHandAssets();
   }, []);
 
+  const uiShapeRef = useRef<ShapeName>(ui.shape);
+  uiShapeRef.current = ui.shape;
+  const uiSelectedRef = useRef(ui.selected);
+  uiSelectedRef.current = ui.selected;
+
   const setDim = useCallback((key: keyof ShapeDims, value: number) => {
-    setDims((d) => ({ ...d, [key]: value }));
+    setDims((prev) => {
+      const next = { ...prev, [key]: value };
+      const eng = engineRef.current;
+      if (eng) {
+        const sel = uiSelectedRef.current;
+        const targetShape = sel ? sel.shape : uiShapeRef.current;
+        const [x, y, z] = scaleForDims(targetShape, next);
+        if (sel) {
+          eng.setSelectedScale?.(x, y, z);
+        }
+        eng.setSpawnScale?.(x, y, z);
+      }
+      return next;
+    });
   }, []);
 
   const resetDims = useCallback(() => {
-    setDims(defaultsFor(ui.shape));
-  }, [ui.shape]);
+    const sel = uiSelectedRef.current;
+    const targetShape = sel ? sel.shape : uiShapeRef.current;
+    const next = defaultsFor(targetShape);
+    setDims(next);
+    const eng = engineRef.current;
+    if (eng) {
+      const [x, y, z] = scaleForDims(targetShape, next);
+      if (sel) {
+        eng.setSelectedScale?.(x, y, z);
+      }
+      eng.setSpawnScale?.(x, y, z);
+    }
+  }, []);
 
   const setWireframe = useCallback((wireframe: boolean) => {
     setStudioState((s) => ({ ...s, wireframe }));
@@ -424,27 +479,43 @@ function UnifiedLab() {
     setStudioState((s) => ({ ...s, clipPos }));
   }, []);
 
-  // Live spawn size (ratios vs defaults keep legacy mesh sizes at defaults).
+  // Keep future spawn scale aligned with the active slider dimensions.
+  const activeShapeForScale: ShapeName = ui.selected
+    ? ui.selected.shape
+    : ui.shape;
   useEffect(() => {
     const eng = engineRef.current;
     if (!eng?.setSpawnScale) return;
-    const mid = mathIdFor(ui.shape);
-    if (mid === "knot") {
-      const k = dims.a ?? 1;
-      eng.setSpawnScale(k, k, k);
-      return;
-    }
-    const [x, y, z] = spawnScaleFor(mid, dims);
+    const [x, y, z] = scaleForDims(activeShapeForScale, dims);
     eng.setSpawnScale(x, y, z);
-  }, [ui.shape, dims, engineRev]);
+  }, [activeShapeForScale, dims, engineRev]);
 
-  // Switching solids resets the math panel to that solid's reference dims.
+  // Switching the spawn shape resets the math panel to that shape's defaults.
   const shapeRef = useRef<ShapeName>(initialUiState.shape);
   useEffect(() => {
     if (shapeRef.current === ui.shape) return;
     shapeRef.current = ui.shape;
-    setDims(defaultsFor(ui.shape));
+    if (!uiSelectedRef.current) {
+      setDims(defaultsFor(ui.shape));
+    }
   }, [ui.shape]);
+
+  // Bidirectional selection sync: selecting a solid in the scene (or finishing
+  // a two-hand pinch-scale gesture) loads that solid's dimensions into the
+  // sliders and SolidMath without resetting to defaults.
+  const prevSelectedShapeRef = useRef<ShapeName | null>(null);
+  useEffect(() => {
+    if (ui.selected) {
+      prevSelectedShapeRef.current = ui.selected.shape;
+      setDims(dimsForSelection(ui.selected.shape, ui.selected.scale));
+      return;
+    }
+    const prevShape = prevSelectedShapeRef.current;
+    prevSelectedShapeRef.current = null;
+    if (prevShape && prevShape !== uiShapeRef.current) {
+      setDims(defaultsFor(uiShapeRef.current));
+    }
+  }, [ui.selected]);
 
   const closeDrawer = useCallback((restoreFocus = false) => {
     const prev = lastDrawerRef.current;
@@ -813,8 +884,11 @@ function UnifiedLab() {
 
   const shapes = useMemo(() => (studio ? [...SHAPES] : FOUNDATIONS), [studio]);
 
-  const mid = mathIdFor(ui.shape);
-  const shapeLabel = SHAPE_LABELS[ui.shape];
+  const hasSelected = ui.selected !== null;
+  const activeShape: ShapeName = ui.selected ? ui.selected.shape : ui.shape;
+  const mid = mathIdFor(activeShape);
+  const shapeLabel = SHAPE_LABELS[activeShape];
+  const targetLabel = hasSelected ? "Selected" : "Next solid";
   const params = mid === "knot" ? [] : SHAPE_DEFS[mid].params;
   const paramDefault = (key: keyof ShapeDims): number =>
     mid === "knot" ? 1 : Number(SHAPE_DEFS[mid].defaults[key] ?? 0);
@@ -1530,8 +1604,9 @@ function UnifiedLab() {
           {mathOpen && (
             <SolidMath
               key="solid-math-panel"
-              shape={ui.shape}
+              shape={activeShape}
               dims={dims}
+              target={hasSelected ? "selected" : "next"}
               onReset={resetDims}
               onClose={handleCloseMath}
               autoFocus={mathAutoFocus}
@@ -1591,7 +1666,16 @@ function UnifiedLab() {
 
       <div className="sc-bottom-stack">
         <section className="sc-params" aria-label="Dimensions">
-          <b className="sc-params__shape">{shapeLabel}</b>
+          <div className="sc-params__meta">
+            <b className="sc-params__shape">{shapeLabel}</b>
+            <span
+              className={
+                "sc-params__target" + (hasSelected ? " is-selected" : "")
+              }
+            >
+              {targetLabel}
+            </span>
+          </div>
           {mid === "knot" ? (
             <label className="sc-slider">
               <span className="sc-slider__head">

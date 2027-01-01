@@ -42,6 +42,7 @@ export interface StudioState {
 interface SolidMathProps {
   shape: ShapeName;
   dims: ShapeDims;
+  target?: "selected" | "next";
   onReset: () => void;
   onClose?: () => void;
   autoFocus?: boolean;
@@ -82,6 +83,7 @@ function Chip({
 function SolidMath({
   shape,
   dims,
+  target,
   onReset,
   onClose,
   autoFocus = true,
@@ -125,13 +127,20 @@ function SolidMath({
         exit: reduce ? { opacity: 0 } : { opacity: 0, x: 14, scale: 0.985 },
       };
 
+  const targetLabel =
+    target === "selected"
+      ? "Selected"
+      : target === "next"
+        ? "Next solid"
+        : "live math";
+
   return (
     <DrawerPanel
       id="solid-math-panel"
       className="solid-math"
       headClassName="solid-math__head"
       ariaLabel="Solid mathematics"
-      title={`${id === "knot" ? "Torus knot" : SHAPE_DEFS[id].label} · live math`}
+      title={`${id === "knot" ? "Torus knot" : SHAPE_DEFS[id].label} · ${targetLabel}`}
       onClose={onClose}
       closeClassName="solid-math__close"
       autoFocus={autoFocus}

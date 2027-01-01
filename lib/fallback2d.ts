@@ -18,6 +18,7 @@ import {
   type HudNodes,
   type Measurement,
   type SceneData,
+  type SelectedSolidState,
   type ShapeName,
   type StudioMaterial,
 } from "./engine";
@@ -40,7 +41,12 @@ import {
   loadSceneFromStorage,
   saveSceneToStorage,
 } from "./sceneStorage";
-import { SCALE_MAX, SCALE_MIN, TwoHandScaleController } from "./twoHandScale";
+import {
+  SCALE_MAX,
+  SCALE_MIN,
+  TwoHandScaleController,
+  clampedUniformScale,
+} from "./twoHandScale";
 import { handleSharedLabShortcut } from "./labShortcuts";
 import {
   ACCENTS,
@@ -95,8 +101,10 @@ interface Obj2D {
   /** Depth (toward the camera). 0 = the original single plane. */
   z: number;
   rot: number;
-  /** Uniform scale (two-hand pinch). Defaults to 1 for legacy objects. */
-  k: number;
+  /** Per-axis scale [sx, sy, sz] (parity with WebGL Three.js mesh.scale). */
+  sx: number;
+  sy: number;
+  sz: number;
 }
 
 interface Chain2D {
@@ -143,6 +151,7 @@ export class HandLabFallbackEngine {
 
   private shape: ShapeName = initialUiState.shape;
   private color: string = initialUiState.color;
+  private spawnScale: [number, number, number] = [1, 1, 1];
   private lineMode = false;
   private snapOn = true;
   private spin = false;
@@ -248,24 +257,34 @@ export class HandLabFallbackEngine {
   private anchor: { hx: number; hy: number; bx: number; by: number } | null =
     null;
   // two-hand pinch-scale (mirrors the WebGL engine gesture)
-  private scaleCtrl = new TwoHandScaleController<Obj2D, number>({
+  private scaleCtrl = new TwoHandScaleController<
+    Obj2D,
+    [number, number, number]
+  >({
     pickTarget: () =>
       this.dragging ??
       this.selected ??
       this.hovered ??
       this.nearestObj(this.cursor.x, this.cursor.y, 0.5),
     isTargetAlive: (t) => this.objs.includes(t),
-    captureStart: (t) => t.k ?? 1,
-    applyScale: (t, startK, factor) => {
-      t.k = Math.min(SCALE_MAX, Math.max(SCALE_MIN, startK * factor));
+    captureStart: (t) => [t.sx, t.sy, t.sz],
+    applyScale: (t, start, factor) => {
+      const [sx, sy, sz] = clampedUniformScale(start, factor);
+      t.sx = sx;
+      t.sy = sy;
+      t.sz = sz;
     },
     onStart: () => {
       this.toast("scaling — spread to enlarge, close to shrink (2D)");
       this.opts.onAnnounce?.("Scaling started", "polite");
     },
-    onEnd: (_t, factor) => {
+    onEnd: (t, factor) => {
       this.toast(`scaled x${factor.toFixed(2)} (2D)`);
       this.opts.onAnnounce?.(`Scaled ${factor.toFixed(2)} times`, "polite");
+      if (t === this.selected) {
+        this.emit();
+      }
+      this.opts.onScene?.();
     },
   });
   private shortcutsEnabled = true;
@@ -384,11 +403,29 @@ export class HandLabFallbackEngine {
 
   setShape(s: ShapeName): void {
     this.shape = s;
+    if (this.selected && this.selected.s !== s) {
+      this.selected = null;
+      this.opts.onScene?.();
+    }
     this.emit();
   }
   setColor(c: string): void {
     this.color = c;
     this.emit();
+  }
+  setSpawnScale(x: number, y: number, z: number): void {
+    const cl = (v: number): number =>
+      Number.isFinite(v) ? Math.min(SCALE_MAX, Math.max(SCALE_MIN, v)) : 1;
+    this.spawnScale = [cl(x), cl(y), cl(z)];
+  }
+  setSelectedScale(x: number, y: number, z: number): void {
+    const o = this.selected;
+    if (!o) return;
+    const cl = (v: number): number =>
+      Number.isFinite(v) ? Math.min(SCALE_MAX, Math.max(SCALE_MIN, v)) : 1;
+    o.sx = cl(x);
+    o.sy = cl(y);
+    o.sz = cl(z);
   }
   setLineMode(on: boolean): void {
     this.lineMode = on;
@@ -412,13 +449,13 @@ export class HandLabFallbackEngine {
   undo(): void {
     const m = this.objs.pop();
     if (m) {
-      if (this.selected === m) this.selected = null;
+      if (this.selected === m) this.setSelected(null);
       this.setCount();
     }
   }
   clearAll(): void {
     this.objs.length = 0;
-    this.selected = null;
+    this.setSelected(null);
     this.setCount();
   }
   recenter(): void {
@@ -461,9 +498,8 @@ export class HandLabFallbackEngine {
         c: o.c,
         p: [o.x, o.y, o.z ?? 0],
         r: [0, 0, o.rot],
-        // k is a uniform scale: a z of 1 flattened the shape in the WebGL
-        // engine, which applies all three components.
-        k: [o.k, o.k, o.k],
+        // Preserve per-axis scale [sx, sy, sz] (matches WebGL exportScene).
+        k: [o.sx, o.sy, o.sz],
       })),
       chains: this.chains.map((L) =>
         L.pts.map((p) => [p.x, p.y, 0] as [number, number, number]),
@@ -497,6 +533,13 @@ export class HandLabFallbackEngine {
     this.clearAll();
     this.clearLines();
     for (const o of data.objects) {
+      const cl = (v: unknown, fb = 1): number =>
+        typeof v === "number" && Number.isFinite(v)
+          ? Math.min(SCALE_MAX, Math.max(SCALE_MIN, v))
+          : fb;
+      const sx = cl(o.k?.[0], 1);
+      const sy = cl(o.k?.[1], sx);
+      const sz = cl(o.k?.[2], sx);
       this.objs.push({
         id: this.idSeq++,
         s: o.s,
@@ -505,10 +548,9 @@ export class HandLabFallbackEngine {
         y: o.p[1],
         z: Math.max(-4, Math.min(4, o.p[2] ?? 0)),
         rot: o.r[2] ?? 0,
-        k:
-          o.k?.[0] && Number.isFinite(o.k[0])
-            ? Math.min(SCALE_MAX, Math.max(SCALE_MIN, o.k[0]))
-            : 1,
+        sx,
+        sy,
+        sz,
       });
     }
     for (const ch of data.chains) {
@@ -598,6 +640,24 @@ export class HandLabFallbackEngine {
 
   /* ---------- internals ---------- */
 
+  private selectedState(): SelectedSolidState | null {
+    const o = this.selected;
+    if (!o) return null;
+    return {
+      shape: o.s,
+      scale: [o.sx ?? 1, o.sy ?? 1, o.sz ?? 1],
+    };
+  }
+
+  private setSelected(o: Obj2D | null): void {
+    const changed = this.selected !== o;
+    this.selected = o;
+    if (changed) {
+      this.emit?.();
+      this.opts.onScene?.();
+    }
+  }
+
   private emit(): void {
     this.opts.emit({
       shape: this.shape,
@@ -607,6 +667,7 @@ export class HandLabFallbackEngine {
       spin: this.spin,
       grid: this.grid,
       cam: this._cam,
+      selected: this.selectedState(),
     });
   }
 
@@ -755,15 +816,21 @@ export class HandLabFallbackEngine {
 
   selectObjectByIndex(index: number | null): void {
     if (index === null) {
-      this.selected = null;
-      this.opts.onScene?.();
+      if (this.setSelected) this.setSelected(null);
+      else {
+        this.selected = null;
+        this.opts.onScene?.();
+      }
       this.toast("selection cleared");
       return;
     }
     const target = this.objs[index];
     if (!target) return;
-    this.selected = target;
-    this.opts.onScene?.();
+    if (this.setSelected) this.setSelected(target);
+    else {
+      this.selected = target;
+      this.opts.onScene?.();
+    }
     this.toast(
       `selected #${index + 1} ${target.s} at ${formatCoords(target.x, target.y, target.z)}`,
     );
@@ -811,7 +878,10 @@ export class HandLabFallbackEngine {
     if (!target) return false;
     const idx = this.objs.indexOf(target);
     if (idx !== -1) this.objs.splice(idx, 1);
-    if (this.selected === target) this.selected = null;
+    if (this.selected === target) {
+      if (this.setSelected) this.setSelected(null);
+      else this.selected = null;
+    }
     if (this.dragging === target) this.dragging = null;
     if (this.hovered === target) this.hovered = null;
     this.setCount();
@@ -1120,7 +1190,7 @@ export class HandLabFallbackEngine {
         // Press started on a solid — grab it so shapes stay movable
         // without leaving line mode. Empty space still drops line points;
         // Shift+click forces shape creation (see below).
-        this.selected = hit;
+        this.setSelected(hit);
         this.dragging = hit;
         return;
       }
@@ -1136,16 +1206,23 @@ export class HandLabFallbackEngine {
     }
     const hit = this.nearestObj(p.x, p.y, 0.5);
     if (hit) {
-      this.selected = hit;
+      this.setSelected(hit);
       this.dragging = hit;
+    } else if (e.shiftKey) {
+      this.placeShapeAt(p);
+      this.pinchHeld = false;
     } else if (this.sw3d) {
       // In Rust/WASM 3D mode, left-dragging empty space orbits the camera
-      // (matching Three.js OrbitControls), while a quick click places a shape.
+      // (matching Three.js OrbitControls), while a quick click deselects
+      // (when a solid is selected) or places a shape (when nothing is selected).
       this.pendingOrbit = true;
       this.orbitStartX = e.clientX;
       this.orbitStartY = e.clientY;
       this.orbitLastX = e.clientX;
       this.orbitLastY = e.clientY;
+    } else if (this.selected) {
+      this.setSelected(null);
+      this.toast("selection cleared");
     } else {
       this.placeShapeAt(p);
     }
@@ -1153,7 +1230,12 @@ export class HandLabFallbackEngine {
 
   private onPointerUp = (): void => {
     if (this.pendingOrbit && !this.orbiting) {
-      this.placeShapeAt(this.downPos);
+      if (this.selected) {
+        this.setSelected(null);
+        this.toast("selection cleared");
+      } else {
+        this.placeShapeAt(this.downPos);
+      }
     }
     this.pendingOrbit = false;
     this.orbiting = false;
@@ -1169,6 +1251,7 @@ export class HandLabFallbackEngine {
   /** Shared shape spawn (mouse Shift+click, keyboard P, toolbar place).
    *  z defaults to the live cursor depth (mouse hits the z=0 plane). */
   private placeShapeAt(p: { x: number; y: number; z?: number }): void {
+    const [sx, sy, sz] = this.spawnScale ?? [1, 1, 1];
     const o: Obj2D = {
       id: this.idSeq++,
       s: this.shape,
@@ -1177,10 +1260,13 @@ export class HandLabFallbackEngine {
       y: p.y,
       z: p.z ?? this.cursor.z,
       rot: 0,
-      k: 1,
+      sx,
+      sy,
+      sz,
     };
     this.objs.push(o);
-    this.selected = o;
+    if (this.setSelected) this.setSelected(o);
+    else this.selected = o;
     this.setCount();
     this.toast("placed " + this.shape + " (2D)");
   }
@@ -1448,7 +1534,8 @@ export class HandLabFallbackEngine {
             // Pinched on a solid in line mode — select/drag it instead of
             // dropping a line point. Empty space still draws lines; the
             // toolbar place button (or P key) creates solids.
-            this.selected = hit;
+            if (this.setSelected) this.setSelected(hit);
+            else this.selected = hit;
             this.dragging = hit;
           } else {
             this.placeLinePoint({ ...this.cursor });
@@ -1456,9 +1543,11 @@ export class HandLabFallbackEngine {
         } else {
           const hit = this.nearestObj(this.cursor.x, this.cursor.y, 0.5);
           if (hit) {
-            this.selected = hit;
+            if (this.setSelected) this.setSelected(hit);
+            else this.selected = hit;
             this.dragging = hit;
           } else {
+            const [sx, sy, sz] = this.spawnScale ?? [1, 1, 1];
             const o: Obj2D = {
               id: this.idSeq++,
               s: this.shape,
@@ -1467,10 +1556,13 @@ export class HandLabFallbackEngine {
               y: this.cursor.y,
               z: this.cursor.z,
               rot: 0,
-              k: 1,
+              sx,
+              sy,
+              sz,
             };
             this.objs.push(o);
-            this.selected = o;
+            if (this.setSelected) this.setSelected(o);
+            else this.selected = o;
             this.setCount();
           }
         }
@@ -1608,13 +1700,20 @@ export class HandLabFallbackEngine {
     // objects
     for (const o of this.objs) {
       const s = this.toScreen(o.x, o.y);
-      const r = base * 0.32 * (o.k ?? 1);
-      this.paintShape(g, o.s, s.x, s.y, r, o.c, o.rot);
+      const baseR = base * 0.32;
+      const sx = o.sx ?? 1;
+      const sy = o.sy ?? 1;
+      g.save();
+      g.translate(s.x, s.y);
+      g.scale(sx, sy);
+      this.paintShape(g, o.s, 0, 0, baseR, o.c, o.rot);
+      g.restore();
       if (o === this.hovered || o === this.selected) {
+        const ringR = baseR * Math.max(sx, sy) + 8;
         g.strokeStyle = o === this.selected ? "#ff5d7a" : C.unselected;
         g.lineWidth = 2;
         g.beginPath();
-        g.arc(s.x, s.y, r + 8, 0, 7);
+        g.arc(s.x, s.y, ringR, 0, 7);
         g.stroke();
       }
     }
@@ -1721,7 +1820,9 @@ export class HandLabFallbackEngine {
       q(o.x);
       q(o.y);
       q(o.z ?? 0);
-      q(o.k ?? 1);
+      q(o.sx ?? 1);
+      q(o.sy ?? 1);
+      q(o.sz ?? 1);
       q(o.rot);
       qStr(o.c);
       sig = Math.imul(sig ^ (o === this.hovered ? 1 : 0), 0x01000193);
@@ -1762,14 +1863,13 @@ export class HandLabFallbackEngine {
 
     const desc = this.swObjDesc;
     for (const o of this.objs) {
-      const k = o.k ?? 1;
       desc.shape = o.s;
       desc.x = o.x;
       desc.y = o.y;
       desc.z = o.z ?? 0;
-      desc.sx = k;
-      desc.sy = k;
-      desc.sz = k;
+      desc.sx = o.sx ?? 1;
+      desc.sy = o.sy ?? 1;
+      desc.sz = o.sz ?? 1;
       desc.rotY = o.rot;
       desc.rotX = 0.2;
       desc.rgb = this.cachedRgb(o.c, 0x0ea5e9);

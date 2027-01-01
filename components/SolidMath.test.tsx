@@ -49,6 +49,44 @@ describe("SolidMath accessibility", () => {
       '<div class="sc-chips" role="group" aria-labelledby="solid-math-slice-heading">',
     );
   });
+
+  it("displays Selected vs Next solid target indicator in the panel title", () => {
+    const selectedHtml = renderToStaticMarkup(
+      <SolidMath
+        shape="cylinder"
+        dims={{ r: 3.2, h: 6 }}
+        target="selected"
+        onReset={() => {}}
+        studio={false}
+        is2D={false}
+        studioState={DEFAULT_STUDIO_STATE}
+        onWireframe={() => {}}
+        onMatMode={() => {}}
+        onDetail={() => {}}
+        onClipAxis={() => {}}
+        onClipPos={() => {}}
+      />,
+    );
+    expect(selectedHtml).toContain("Cylinder · Selected");
+
+    const nextHtml = renderToStaticMarkup(
+      <SolidMath
+        shape="prism"
+        dims={{ w: 4, h: 5, d: 3 }}
+        target="next"
+        onReset={() => {}}
+        studio={false}
+        is2D={false}
+        studioState={DEFAULT_STUDIO_STATE}
+        onWireframe={() => {}}
+        onMatMode={() => {}}
+        onDetail={() => {}}
+        onClipAxis={() => {}}
+        onClipPos={() => {}}
+      />,
+    );
+    expect(nextHtml).toContain("Rect. Prism · Next solid");
+  });
 });
 
 describe("SolidMath memoization", () => {
