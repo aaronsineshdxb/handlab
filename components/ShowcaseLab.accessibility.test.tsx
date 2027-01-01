@@ -577,7 +577,15 @@ describe("ShowcaseLab SolidMath focus restoration", () => {
     });
     const lessonsDrawer = container.querySelector("#sc-drawer-lessons");
     expect(lessonsDrawer).not.toBeNull();
+    for (let i = 0; i < 60; i++) {
+      if ((lessonsDrawer!.textContent ?? "").includes("Export lesson")) break;
+      await act(async () => {
+        await new Promise<void>((resolve) => setTimeout(resolve, 10));
+      });
+    }
+    expect(lessonsDrawer!.textContent ?? "").toContain("Export lesson");
     expect(lessonsDrawer!.textContent ?? "").not.toContain("Teacher desk");
+    expect(lessonsDrawer!.querySelector('a[href="/teacher"]')).toBeNull();
   });
 
   it("moves focus from Lines drawer Finish to Place shape chip when line mode exits", async () => {

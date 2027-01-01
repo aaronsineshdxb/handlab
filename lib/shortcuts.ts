@@ -68,15 +68,19 @@ export type ShortcutKeyEvent = Pick<
 >;
 
 /** Returns true only when single-key shortcuts are enabled, no non-shift
- *  modifier or key repeat is active, no interactive control is targeted, and
- *  the workspace canvas itself holds keyboard focus. */
+ *  modifier or (unless `allowRepeat` is true) key repeat is active, no
+ *  interactive control is targeted, and the workspace canvas itself holds
+ *  keyboard focus. */
 export function canFireSingleKeyShortcut(
   e: ShortcutKeyEvent,
   canvas: HTMLElement | null,
   enabled: boolean,
+  allowRepeat = false,
 ): boolean {
   if (!enabled) return false;
-  if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return false;
+  if (e.metaKey || e.ctrlKey || e.altKey || (!allowRepeat && e.repeat)) {
+    return false;
+  }
   if (!canvas || typeof document === "undefined") return false;
   if (isInteractiveElement(e.target)) return false;
   if (document.activeElement !== canvas) return false;
