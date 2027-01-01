@@ -12,6 +12,7 @@
  */
 import type {
   HandLandmarker,
+  HandLandmarkerResult,
   NormalizedLandmark,
 } from "@mediapipe/tasks-vision";
 import { acquireCamera } from "./camera";
@@ -473,16 +474,10 @@ export class HandCameraPipeline {
     // detected right away — stamp the rate limiter here.
     this.lastVideoT = video.currentTime;
     this.lastDetectAt = now;
-    let res: {
-      landmarks?: NormalizedLandmark[][];
-      handednesses?: { categoryName?: string }[][];
-    };
+    let res: HandLandmarkerResult;
     const inferT0 = performance.now();
     try {
-      res = this.landmarker!.detectForVideo(
-        video,
-        now,
-      ) as unknown as typeof res;
+      res = this.landmarker!.detectForVideo(video, now);
     } catch {
       return;
     }
@@ -490,7 +485,7 @@ export class HandCameraPipeline {
     perf.detect.push(inferMs);
     this.detectAccum += inferMs;
     this.detectN++;
-    this.opts.onHands(res.landmarks ?? [], res.handednesses);
+    this.opts.onHands(res.landmarks ?? [], res.handedness);
   };
 
   dispose(): void {
