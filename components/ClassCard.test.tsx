@@ -243,4 +243,82 @@ describe("ClassCard accessibility", () => {
     expect(nameInput.getAttribute("aria-invalid")).toBe("true");
     expect(nameInput.getAttribute("aria-describedby")).toBe(alert!.id);
   });
+
+  it("prefills initialCode and focuses Your name when autoFocusName is true", () => {
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    act(() => {
+      root?.render(
+        <ClassCard
+          classState={null}
+          initialCode="k7m4p"
+          autoFocusName
+          onJoined={() => {}}
+          onLeft={() => {}}
+        />,
+      );
+    });
+
+    const codeInput = container.querySelector(
+      'input[aria-label="Class code"]',
+    ) as HTMLInputElement;
+    const nameInput = container.querySelector(
+      'input[aria-label="Your name"]',
+    ) as HTMLInputElement;
+
+    expect(codeInput.value).toBe("K7M4P");
+    expect(document.activeElement).toBe(nameInput);
+
+    // Clearing the prefilled code must stick, so a wrong link can be corrected.
+    setNativeValue(codeInput, "");
+    expect(codeInput.value).toBe("");
+  });
+
+  it("shows specific inline validation errors on submit with a short code or blank name", () => {
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    act(() => {
+      root?.render(
+        <ClassCard classState={null} onJoined={() => {}} onLeft={() => {}} />,
+      );
+    });
+
+    const codeInput = container.querySelector(
+      'input[aria-label="Class code"]',
+    ) as HTMLInputElement;
+    const nameInput = container.querySelector(
+      'input[aria-label="Your name"]',
+    ) as HTMLInputElement;
+    const joinBtn = [...container.querySelectorAll("button")].find(
+      (b) => b.textContent === "Join",
+    ) as HTMLButtonElement;
+
+    expect(joinBtn.disabled).toBe(false);
+
+    // Short code with name entered.
+    setNativeValue(codeInput, "K7M");
+    setNativeValue(nameInput, "Maya");
+    act(() => {
+      joinBtn.click();
+    });
+    expect(clientMocks.joinClass).not.toHaveBeenCalled();
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+      "5 characters (3/5)",
+    );
+    expect(document.activeElement).toBe(codeInput);
+
+    // Full code with blank name.
+    setNativeValue(codeInput, "K7M4P");
+    setNativeValue(nameInput, "   ");
+    act(() => {
+      joinBtn.click();
+    });
+    expect(clientMocks.joinClass).not.toHaveBeenCalled();
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+      "Enter your name",
+    );
+    expect(document.activeElement).toBe(nameInput);
+  });
 });
