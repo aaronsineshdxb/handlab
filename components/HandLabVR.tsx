@@ -472,26 +472,6 @@ export default function HandLabVR() {
             <button
               type="button"
               className="mini"
-              disabled={!ui.canUndo}
-              title="Undo (Ctrl+Z)"
-              onClick={() => eng()?.undo()}
-            >
-              Undo
-            </button>
-            <button
-              type="button"
-              className="mini"
-              disabled={!ui.canRedo}
-              title="Redo (Ctrl+Shift+Z)"
-              onClick={() => eng()?.redo()}
-            >
-              Redo
-            </button>
-          </div>
-          <div className="tool-row">
-            <button
-              type="button"
-              className="mini"
               onClick={() => eng()?.finishLine()}
             >
               Finish
@@ -518,6 +498,26 @@ export default function HandLabVR() {
             {ui.lineMode
               ? "Line mode: trigger, Space, or Drop line point adds a vertex; Finish or Enter ends the chain."
               : "Place button works in any mode."}
+          </div>
+          <div className="tool-row">
+            <button
+              type="button"
+              className="mini"
+              disabled={!ui.canUndo}
+              title="Undo (Ctrl+Z)"
+              onClick={() => eng()?.undo()}
+            >
+              Undo
+            </button>
+            <button
+              type="button"
+              className="mini"
+              disabled={!ui.canRedo}
+              title="Redo (Ctrl+Shift+Z)"
+              onClick={() => eng()?.redo()}
+            >
+              Redo
+            </button>
           </div>
           <div className="tool-row">
             <button
