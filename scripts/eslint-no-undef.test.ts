@@ -12,7 +12,8 @@ function getRuleSeverity(ruleEntry: unknown): number | undefined {
   return undefined;
 }
 
-describe("eslint.config.mjs no-undef enforcement", () => {
+// Loading the full ESLint config takes over 5s when the whole suite runs.
+describe("eslint.config.mjs no-undef enforcement", { timeout: 30_000 }, () => {
   const eslint = new ESLint({ cwd: REPO_ROOT });
 
   it("flags undefined variables in MJS scripts with no-undef", async () => {
