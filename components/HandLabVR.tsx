@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { VR_SHAPES, VRHandLabEngine, type VrUiState } from "../lib/vr-engine";
+import type { SceneObjectSummary } from "../lib/sceneControl";
 import { isVRSupported, supportHint, xrApiPresent } from "../lib/xr/session";
 import { clearToast, showToast as showToastEl } from "../lib/toast";
 import { useFocusPanel } from "../lib/useFocusPanel";
@@ -22,6 +23,8 @@ import {
   UploadIcon,
 } from "./icons";
 
+const EMPTY_SCENE_OBJECTS: SceneObjectSummary[] = [];
+
 const initial: VrUiState = {
   shape: "cube",
   color: "#2563eb",
@@ -30,7 +33,7 @@ const initial: VrUiState = {
   xr: "ready",
   count: 0,
   hint: "",
-  objects: [],
+  sceneVersion: 0,
 };
 
 function matchesMobileVrViewport(): boolean {
@@ -139,6 +142,43 @@ export default function HandLabVR() {
   }, []);
 
   const eng = () => engineRef.current;
+
+  const sceneObjects = useMemo(() => {
+    void ui.sceneVersion;
+    if (!sceneControlsOpen) return EMPTY_SCENE_OBJECTS;
+    return engineRef.current?.getSceneObjects() ?? EMPTY_SCENE_OBJECTS;
+  }, [sceneControlsOpen, ui.sceneVersion]);
+
+  const handleSelectObject = useCallback((idx: number | null) => {
+    engineRef.current?.selectObjectByIndex(idx);
+  }, []);
+  const handleCycleSelection = useCallback((d: number) => {
+    engineRef.current?.cycleSelection(d);
+  }, []);
+  const handleNudge = useCallback((dx: number, dy: number, dz: number) => {
+    engineRef.current?.nudgeSelectedOrCursor(dx, dy, dz);
+  }, []);
+  const handleDeleteSelected = useCallback(() => {
+    engineRef.current?.deleteSelected();
+  }, []);
+  const handlePlaceShape = useCallback(() => {
+    engineRef.current?.placeCurrentShape();
+  }, []);
+  const handleDropLinePoint = useCallback(() => {
+    engineRef.current?.dropLinePointAtCursor();
+  }, []);
+  const handleFinishLine = useCallback(() => {
+    engineRef.current?.finishLine();
+  }, []);
+  const handleOrbit = useCallback((da: number, dp: number) => {
+    engineRef.current?.orbitCameraBy(da, dp);
+  }, []);
+  const handleZoom = useCallback((d: number) => {
+    engineRef.current?.zoomCameraBy(d);
+  }, []);
+  const handleResetView = useCallback(() => {
+    engineRef.current?.resetCameraView();
+  }, []);
 
   const onEnterVR = async () => {
     const e = eng();
@@ -466,23 +506,19 @@ export default function HandLabVR() {
             <div id="vr-scene-controller" className="vr-scene-controller">
               <SceneController
                 variant="vr"
-                objects={ui.objects ?? []}
+                objects={sceneObjects}
                 lineMode={ui.lineMode}
                 shapeLabel={shapeLabel}
-                onSelectObject={(idx) => eng()?.selectObjectByIndex(idx)}
-                onCycleSelection={(d) => eng()?.cycleSelection(d)}
-                onNudge={(dx, dy, dz) =>
-                  eng()?.nudgeSelectedOrCursor(dx, dy, dz)
-                }
-                onDeleteSelected={() => {
-                  eng()?.deleteSelected();
-                }}
-                onPlaceShape={() => eng()?.placeCurrentShape()}
-                onDropLinePoint={() => eng()?.dropLinePointAtCursor()}
-                onFinishLine={() => eng()?.finishLine()}
-                onOrbit={(da, dp) => eng()?.orbitCameraBy(da, dp)}
-                onZoom={(d) => eng()?.zoomCameraBy(d)}
-                onResetView={() => eng()?.resetCameraView()}
+                onSelectObject={handleSelectObject}
+                onCycleSelection={handleCycleSelection}
+                onNudge={handleNudge}
+                onDeleteSelected={handleDeleteSelected}
+                onPlaceShape={handlePlaceShape}
+                onDropLinePoint={handleDropLinePoint}
+                onFinishLine={handleFinishLine}
+                onOrbit={handleOrbit}
+                onZoom={handleZoom}
+                onResetView={handleResetView}
               />
             </div>
           )}

@@ -138,8 +138,100 @@ describe("VRHandLabEngine performance and correctness", () => {
     expect(ctx.emit).toHaveBeenCalledTimes(1);
     expect(ctx.onCount).toHaveBeenCalledTimes(1);
     expect(ctx.onCount).toHaveBeenCalledWith(500);
-    expect(ctx.emit.mock.calls[0][0].count).toBe(500);
-    expect(ctx.emit.mock.calls[0][0].objects).toHaveLength(500);
+    const emitted = ctx.emit.mock.calls[0][0];
+    expect(emitted.count).toBe(500);
+    expect("objects" in emitted).toBe(false);
+    expect(emitted.sceneVersion).toBe(1);
+    expect(ctx.engine.getSceneObjects()).toHaveLength(500);
+  });
+
+  it("omits getSceneObjects() from emit() during unrelated UI updates and increments sceneVersion on solid, selection, and drag-drop mutations", () => {
+    const ctx = makeEngine();
+    cleanups.push(ctx.cleanup);
+
+    const data: VrSceneData = {
+      version: 1,
+      objects: Array.from({ length: 500 }, (_, i) => ({
+        s: i % 2 === 0 ? "cube" : "sphere",
+        c: "#2563eb",
+        p: [(i % 10) * 0.3 - 1.5, 0.2, Math.floor(i / 50) * 0.3 - 1.5],
+        r: [0, 0, 0],
+        k: [1, 1, 1],
+      })),
+      chains: [],
+    };
+
+    const summarySpy = vi.spyOn(ctx.engine, "getSceneObjects");
+    expect(ctx.engine.importScene(data)).toBe(true);
+    expect(summarySpy).toHaveBeenCalledTimes(0);
+
+    let lastVersion = ctx.emit.mock.calls[0][0].sceneVersion;
+    expect(lastVersion).toBeGreaterThan(0);
+    ctx.emit.mockClear();
+
+    // Unrelated UI updates must not call getSceneObjects() or bump sceneVersion.
+    ctx.engine.setColor("#ef4444");
+    ctx.engine.toggleGrid();
+    ctx.engine.setShape("sphere");
+    ctx.engine.setLineMode(true);
+    ctx.engine.setLineMode(false);
+    ctx.internals.onSessionStart();
+    ctx.internals.onSessionEnd();
+
+    expect(summarySpy).toHaveBeenCalledTimes(0);
+    expect(ctx.emit).toHaveBeenCalledTimes(7);
+    for (const [payload] of ctx.emit.mock.calls) {
+      expect("objects" in payload).toBe(false);
+      expect(payload.sceneVersion).toBe(lastVersion);
+    }
+
+    // Solid and selection mutations bump sceneVersion.
+    const expectVersionBump = () => {
+      const latest = ctx.emit.mock.calls.at(-1)?.[0];
+      expect(latest).toBeDefined();
+      expect(latest!.sceneVersion).toBeGreaterThan(lastVersion);
+      lastVersion = latest!.sceneVersion;
+    };
+
+    ctx.engine.selectObjectByIndex(0);
+    expectVersionBump();
+
+    ctx.engine.nudgeSelectedOrCursor(0.35, 0, 0);
+    expectVersionBump();
+
+    // Dragging a grabbed solid and releasing pointer bumps sceneVersion and emits.
+    const mesh = ctx.internals.spawnables[0];
+    ctx.canvas.dispatchEvent(
+      new MouseEvent("pointerdown", {
+        clientX: 150,
+        clientY: 200,
+        bubbles: true,
+      }),
+    );
+    ctx.internals.grabbed = mesh;
+    ctx.emit.mockClear();
+    ctx.canvas.dispatchEvent(
+      new MouseEvent("pointermove", {
+        clientX: 500,
+        clientY: 200,
+        bubbles: true,
+      }),
+    );
+    window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
+    expect(ctx.emit).toHaveBeenCalledTimes(1);
+    expectVersionBump();
+
+    ctx.engine.deleteSelected();
+    expectVersionBump();
+
+    ctx.engine.undo();
+    expectVersionBump();
+
+    ctx.engine.clearAll();
+    expectVersionBump();
+
+    expect(summarySpy).toHaveBeenCalledTimes(0);
+    expect(ctx.engine.getSceneObjects()).toHaveLength(0);
   });
 
   it("exportScene reads cached mesh shape names and leaves unused geoCache entries empty", () => {
