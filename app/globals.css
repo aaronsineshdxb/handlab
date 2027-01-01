@@ -223,13 +223,30 @@ h3,
   border: 1px solid var(--color-rule);
   border-radius: var(--radius-card);
   padding: 12px;
-  width: 176px;
+  width: 220px;
   max-height: 100%;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--color-rule) transparent;
   box-shadow: var(--shadow-card);
+}
+.toolbar__scroll-fade {
+  position: sticky;
+  bottom: -12px;
+  left: 0;
+  right: 0;
+  height: 36px;
+  margin: -44px -12px -12px;
+  flex-shrink: 0;
+  pointer-events: none;
+  z-index: 2;
+  background: linear-gradient(to bottom, transparent, var(--color-paper-2) 85%);
+  opacity: 0;
+  transition: opacity var(--dur-short) var(--ease-out);
+}
+.toolbar[data-scroll-more="true"] .toolbar__scroll-fade {
+  opacity: 1;
 }
 .toolbar h2 {
   font-family: var(--font-body);
@@ -274,7 +291,7 @@ h3,
     transform 100ms var(--ease-out),
     box-shadow var(--dur-micro) var(--ease-out);
   font-family: var(--font-body);
-  min-height: 56px;
+  min-height: 48px;
   white-space: normal;
   overflow-wrap: break-word;
   text-align: center;
@@ -1248,6 +1265,9 @@ h3,
   .toolbar {
     width: 150px;
   }
+  .toolbar .shape-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .video-dock {
     width: 180px;
   }
@@ -1303,6 +1323,10 @@ h3,
   }
   .toolbar.is-mobile-hidden {
     display: none;
+  }
+  .toolbar__scroll-fade {
+    bottom: -10px;
+    margin: -44px -10px -10px;
   }
   .toolbar .shape-grid {
     grid-template-columns: minmax(0, 1fr);

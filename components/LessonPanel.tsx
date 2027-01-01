@@ -179,6 +179,9 @@ function LessonPanel({
   const [ghostOn, setGhostOn] = useState(false);
   const ghostRef = useRef(false);
   const hintTextRef = useRef<HTMLParagraphElement>(null);
+  const stepHeadingRef = useRef<HTMLHeadingElement>(null);
+  const backBtnRef = useRef<HTMLButtonElement>(null);
+  const nextBtnRef = useRef<HTMLButtonElement>(null);
   const requestFocus = useFocusTransition();
   const { announce } = useStatusAnnouncer();
   const visibleStepIndexes = lesson
@@ -524,7 +527,11 @@ function LessonPanel({
           {step && (
             <>
               <div>
-                <h3 className="solid-math__h lesson-panel__h">
+                <h3
+                  ref={stepHeadingRef}
+                  tabIndex={-1}
+                  className="solid-math__h lesson-panel__h"
+                >
                   Step {activeStepPosition + 1} of {visibleStepIndexes.length}
                 </h3>
                 <p>{step.title}</p>
@@ -632,11 +639,13 @@ function LessonPanel({
           {(!isFinalStepComplete || previousStepIdx !== undefined) && (
             <div className="tool-row lesson-panel__nav">
               <button
+                ref={backBtnRef}
                 type="button"
                 className="btn ghost"
                 disabled={previousStepIdx === undefined}
                 onClick={() => {
                   if (previousStepIdx === undefined) return;
+                  requestFocus([nextBtnRef, stepHeadingRef]);
                   resetQuiz();
                   onBack(previousStepIdx);
                 }}
@@ -645,6 +654,7 @@ function LessonPanel({
               </button>
               {!isFinalStepComplete && (
                 <button
+                  ref={nextBtnRef}
                   type="button"
                   className="btn"
                   disabled={nextStepIdx === undefined || stepBlocked}
@@ -655,6 +665,7 @@ function LessonPanel({
                   }
                   onClick={() => {
                     if (nextStepIdx === undefined) return;
+                    requestFocus([stepHeadingRef, backBtnRef]);
                     resetQuiz();
                     onNext(nextStepIdx);
                   }}

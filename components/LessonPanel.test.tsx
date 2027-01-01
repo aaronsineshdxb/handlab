@@ -561,6 +561,184 @@ describe("LessonPanel hint ladder", () => {
       expect(guideBtn.textContent).toBe("Show me");
       expect(guideBtn.getAttribute("aria-pressed")).toBe("false");
     });
+
+    it("moves focus from Back to Next when returning to an unblocked first step", () => {
+      function Harness() {
+        const [stepIdx, setStepIdx] = useState(1);
+        return (
+          <LessonPanel
+            lessons={[lesson]}
+            active={lesson.id}
+            stepIdx={stepIdx}
+            onSelect={() => {}}
+            onNext={setStepIdx}
+            onBack={setStepIdx}
+          />
+        );
+      }
+
+      container = document.createElement("div");
+      document.body.append(container);
+      root = createRoot(container);
+      act(() => {
+        root!.render(<Harness />);
+      });
+
+      const backBtn = [...container.querySelectorAll("button")].find(
+        (b) => b.textContent === "Back",
+      ) as HTMLButtonElement;
+
+      backBtn.focus();
+      expect(document.activeElement).toBe(backBtn);
+
+      act(() => {
+        backBtn.click();
+      });
+
+      const nextBtn = [...container.querySelectorAll("button")].find(
+        (b) => b.textContent === "Next",
+      ) as HTMLButtonElement;
+      expect(backBtn.disabled).toBe(true);
+      expect(nextBtn.disabled).toBe(false);
+      expect(document.activeElement).toBe(nextBtn);
+    });
+
+    it("falls back from Back to the step heading when returning to a blocked first step", () => {
+      function Harness() {
+        const [stepIdx, setStepIdx] = useState(1);
+        return (
+          <LessonPanel
+            lessons={[numericLesson]}
+            active={numericLesson.id}
+            stepIdx={stepIdx}
+            onSelect={() => {}}
+            onNext={setStepIdx}
+            onBack={setStepIdx}
+          />
+        );
+      }
+
+      container = document.createElement("div");
+      document.body.append(container);
+      root = createRoot(container);
+      act(() => {
+        root!.render(<Harness />);
+      });
+
+      const backBtn = [...container.querySelectorAll("button")].find(
+        (b) => b.textContent === "Back",
+      ) as HTMLButtonElement;
+
+      backBtn.focus();
+      act(() => {
+        backBtn.click();
+      });
+
+      const nextBtn = [...container.querySelectorAll("button")].find(
+        (b) => b.textContent === "Next",
+      ) as HTMLButtonElement;
+      const stepHeading = [...container.querySelectorAll("h3")].find(
+        (h) => h.textContent === "Step 1 of 2",
+      ) as HTMLHeadingElement;
+      expect(backBtn.disabled).toBe(true);
+      expect(nextBtn.disabled).toBe(true);
+      expect(stepHeading.getAttribute("tabindex")).toBe("-1");
+      expect(document.activeElement).toBe(stepHeading);
+    });
+
+    it("moves focus from Next to the step heading when advancing to a blocked or final step", () => {
+      const blockedSecondStepLesson: Lesson = {
+        id: "blocked-step-2",
+        title: "Blocked Step 2",
+        level: "intro",
+        objectives: [],
+        steps: [
+          {
+            id: "s1",
+            title: "Start",
+            prompt: "Continue.",
+            level: "intro",
+            checks: [],
+          },
+          {
+            id: "s2",
+            title: "Blocked middle",
+            prompt: "Place a cube.",
+            level: "intro",
+            checks: [{ kind: "place-count", shape: "cube", count: 1 }],
+          },
+          {
+            id: "s3",
+            title: "Final step",
+            prompt: "All done.",
+            level: "intro",
+            checks: [],
+          },
+        ],
+      };
+
+      function Harness({ startIdx }: { startIdx: number }) {
+        const [stepIdx, setStepIdx] = useState(startIdx);
+        return (
+          <LessonPanel
+            lessons={[blockedSecondStepLesson]}
+            active={blockedSecondStepLesson.id}
+            stepIdx={stepIdx}
+            onSelect={() => {}}
+            onNext={setStepIdx}
+            onBack={setStepIdx}
+            snap={startIdx === 1 ? undefined : emptySnap}
+          />
+        );
+      }
+
+      // Case 1: Next leads to a blocked step
+      container = document.createElement("div");
+      document.body.append(container);
+      root = createRoot(container);
+      act(() => {
+        root!.render(<Harness startIdx={0} />);
+      });
+
+      const nextBtn1 = [...container.querySelectorAll("button")].find(
+        (b) => b.textContent === "Next",
+      ) as HTMLButtonElement;
+      nextBtn1.focus();
+      act(() => {
+        nextBtn1.click();
+      });
+
+      const step2Heading = [...container.querySelectorAll("h3")].find(
+        (h) => h.textContent === "Step 2 of 3",
+      ) as HTMLHeadingElement;
+      expect(nextBtn1.disabled).toBe(true);
+      expect(step2Heading.getAttribute("tabindex")).toBe("-1");
+      expect(document.activeElement).toBe(step2Heading);
+
+      // Case 2: Next leads to the final step
+      act(() => {
+        root!.unmount();
+      });
+      root = createRoot(container);
+      act(() => {
+        root!.render(<Harness startIdx={1} />);
+      });
+
+      const nextBtn2 = [...container.querySelectorAll("button")].find(
+        (b) => b.textContent === "Next",
+      ) as HTMLButtonElement;
+      nextBtn2.focus();
+      act(() => {
+        nextBtn2.click();
+      });
+
+      const step3Heading = [...container.querySelectorAll("h3")].find(
+        (h) => h.textContent === "Step 3 of 3",
+      ) as HTMLHeadingElement;
+      expect(nextBtn2.isConnected).toBe(false);
+      expect(step3Heading.getAttribute("tabindex")).toBe("-1");
+      expect(document.activeElement).toBe(step3Heading);
+    });
   });
 
   describe("memoization", () => {
