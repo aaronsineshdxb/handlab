@@ -3,6 +3,8 @@ import { act, Profiler } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import TeacherPage from "./page";
+// Warm the lazy toggle so its arrival is not counted as a poll re-render.
+import "../../components/bits/ThemeToggle";
 import type { ClassStateFetchResult } from "../../lib/classroom/client";
 import type { ClassState } from "../../lib/classroom/types";
 
@@ -186,8 +188,8 @@ describe("TeacherPage ETag 304 polling", () => {
       vi.advanceTimersByTime(3000);
       await flushMicrotasks();
     });
-    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-      "network blip",
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+      "Couldn't reach the classroom server.",
     );
 
     // Advance 3s → poll #4 returns 304 and must clear the transient error.
@@ -641,6 +643,178 @@ describe("TeacherPage lesson upload validation and plain copy", () => {
     const items = callout?.querySelectorAll("li") ?? [];
     expect(items).toHaveLength(5);
     expect(callout?.textContent).toMatch(/and \d+ more issues?\./);
+  });
+});
+
+describe("TeacherPage loading row, pending labels, and 404/401 poll recovery", () => {
+  it("renders a loading row while state is null and stops polling on HTTP 404 with Start a new class", async () => {
+    localStorage.setItem(
+      HOSTING_KEY,
+      JSON.stringify({ code: "ABCDE", token: "tok-123" }),
+    );
+
+    let rejectFirst!: (err: unknown) => void;
+    clientMocks.fetchClassState.mockImplementationOnce(
+      () =>
+        new Promise<ClassStateFetchResult>((_resolve, reject) => {
+          rejectFirst = reject;
+        }),
+    );
+
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root!.render(<TeacherPage />);
+      await flushMicrotasks();
+    });
+
+    // While initial poll is in flight, tbody must show a loading row (never blank).
+    const tbody = container.querySelector("tbody");
+    expect(tbody?.textContent).toContain("Loading student roster…");
+
+    // First poll fails with HTTP 404 (e.g. server restarted).
+    await act(async () => {
+      rejectFirst(Object.assign(new Error("not found"), { status: 404 }));
+      await flushMicrotasks();
+    });
+
+    expect(clientMocks.fetchClassState).toHaveBeenCalledTimes(1);
+    const alert = container.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("no longer active");
+    expect(alert?.textContent).toContain("Start a new class");
+
+    // Advancing 9 seconds must NOT trigger additional polls.
+    await act(async () => {
+      vi.advanceTimersByTime(9000);
+      await flushMicrotasks();
+    });
+    expect(clientMocks.fetchClassState).toHaveBeenCalledTimes(1);
+
+    // Clicking "Start a new class" resets the desk back to host view.
+    const recoverBtn = Array.from(alert!.querySelectorAll("button")).find(
+      (b) => b.textContent === "Start a new class",
+    );
+    expect(recoverBtn).toBeDefined();
+    await act(async () => {
+      recoverBtn!.click();
+      await flushMicrotasks();
+    });
+    expect(container.querySelector("form")).not.toBeNull();
+  });
+
+  it("shows pending labels on Host a class and Close class while requests are in flight", async () => {
+    vi.useRealTimers();
+    sessionStorage.setItem("handlab.hostSecret.v1", "secret-123");
+
+    let resolveHost!: (v: { code: string; token: string }) => void;
+    clientMocks.hostClass.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveHost = resolve;
+        }),
+    );
+    clientMocks.fetchClassState.mockResolvedValue({
+      modified: true,
+      state: initialState,
+      etag: '"etag-pending"',
+    });
+
+    let resolveClose!: () => void;
+    clientMocks.closeClass.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveClose = resolve;
+        }),
+    );
+
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root!.render(<TeacherPage />);
+      await flushMicrotasks();
+    });
+
+    const form = container.querySelector("form")!;
+    const hostBtn = container.querySelector<HTMLButtonElement>(
+      "button.teacher-host-btn",
+    )!;
+    expect(hostBtn.textContent).toBe("Host a class");
+
+    await act(async () => {
+      form.dispatchEvent(
+        new Event("submit", { bubbles: true, cancelable: true }),
+      );
+      await flushMicrotasks();
+    });
+    expect(hostBtn.disabled).toBe(true);
+    expect(hostBtn.textContent).toBe("Hosting class…");
+
+    await act(async () => {
+      resolveHost({ code: "ABCDE", token: "tok-123" });
+      await flushMicrotasks();
+    });
+
+    const closeBtn = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent === "Close class",
+    ) as HTMLButtonElement | undefined;
+    expect(closeBtn).toBeDefined();
+
+    await act(async () => {
+      closeBtn!.click();
+      await flushMicrotasks();
+    });
+    expect(closeBtn!.disabled).toBe(true);
+    expect(closeBtn!.textContent).toBe("Closing class…");
+
+    await act(async () => {
+      resolveClose();
+      await flushMicrotasks();
+    });
+    expect(container.textContent).toContain("Class ended");
+  });
+});
+
+describe("TeacherPage header chrome and ThemeToggle", () => {
+  it("renders shared Wordmark, Desktop lab link, and ThemeToggle that persists dark mode", async () => {
+    vi.useRealTimers();
+    document.documentElement.dataset.theme = "light";
+    localStorage.clear();
+
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root!.render(<TeacherPage />);
+      await flushMicrotasks();
+    });
+
+    const wordmark = container.querySelector("header h1.hl-wordmark");
+    expect(wordmark?.textContent).toBe("handlab · teacher");
+
+    const backLink = container.querySelector(
+      'header a.hl-btn.hl-btn--secondary[href="/"]',
+    );
+    expect(backLink?.textContent).toContain("Desktop lab");
+
+    const toggle = container.querySelector(
+      'header button[role="switch"].theme-toggle',
+    ) as HTMLButtonElement | null;
+    expect(toggle).not.toBeNull();
+    expect(toggle?.getAttribute("aria-checked")).toBe("false");
+
+    await act(async () => {
+      toggle!.click();
+      await flushMicrotasks();
+    });
+
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(localStorage.getItem("handlab-theme")).toBe("dark");
+    expect(toggle?.getAttribute("aria-checked")).toBe("true");
   });
 });
 

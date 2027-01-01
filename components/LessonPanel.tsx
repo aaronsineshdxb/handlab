@@ -5,6 +5,7 @@ import NumericCard from "./NumericCard";
 import QuizCard from "./QuizCard";
 import SegmentedControl from "./bits/SegmentedControl";
 import AnimatedList from "./bits/AnimatedList";
+import Button from "./bits/Button";
 import { CheckIcon, SHAPE_LABELS } from "./icons";
 import { useStatusAnnouncer } from "./LiveAnnouncer";
 import type { ShapeName } from "../lib/engine";
@@ -395,9 +396,9 @@ function LessonPanel({
       )}
       {showReroll && hasVars && (
         <div className="lesson-panel__seg">
-          <button type="button" className="btn ghost" onClick={onReroll}>
+          <Button variant="secondary" onClick={onReroll}>
             New numbers
-          </button>
+          </Button>
         </div>
       )}
       {lesson && progress && (
@@ -430,15 +431,15 @@ function LessonPanel({
         <nav aria-label="Lesson list">
           <AnimatedList>
             {lessons.map(({ id, title, level }) => (
-              <button
+              <Button
                 key={id}
-                type="button"
-                className={"mini" + (active === id ? " active" : "")}
+                variant="compact"
+                active={active === id}
                 aria-pressed={active === id}
                 onClick={() => onSelect(id)}
               >
                 {title} · {LEVEL_LABELS[level]}
-              </button>
+              </Button>
             ))}
           </AnimatedList>
         </nav>
@@ -478,9 +479,9 @@ function LessonPanel({
                     const done = progressAll?.[id]?.done === true;
                     return (
                       <li key={id}>
-                        <button
-                          type="button"
-                          className={"mini" + (active === id ? " active" : "")}
+                        <Button
+                          variant="compact"
+                          active={active === id}
                           aria-pressed={active === id}
                           disabled={locked}
                           title={
@@ -493,7 +494,7 @@ function LessonPanel({
                           {done ? "✓ " : ""}
                           {entry.title}
                           {locked ? " · locked" : ""}
-                        </button>
+                        </Button>
                       </li>
                     );
                   })}
@@ -546,9 +547,9 @@ function LessonPanel({
                 {step.prompt}
               </p>
               {step.hint && !hintShown && (
-                <button
-                  type="button"
-                  className="btn ghost lesson-panel__ladder-btn"
+                <Button
+                  variant="secondary"
+                  className="lesson-panel__ladder-btn"
                   onClick={() => {
                     requestFocus(hintTextRef);
                     setHintRevealed(true);
@@ -557,7 +558,7 @@ function LessonPanel({
                   }}
                 >
                   Show hint
-                </button>
+                </Button>
               )}
               {step.hint && hintShown && (
                 <p
@@ -569,9 +570,9 @@ function LessonPanel({
                 </p>
               )}
               {step.solution && ghostAvailable && (
-                <button
-                  type="button"
-                  className="btn ghost lesson-panel__ladder-btn"
+                <Button
+                  variant="secondary"
+                  className="lesson-panel__ladder-btn"
                   aria-pressed={ghostOn}
                   onClick={() => {
                     if (ghostOn) {
@@ -592,7 +593,7 @@ function LessonPanel({
                   }}
                 >
                   {ghostOn ? "Hide guide" : "Show me"}
-                </button>
+                </Button>
               )}
               {checkStatus.length > 0 && (
                 <ul
@@ -644,10 +645,9 @@ function LessonPanel({
 
           {(!isFinalStepComplete || previousStepIdx !== undefined) && (
             <div className="tool-row lesson-panel__nav">
-              <button
+              <Button
                 ref={backBtnRef}
-                type="button"
-                className="btn ghost"
+                variant="secondary"
                 disabled={previousStepIdx === undefined}
                 onClick={() => {
                   if (previousStepIdx === undefined) return;
@@ -657,12 +657,11 @@ function LessonPanel({
                 }}
               >
                 Back
-              </button>
+              </Button>
               {!isFinalStepComplete && (
-                <button
+                <Button
                   ref={nextBtnRef}
-                  type="button"
-                  className="btn"
+                  variant="primary"
                   disabled={nextStepIdx === undefined || stepBlocked}
                   aria-describedby={
                     nextStepIdx !== undefined && stepBlocked
@@ -677,7 +676,7 @@ function LessonPanel({
                   }}
                 >
                   Next
-                </button>
+                </Button>
               )}
             </div>
           )}
@@ -713,9 +712,8 @@ function LessonPanel({
               </div>
               <div className="lesson-complete__actions">
                 {nextLessonCandidate && (
-                  <button
-                    type="button"
-                    className="btn"
+                  <Button
+                    variant="primary"
                     disabled={!nextLessonCandidate.unlocked}
                     title={
                       nextLessonCandidate.unlocked
@@ -729,18 +727,17 @@ function LessonPanel({
                     }}
                   >
                     Next lesson: {nextLessonCandidate.lesson.title}
-                  </button>
+                  </Button>
                 )}
-                <button
-                  type="button"
-                  className="btn ghost"
+                <Button
+                  variant="secondary"
                   onClick={() => {
                     resetQuiz();
                     onSelect(lesson.id);
                   }}
                 >
                   Back to lessons
-                </button>
+                </Button>
               </div>
             </section>
           )}
