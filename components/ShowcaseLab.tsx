@@ -85,6 +85,7 @@ import ClassCard from "./ClassCard";
 import { useStatusAnnouncer } from "./LiveAnnouncer";
 import { createSceneSync } from "../lib/sceneSync";
 import { loadShortcutsEnabled, saveShortcutsEnabled } from "../lib/shortcuts";
+import { useFocusTransition } from "../lib/useFocusTransition";
 
 const FOUNDATIONS: ShapeName[] = [
   "cube",
@@ -208,6 +209,8 @@ function UnifiedLab() {
     lessons: null,
   });
   const mathTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const linePlaceShapeRef = useRef<HTMLButtonElement>(null);
+  const requestFocus = useFocusTransition();
   const lastDrawerRef = useRef<DrawerId | null>(null);
   const dHandRef = useRef<HTMLSpanElement>(null);
   const tHandRef = useRef<HTMLSpanElement>(null);
@@ -1347,6 +1350,7 @@ function UnifiedLab() {
               </p>
               <div className="sc-chips">
                 <button
+                  ref={linePlaceShapeRef}
                   type="button"
                   className="sc-chip"
                   title={
@@ -1372,7 +1376,10 @@ function UnifiedLab() {
                     <button
                       type="button"
                       className="sc-chip"
-                      onClick={() => engineRef.current?.finishLine()}
+                      onClick={() => {
+                        requestFocus(linePlaceShapeRef);
+                        engineRef.current?.finishLine();
+                      }}
                     >
                       <span>Finish</span>
                       <kbd>Enter</kbd>
