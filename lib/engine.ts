@@ -93,6 +93,9 @@ export type ShapeName =
 
 export type { CamState };
 
+/** Grace period after hand loss before pausing monocular depth inference. */
+export const DEPTH_IDLE_GRACE_MS = 1800;
+
 export type StudioMaterial = "standard" | "clay" | "flat";
 export type ClipAxis = "x" | "y" | "z" | null;
 
@@ -678,6 +681,9 @@ export class HandLabEngine {
   // depth providers: Depth Anything V2 fused with palm-size baseline (always on)
   private palm = new PalmDepthProvider();
   private mono = new DepthAnythingV2Provider();
+  private depthStarted = false;
+  private depthHandIdle = true;
+  private depthPauseTimer: ReturnType<typeof setTimeout> | undefined;
 
   // frame / HUD
   private hudCache: Record<string, string> = {};
@@ -896,34 +902,8 @@ export class HandLabEngine {
       toast: (msg) => this.toast(msg),
       onHands: (hands, handednesses) => this.processHands(hands, handednesses),
       onHandLost: () => this.handLost(),
-      onCamLive: () => {
-        // Background work: the depth model runs on setTimeout, which browsers do
-        // NOT throttle when a tab is hidden, so pause it explicitly. Drop the
-        // previous listener first: each restart used to add another one and
-        // overwrite the only reference to the last, so dispose() could remove
-        // just that one and leak the rest (and the whole engine with them).
-        if (this.onVisibility) {
-          document.removeEventListener("visibilitychange", this.onVisibility);
-        }
-        this.onVisibility = () => {
-          this.mono.setPaused(document.hidden);
-        };
-        document.addEventListener("visibilitychange", this.onVisibility);
-        this.mono.setPaused(document.hidden);
-        this.opts.onCamLive?.();
-        // Start Depth AI once the camera is live.
-        if (!this.disposed && this.pipeline.isLive) {
-          this.attachDepthListener();
-          void this.mono.start(this.opts.video);
-        }
-      },
-      onCamLost: () => {
-        if (this.onVisibility) {
-          document.removeEventListener("visibilitychange", this.onVisibility);
-          this.onVisibility = null;
-        }
-        this.mono.stop();
-      },
+      onCamLive: () => this.onCamLive(),
+      onCamLost: () => this.onCamLost(),
     });
 
     /* ---------- start with an empty scene — user places shapes ---------- */
@@ -946,6 +926,59 @@ export class HandLabEngine {
   /* ---------- Depth Anything V2 (monocular depth) ---------- */
 
   private depthListenerAttached = false;
+
+  private syncDepthPaused(): void {
+    this.mono.setPaused(document.hidden || this.depthHandIdle);
+  }
+
+  private clearDepthPauseTimer(): void {
+    if (this.depthPauseTimer !== undefined) {
+      clearTimeout(this.depthPauseTimer);
+      this.depthPauseTimer = undefined;
+    }
+  }
+
+  private onCamLive(): void {
+    // Background work: the depth model runs on setTimeout, which browsers do
+    // NOT throttle when a tab is hidden, so pause it explicitly. Drop the
+    // previous listener first: each restart used to add another one and
+    // overwrite the only reference to the last, so dispose() could remove
+    // just that one and leak the rest (and the whole engine with them).
+    if (this.onVisibility) {
+      document.removeEventListener("visibilitychange", this.onVisibility);
+    }
+    this.clearDepthPauseTimer();
+    this.depthStarted = false;
+    this.depthHandIdle = true;
+    this.onVisibility = () => {
+      this.syncDepthPaused();
+    };
+    document.addEventListener("visibilitychange", this.onVisibility);
+    this.syncDepthPaused();
+    this.opts.onCamLive?.();
+  }
+
+  private onCamLost(): void {
+    this.clearDepthPauseTimer();
+    this.depthHandIdle = true;
+    this.depthStarted = false;
+    if (this.onVisibility) {
+      document.removeEventListener("visibilitychange", this.onVisibility);
+      this.onVisibility = null;
+    }
+    this.mono.stop();
+  }
+
+  private onHandDepthActive(): void {
+    this.clearDepthPauseTimer();
+    this.depthHandIdle = false;
+    this.syncDepthPaused();
+    if (!this.depthStarted && !this.disposed && this.pipeline.isLive) {
+      this.depthStarted = true;
+      this.attachDepthListener();
+      void this.mono.start(this.opts.video);
+    }
+  }
 
   private attachDepthListener(): void {
     if (this.depthListenerAttached) return;
@@ -1002,6 +1035,9 @@ export class HandLabEngine {
       document.removeEventListener("visibilitychange", this.onVisibility);
       this.onVisibility = null;
     }
+    this.clearDepthPauseTimer();
+    this.depthHandIdle = true;
+    this.depthStarted = false;
     cancelAnimationFrame(this.tickRaf);
     this.skelRenderer.dispose();
     window.removeEventListener("pointermove", this.onPointerMove);
@@ -1569,6 +1605,20 @@ export class HandLabEngine {
     // Same reset as recenter().
     this.palm.reset();
     this.mono.resetAnchor();
+    if (
+      !this.disposed &&
+      this.pipeline.isLive &&
+      !this.depthHandIdle &&
+      this.depthPauseTimer === undefined
+    ) {
+      this.depthPauseTimer = setTimeout(() => {
+        this.depthPauseTimer = undefined;
+        if (this.disposed) return;
+        this.depthHandIdle = true;
+        this.mono.resetAnchor(true);
+        this.syncDepthPaused();
+      }, DEPTH_IDLE_GRACE_MS);
+    }
   }
 
   /* ================= internals ================= */
@@ -2774,6 +2824,7 @@ export class HandLabEngine {
     }
     this.lostFrames = 0;
     this.handActive = true;
+    this.onHandDepthActive();
     this.setHandUI(true, hands.length);
     this.drive(hands, handednesses);
   }
