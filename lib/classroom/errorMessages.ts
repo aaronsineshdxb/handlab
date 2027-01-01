@@ -62,6 +62,15 @@ export function mapClassroomError(err: unknown): MappedClassroomError {
       stopPolling: false,
     };
   }
+  // Any other refusal (e.g. a lesson that failed validation) explains itself.
+  if (status !== undefined && err instanceof Error) {
+    return {
+      title: "Request refused",
+      message: err.message,
+      status,
+      stopPolling: false,
+    };
+  }
   return {
     title: "Connection interrupted",
     message: "Couldn't reach the classroom server.",
