@@ -21,6 +21,7 @@ const clientMocks = vi.hoisted(() => ({
       ) => Promise<ClassStateFetchResult>
     >(),
   hostClass: vi.fn(),
+  updateClassLesson: vi.fn(),
 }));
 
 vi.mock("../../lib/classroom/client", () => clientMocks);
@@ -64,6 +65,7 @@ beforeEach(() => {
   clientMocks.closeClass.mockReset();
   clientMocks.fetchClassState.mockReset();
   clientMocks.hostClass.mockReset();
+  clientMocks.updateClassLesson.mockReset();
 });
 
 afterEach(() => {

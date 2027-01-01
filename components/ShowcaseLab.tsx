@@ -81,6 +81,7 @@ import {
   postProgress,
   type JoinState,
 } from "../lib/classroom/client";
+import { CODE_LENGTH } from "../lib/classroom/constants";
 import ClassCard from "./ClassCard";
 import { useStatusAnnouncer } from "./LiveAnnouncer";
 import { createSceneSync } from "../lib/sceneSync";
@@ -183,6 +184,8 @@ function UnifiedLab() {
   const [classState, setClassState] = useState<JoinState | null>(() =>
     loadJoinState(),
   );
+  const [prefillClassCode, setPrefillClassCode] = useState("");
+  const [autoFocusJoinName, setAutoFocusJoinName] = useState(false);
   const hintsRef = useRef<Record<string, number>>({});
   // The class assignment already started on this page (`code:lessonId`).
   const appliedClassRef = useRef<string | null>(null);
@@ -227,6 +230,22 @@ function UnifiedLab() {
     sync();
     mq.addEventListener("change", sync);
     return () => mq.removeEventListener("change", sync);
+  }, []);
+
+  // Deep-link classroom invite (`/?class=CODE`): open the Lessons drawer
+  // immediately with the code prefilled and focus placed on the name input.
+  useEffect(() => {
+    const raw = new URLSearchParams(window.location.search).get("class");
+    const normalized = (raw ?? "").trim().toUpperCase().slice(0, CODE_LENGTH);
+    if (!normalized) return;
+    setPrefillClassCode(normalized);
+    setAutoFocusJoinName(true);
+    lastDrawerRef.current = "lessons";
+    if (isNarrowViewport()) {
+      setMathOpen(false);
+      setPreviewOpen(false);
+    }
+    setDrawer("lessons");
   }, []);
 
   const showToast = useCallback((msg: string) => {
@@ -663,6 +682,7 @@ function UnifiedLab() {
   const handleClassJoined = useCallback(
     (state: JoinState, lesson: Lesson | null) => {
       setClassState(state);
+      setAutoFocusJoinName(false);
       if (!lesson) {
         appliedClassRef.current = null;
         return;
@@ -1460,9 +1480,20 @@ function UnifiedLab() {
               className={`${drawerClass} sc-lessons`}
               ariaLabel="Guided lessons"
               title="Lessons"
-              onClose={() => closeDrawer(true)}
+              autoFocus={!(autoFocusJoinName && !classState)}
+              onClose={() => {
+                setAutoFocusJoinName(false);
+                closeDrawer(true);
+              }}
               motionProps={drawerMotion}
             >
+              <ClassCard
+                classState={classState}
+                initialCode={prefillClassCode}
+                autoFocusName={autoFocusJoinName}
+                onJoined={handleClassJoined}
+                onLeft={handleClassLeft}
+              />
               <LessonPanel
                 embedded
                 lessons={rolledLessons}
@@ -1483,11 +1514,6 @@ function UnifiedLab() {
                 onHintUsed={handleHintUsed}
                 view={lessonView}
                 onViewChange={setLessonView}
-              />
-              <ClassCard
-                classState={classState}
-                onJoined={handleClassJoined}
-                onLeft={handleClassLeft}
               />
               <div className="sc-chips sc-chips--lessons">
                 <button

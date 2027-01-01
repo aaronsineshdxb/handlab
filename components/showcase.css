@@ -1202,7 +1202,7 @@
 
 /* ---------- classroom (#13): student join card in the lessons drawer ---------- */
 .class-card {
-  margin-top: 10px;
+  margin: 0 0 10px;
   padding: 10px 12px;
   border: 1px solid var(--color-rule);
   border-radius: var(--radius-input);
