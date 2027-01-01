@@ -938,7 +938,7 @@ function UnifiedLab() {
               >
                 <button
                   type="button"
-                  className="sc-btn ghost sc-btn--history"
+                  className="sc-history-btn"
                   disabled={engineRev === 0 || !ui.canUndo}
                   title="Undo (Ctrl+Z)"
                   onClick={() => engineRef.current?.undo()}
@@ -948,7 +948,7 @@ function UnifiedLab() {
                 </button>
                 <button
                   type="button"
-                  className="sc-btn ghost sc-btn--history"
+                  className="sc-history-btn"
                   disabled={engineRev === 0 || !ui.canRedo}
                   title="Redo (Ctrl+Shift+Z)"
                   onClick={() => engineRef.current?.redo()}

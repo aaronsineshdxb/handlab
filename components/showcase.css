@@ -186,18 +186,18 @@
   align-items: center;
   gap: 4px;
 }
-.sc-btn--history {
+.sc-history-btn {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   padding: 10px 13px;
 }
-.sc-btn {
+.sc-btn,
+.sc-history-btn {
   background: var(--color-ink);
   border: 1px solid var(--color-ink);
   color: var(--color-paper);
   border-radius: var(--radius-pill);
-  padding: 10px 18px;
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
@@ -210,12 +210,16 @@
     transform 100ms var(--ease-out),
     box-shadow var(--dur-micro) var(--ease-out);
 }
+.sc-btn {
+  padding: 10px 18px;
+}
 .sc-btn:not(.ghost) {
   box-shadow:
     0 1px 2px rgba(0, 0, 0, 0.16),
     inset 0 1px 0 rgba(255, 255, 255, 0.12);
 }
-.sc-btn.ghost {
+.sc-btn.ghost,
+.sc-history-btn {
   background: var(--color-paper-2);
   background: var(--surface-hud);
   backdrop-filter: blur(14px) saturate(1.15);
@@ -957,6 +961,7 @@
 /* states — every interactive element: hover · focus · active · disabled */
 .sc-mode button:focus-visible,
 .sc-btn:focus-visible,
+.sc-history-btn:focus-visible,
 .sc-fab:focus-visible,
 .sc-chip:focus-visible,
 .sc-shape:focus-visible,
@@ -968,6 +973,7 @@
 }
 .sc-mode button:disabled,
 .sc-btn:disabled,
+.sc-history-btn:disabled,
 .sc-fab:disabled,
 .sc-chip:disabled,
 .sc-shape:disabled,
@@ -976,6 +982,7 @@
   cursor: not-allowed;
 }
 .sc-btn:active,
+.sc-history-btn:active,
 .sc-fab:active,
 .sc-chip:active,
 .sc-shape:active,
@@ -992,6 +999,7 @@
   .sc-chip:hover,
   .sc-shape:hover,
   .sc-btn.ghost:hover,
+  .sc-history-btn:hover,
   .sc-drawer__head button:hover {
     border-color: var(--color-control-active);
     background: var(--color-paper-3);
@@ -1124,7 +1132,8 @@
   .sc-domains {
     position: static;
   }
-  .sc-btn {
+  .sc-btn,
+  .sc-history-btn {
     padding: 8px 13px;
     font-size: 12px;
   }
@@ -1139,7 +1148,8 @@
     border-left: 0;
     padding-left: 0;
   }
-  .sc-btn {
+  .sc-btn,
+  .sc-history-btn {
     white-space: normal;
     text-align: center;
   }
@@ -1194,6 +1204,7 @@
 
 @media (pointer: coarse) {
   .sc-btn,
+  .sc-history-btn,
   .sc-chip,
   .sc-mode button,
   .sc-shape,
@@ -1221,10 +1232,12 @@
   .sc-shape,
   .sc-mode button,
   .sc-btn,
+  .sc-history-btn,
   .sc-drawer__head button {
     transition: none;
   }
   .sc-btn:active,
+  .sc-history-btn:active,
   .sc-fab:active,
   .sc-chip:active,
   .sc-shape:active,
@@ -1361,6 +1374,7 @@
 @media (forced-colors: active) {
   .sc-mode.seg,
   .sc-btn.ghost,
+  .sc-history-btn,
   .sc-fab,
   .sc-drawer__head button,
   .sc-shape,
