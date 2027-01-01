@@ -13,6 +13,7 @@ import { createPortal } from "react-dom";
 import type { LabEngine } from "../lib/engine";
 import LessonPanel, { type LessonPanelView } from "./LessonPanel";
 import ClassCard from "./ClassCard";
+import Button from "./bits/Button";
 import { DownloadIcon, UploadIcon } from "./icons";
 import { LESSONS } from "../lib/lessons/lessons.geometry";
 import { clearStep, loadProgress, saveStep } from "../lib/lessons/store";
@@ -46,6 +47,9 @@ export interface LessonsDrawerFeatureProps {
   showToast: (msg: string) => void;
   onActiveLessonChange: (active: boolean) => void;
   onReady: () => void;
+  initialClassCode?: string;
+  autoFocusJoinName?: boolean;
+  onClassJoined?: () => void;
 }
 
 function downloadFile(name: string, url: string) {
@@ -66,6 +70,9 @@ function LessonsDrawerFeature({
   showToast,
   onActiveLessonChange,
   onReady,
+  initialClassCode,
+  autoFocusJoinName,
+  onClassJoined,
 }: LessonsDrawerFeatureProps) {
   // ---- lessons: seed data, active lesson/step, persisted progress ----
   const [lessons, setLessons] = useState<Lesson[]>(LESSONS);
@@ -185,6 +192,7 @@ function LessonsDrawerFeature({
     (state: JoinState, lesson: Lesson | null) => {
       const seq = ++joinSeqRef.current;
       setClassState(state);
+      onClassJoined?.();
       if (!lesson) {
         appliedClassRef.current = null;
         return;
@@ -214,7 +222,7 @@ function LessonsDrawerFeature({
         setLessonStep(0);
       })();
     },
-    [onActiveLessonChange],
+    [onActiveLessonChange, onClassJoined],
   );
 
   const handleClassLeft = useCallback(() => {
@@ -345,6 +353,13 @@ function LessonsDrawerFeature({
 
   return createPortal(
     <>
+      <ClassCard
+        classState={classState}
+        initialCode={initialClassCode}
+        autoFocusName={autoFocusJoinName}
+        onJoined={handleClassJoined}
+        onLeft={handleClassLeft}
+      />
       <LessonPanel
         embedded
         lessons={rolledLessons}
@@ -366,29 +381,18 @@ function LessonsDrawerFeature({
         view={lessonView}
         onViewChange={setLessonView}
       />
-      <ClassCard
-        classState={classState}
-        onJoined={handleClassJoined}
-        onLeft={handleClassLeft}
-      />
       <div className="sc-chips sc-chips--lessons">
-        <button
-          type="button"
-          className="sc-chip"
-          disabled={!lessonId}
-          onClick={onLessonExport}
-        >
+        <Button variant="compact" disabled={!lessonId} onClick={onLessonExport}>
           <DownloadIcon size={13} />
           <span>Export lesson</span>
-        </button>
-        <button
-          type="button"
-          className="sc-chip"
+        </Button>
+        <Button
+          variant="compact"
           onClick={() => lessonFileRef.current?.click()}
         >
           <UploadIcon size={13} />
           <span>Import lesson</span>
-        </button>
+        </Button>
       </div>
       <input
         ref={lessonFileRef}

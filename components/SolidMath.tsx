@@ -1,8 +1,7 @@
 "use client";
 
-import { memo, useEffect, useId, useState, type CSSProperties } from "react";
+import { memo, useId, useState, type CSSProperties } from "react";
 import dynamic from "next/dynamic";
-import { useReducedMotion } from "motion/react";
 import {
   SHAPE_DEFS,
   metricsFor,
@@ -12,6 +11,7 @@ import {
 import { hasUnfoldableNet } from "../lib/geometry/netSupport";
 import type { ClipAxis, ShapeName, StudioMaterial } from "../lib/engine";
 import DrawerPanel from "./bits/DrawerPanel";
+import type { MotionPhase } from "./bits/useAnimatedPresence";
 
 const NetSvg = dynamic(() => import("./NetSvg"), {
   ssr: false,
@@ -55,7 +55,10 @@ interface SolidMathProps {
   target?: "selected" | "next";
   onReset: () => void;
   onClose?: () => void;
+  isOpen?: boolean;
   autoFocus?: boolean;
+  motionState?: MotionPhase;
+  onMotionEnd?: () => void;
   studio: boolean;
   is2D: boolean;
   studioState: StudioState;
@@ -96,7 +99,10 @@ function SolidMath({
   target,
   onReset,
   onClose,
+  isOpen = true,
   autoFocus = true,
+  motionState,
+  onMotionEnd,
   studio,
   is2D,
   studioState,
@@ -110,32 +116,8 @@ function SolidMath({
   const netPanelId = useId();
   const [netOpen, setNetOpen] = useState(false);
   const [netSpacing, setNetSpacing] = useState(0);
-  const [narrow, setNarrow] = useState(
-    () => typeof window !== "undefined" && window.innerWidth <= 900,
-  );
   const { wireframe, matMode, detail, clipAxis, clipPos } = studioState;
-  const reduce = useReducedMotion();
   const unfoldable = hasUnfoldableNet(id);
-
-  useEffect(() => {
-    const mq = window.matchMedia("(max-width: 900px)");
-    const sync = () => setNarrow(mq.matches);
-    sync();
-    mq.addEventListener("change", sync);
-    return () => mq.removeEventListener("change", sync);
-  }, []);
-
-  const panelMotion = narrow
-    ? {
-        initial: reduce ? false : { opacity: 0, y: 12 },
-        animate: { opacity: 1, y: 0 },
-        exit: reduce ? { opacity: 0 } : { opacity: 0, y: 12 },
-      }
-    : {
-        initial: reduce ? false : { opacity: 0, x: 14, scale: 0.985 },
-        animate: { opacity: 1, x: 0, scale: 1 },
-        exit: reduce ? { opacity: 0 } : { opacity: 0, x: 14, scale: 0.985 },
-      };
 
   const targetLabel =
     target === "selected"
@@ -143,7 +125,6 @@ function SolidMath({
       : target === "next"
         ? "Next solid"
         : "live math";
-
   return (
     <DrawerPanel
       id="solid-math-panel"
@@ -153,7 +134,10 @@ function SolidMath({
       title={`${id === "knot" ? "Torus knot" : SHAPE_DEFS[id].label} · ${targetLabel}`}
       onClose={onClose}
       closeClassName="solid-math__close"
+      isOpen={isOpen}
       autoFocus={autoFocus}
+      motionState={motionState}
+      onMotionEnd={onMotionEnd}
       headerActions={
         <button
           type="button"
@@ -164,10 +148,6 @@ function SolidMath({
           Reset
         </button>
       }
-      motionProps={{
-        ...panelMotion,
-        transition: { duration: reduce ? 0 : 0.18, ease: [0.16, 1, 0.3, 1] },
-      }}
     >
       {id === "knot" ? (
         <>

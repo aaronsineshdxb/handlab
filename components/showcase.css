@@ -204,19 +204,9 @@
 .sc-mode.seg .seg__thumb {
   background: var(--color-ink);
   border-color: var(--color-ink);
-  top: 0;
-  bottom: 0;
-}
-.sc-brand h1 {
-  font-size: 17px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  text-transform: lowercase;
-  line-height: 1.2;
-}
-.sc-brand h1 span {
-  color: var(--color-ink-2);
-  font-weight: 500;
+  top: 3px;
+  bottom: 3px;
+  width: calc((100% - 6px) / var(--seg-count, 2));
 }
 .sc-brand i {
   display: block;
@@ -232,37 +222,6 @@
   gap: 8px;
   flex-wrap: wrap;
   justify-content: flex-end;
-}
-.sc-btn {
-  background: var(--color-ink);
-  border: 1px solid var(--color-ink);
-  color: var(--color-paper);
-  border-radius: var(--radius-pill);
-  padding: 10px 18px;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
-  box-shadow: var(--shadow-sm);
-  transition:
-    background-color var(--dur-micro) var(--ease-out),
-    border-color var(--dur-micro) var(--ease-out),
-    color var(--dur-micro) var(--ease-out),
-    transform 100ms var(--ease-out),
-    box-shadow var(--dur-micro) var(--ease-out);
-}
-.sc-btn:not(.ghost) {
-  box-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.16),
-    inset 0 1px 0 rgba(255, 255, 255, 0.12);
-}
-.sc-btn.ghost {
-  background: var(--color-paper-2);
-  background: var(--surface-hud);
-  backdrop-filter: blur(14px) saturate(1.15);
-  -webkit-backdrop-filter: blur(14px) saturate(1.15);
-  color: var(--color-ink);
-  border: 1px solid var(--color-control-border);
 }
 
 /* Bottom horizontal dock (shapes/lines/camera/math/lessons/settings).
@@ -360,6 +319,80 @@
 }
 .sc-drawer.sc-drawer--compact {
   max-height: calc(100% - 64px);
+}
+@keyframes sc-drawer-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(-12px, 0, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+@keyframes sc-drawer-exit {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(-12px, 0, 0) scale(0.985);
+  }
+}
+@keyframes solid-math-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(14px, 0, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+@keyframes solid-math-exit {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(14px, 0, 0) scale(0.985);
+  }
+}
+@keyframes sc-sheet-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+@keyframes sc-sheet-exit {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0);
+  }
+}
+.sc-drawer[data-motion="enter"] {
+  animation: sc-drawer-enter 180ms var(--ease-out) both;
+}
+.sc-drawer[data-motion="exit"] {
+  animation: sc-drawer-exit 180ms var(--ease-out) both;
+  pointer-events: none;
+}
+.solid-math[data-motion="enter"] {
+  animation: solid-math-enter 180ms var(--ease-out) both;
+}
+.solid-math[data-motion="exit"] {
+  animation: solid-math-exit 180ms var(--ease-out) both;
+  pointer-events: none;
 }
 .sc-drawer__head {
   display: flex;
@@ -999,7 +1032,6 @@
 
 /* states — every interactive element: hover · focus · active · disabled */
 .sc-mode button:focus-visible,
-.sc-btn:focus-visible,
 .sc-fab:focus-visible,
 .sc-canvas-btn:focus-visible,
 .sc-chip:focus-visible,
@@ -1011,7 +1043,6 @@
   box-shadow: 0 0 0 2px var(--color-paper-2);
 }
 .sc-mode button:disabled,
-.sc-btn:disabled,
 .sc-fab:disabled,
 .sc-canvas-btn:disabled,
 .sc-chip:disabled,
@@ -1020,7 +1051,6 @@
   opacity: 0.55;
   cursor: not-allowed;
 }
-.sc-btn:active,
 .sc-fab:active,
 .sc-canvas-btn:active,
 .sc-chip:active,
@@ -1030,15 +1060,10 @@
   transform: scale(0.97);
 }
 @media (hover: hover) and (pointer: fine) {
-  .sc-btn:not(.ghost):hover {
-    background: var(--color-ink-2);
-    border-color: var(--color-ink-2);
-  }
   .sc-fab:hover,
   .sc-canvas-btn:hover,
   .sc-chip:hover,
   .sc-shape:hover,
-  .sc-btn.ghost:hover,
   .sc-drawer__head button:hover {
     border-color: var(--color-control-active);
     background: var(--color-paper-3);
@@ -1156,6 +1181,14 @@
     max-width: 100%;
     max-height: min(100%, 42vh);
     max-height: min(100%, 42dvh);
+  }
+  .sc-drawer[data-motion="enter"],
+  .solid-math[data-motion="enter"] {
+    animation-name: sc-sheet-enter;
+  }
+  .sc-drawer[data-motion="exit"],
+  .solid-math[data-motion="exit"] {
+    animation-name: sc-sheet-exit;
   }
   /* Status pill flows naturally inside .sc-top-stack below header, zero magic top offsets */
   .sc-status {
@@ -1283,7 +1316,6 @@
 }
 
 @media (pointer: coarse) {
-  .sc-btn,
   .sc-canvas-btn,
   .sc-chip,
   .sc-mode button,
@@ -1312,11 +1344,9 @@
   .sc-chip,
   .sc-shape,
   .sc-mode button,
-  .sc-btn,
   .sc-drawer__head button {
     transition: none;
   }
-  .sc-btn:active,
   .sc-fab:active,
   .sc-canvas-btn:active,
   .sc-chip:active,
@@ -1325,11 +1355,17 @@
   .sc-drawer__head button:active {
     transform: none;
   }
+  .sc-drawer[data-motion="enter"],
+  .sc-drawer[data-motion="exit"],
+  .solid-math[data-motion="enter"],
+  .solid-math[data-motion="exit"] {
+    animation: none;
+  }
 }
 
 /* ---------- classroom (#13): student join card in the lessons drawer ---------- */
 .class-card {
-  margin-top: 10px;
+  margin: 0 0 10px;
   padding: 10px 12px;
   border: 1px solid var(--color-rule);
   border-radius: var(--radius-input);
@@ -1453,7 +1489,6 @@
 
 @media (forced-colors: active) {
   .sc-mode.seg,
-  .sc-btn.ghost,
   .sc-fab,
   .sc-canvas-actions,
   .sc-canvas-btn,
