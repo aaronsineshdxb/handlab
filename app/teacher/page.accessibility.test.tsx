@@ -61,6 +61,7 @@ let root: Root | null = null;
 
 beforeEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
   clientMocks.closeClass.mockReset();
   clientMocks.fetchClassState.mockReset();
   clientMocks.hostClass.mockReset();
@@ -167,5 +168,170 @@ describe("TeacherPage landmark structure", () => {
     expect(main?.querySelector("header")).toBeNull();
     expect(header?.closest("main")).toBeNull();
     expect(Array.from(root?.children ?? [])).toEqual([header, main]);
+  });
+});
+
+function setNativeInputValue(input: HTMLInputElement, value: string): void {
+  const descriptor = Object.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    "value",
+  );
+  descriptor?.set?.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+describe("TeacherPage host passcode FormField accessibility", () => {
+  async function renderTeacherPage(): Promise<HTMLElement> {
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root!.render(
+        <LiveAnnouncerProvider>
+          <TeacherPage />
+        </LiveAnnouncerProvider>,
+      );
+      await flushMicrotasks();
+    });
+
+    return container;
+  }
+
+  it("wires <label htmlFor>, aria-required, and persistent hint via aria-describedby without placeholder instructions", async () => {
+    const el = await renderTeacherPage();
+    const form = el.querySelector<HTMLFormElement>("form.teacher-host-form");
+    const input = el.querySelector<HTMLInputElement>("input.teacher-input");
+    const label = el.querySelector<HTMLLabelElement>("label.form-field__label");
+    const hint = el.querySelector<HTMLParagraphElement>("p.form-field__hint");
+
+    expect(form?.noValidate).toBe(true);
+    expect(input).not.toBeNull();
+    expect(label).not.toBeNull();
+    expect(hint).not.toBeNull();
+
+    expect(label?.textContent).toBe("Host passcode");
+    expect(label?.getAttribute("for")).toBe(input?.id);
+    expect(input?.getAttribute("aria-required")).toBe("true");
+    expect(input?.hasAttribute("aria-invalid")).toBe(false);
+    expect(input?.hasAttribute("placeholder")).toBe(false);
+
+    expect(hint?.textContent).toBe(
+      "From the server terminal or HANDLAB_HOST_SECRET.",
+    );
+    expect(hint?.id).toBe(`${input?.id}-hint`);
+    expect(input?.getAttribute("aria-describedby")).toBe(hint?.id);
+    expect(el.querySelector(".form-field__error")).toBeNull();
+  });
+
+  it("links empty-passcode validation errors with aria-invalid and error-before-hint aria-describedby, and clears on typing", async () => {
+    const el = await renderTeacherPage();
+    const form = el.querySelector<HTMLFormElement>("form.teacher-host-form")!;
+    const input = el.querySelector<HTMLInputElement>("input.teacher-input")!;
+    const hint = el.querySelector<HTMLParagraphElement>("p.form-field__hint")!;
+
+    await act(async () => {
+      form.dispatchEvent(
+        new Event("submit", { bubbles: true, cancelable: true }),
+      );
+      await flushMicrotasks();
+    });
+
+    const err = el.querySelector<HTMLParagraphElement>("p.form-field__error");
+    expect(err).not.toBeNull();
+    expect(err?.getAttribute("role")).toBe("alert");
+    expect(err?.textContent).toBe(
+      "Enter the host passcode from the server terminal or HANDLAB_HOST_SECRET.",
+    );
+    expect(err?.id).toBe(`${input.id}-error`);
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(input.getAttribute("aria-describedby")).toBe(
+      `${err?.id} ${hint.id}`,
+    );
+    expect(el.querySelector(".teacher-error")).toBeNull();
+
+    await act(async () => {
+      setNativeInputValue(input, "secret-1");
+      await flushMicrotasks();
+    });
+
+    expect(el.querySelector("p.form-field__error")).toBeNull();
+    expect(input.hasAttribute("aria-invalid")).toBe(false);
+    expect(input.getAttribute("aria-describedby")).toBe(hint.id);
+  });
+
+  it("associates rejected hostClass errors with the passcode input", async () => {
+    clientMocks.hostClass.mockRejectedValue(new Error("Invalid host passcode"));
+    const el = await renderTeacherPage();
+    const form = el.querySelector<HTMLFormElement>("form.teacher-host-form")!;
+    const input = el.querySelector<HTMLInputElement>("input.teacher-input")!;
+    const hint = el.querySelector<HTMLParagraphElement>("p.form-field__hint")!;
+
+    await act(async () => {
+      setNativeInputValue(input, "wrong-secret");
+      await flushMicrotasks();
+    });
+
+    await act(async () => {
+      form.dispatchEvent(
+        new Event("submit", { bubbles: true, cancelable: true }),
+      );
+      await vi.waitFor(() => {
+        expect(clientMocks.hostClass).toHaveBeenCalledTimes(1);
+      });
+      await flushMicrotasks();
+    });
+
+    const err = el.querySelector<HTMLParagraphElement>("p.form-field__error");
+    expect(err).not.toBeNull();
+    expect(err?.getAttribute("role")).toBe("alert");
+    expect(err?.textContent).toBe("Invalid host passcode");
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(input.getAttribute("aria-describedby")).toBe(
+      `${err?.id} ${hint.id}`,
+    );
+    expect(el.querySelector(".teacher-error")).toBeNull();
+  });
+
+  it("keeps lesson JSON import errors separate from passcode aria-invalid", async () => {
+    const el = await renderTeacherPage();
+    const fileInput = el.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const passcodeInput = el.querySelector<HTMLInputElement>(
+      "input.teacher-input",
+    )!;
+    const hint = el.querySelector<HTMLParagraphElement>("p.form-field__hint")!;
+
+    const badFile = new File(["{not json"], "bad.json", {
+      type: "application/json",
+    });
+    Object.defineProperty(fileInput, "files", {
+      configurable: true,
+      value: [badFile],
+    });
+
+    await act(async () => {
+      fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+      await flushMicrotasks();
+    });
+
+    const validationAlert = el.querySelector<HTMLDivElement>(
+      ".teacher-validation",
+    );
+    expect(validationAlert).not.toBeNull();
+    expect(validationAlert?.getAttribute("role")).toBe("alert");
+    expect(validationAlert?.textContent).toContain(
+      "Could not read this file as JSON",
+    );
+
+    expect(el.querySelector("p.form-field__error")).toBeNull();
+    expect(passcodeInput.hasAttribute("aria-invalid")).toBe(false);
+    expect(passcodeInput.getAttribute("aria-describedby")).toBe(hint.id);
+  });
+
+  it("defines a visible invalid border rule for .teacher-input[aria-invalid='true']", () => {
+    const css = readFileSync(resolve(__dirname, "teacher.css"), "utf8");
+    expect(css).toMatch(
+      /\.teacher-input\[aria-invalid="true"\]\s*\{[^}]*border-color:\s*var\(--color-bad\)/,
+    );
   });
 });

@@ -167,6 +167,7 @@ export async function fetchClassState(
   code: string,
   token: string,
   etag?: string | null,
+  signal?: AbortSignal,
 ): Promise<ClassStateFetchResult> {
   const headers: Record<string, string> = {
     // The token rides in a header: a query string would land in server
@@ -177,6 +178,7 @@ export async function fetchClassState(
   const res = await fetch(`/api/class/state?code=${encodeURIComponent(code)}`, {
     headers,
     cache: "no-store",
+    ...(signal ? { signal } : {}),
   });
   const responseEtag = res.headers.get("etag");
   if (res.status === 304) {

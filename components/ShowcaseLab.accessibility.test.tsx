@@ -18,6 +18,10 @@ vi.mock("../lib/handTracker", () => ({
   createWorkerTracker: vi.fn(),
 }));
 
+vi.mock("../lib/softwareGl", () => ({
+  isSoftwareWebGL: () => true,
+}));
+
 vi.mock("../lib/fallback2d", () => {
   class MockFallbackEngine {
     setCameraDistance = vi.fn();
