@@ -1,9 +1,9 @@
 "use client";
 
 import { useRef, type ReactNode, type RefObject } from "react";
-import { motion, type HTMLMotionProps } from "motion/react";
 import { CloseXIcon } from "../icons";
 import { useFocusPanel } from "../../lib/useFocusPanel";
+import type { MotionPhase } from "./useAnimatedPresence";
 
 export interface DrawerPanelProps {
   id: string;
@@ -16,12 +16,11 @@ export interface DrawerPanelProps {
   closeClassName?: string;
   headerActions?: ReactNode;
   actionsClassName?: string;
+  isOpen?: boolean;
   autoFocus?: boolean;
   returnFocusRef?: RefObject<HTMLElement | null>;
-  motionProps?: Pick<
-    HTMLMotionProps<"aside">,
-    "initial" | "animate" | "exit" | "transition"
-  >;
+  motionState?: MotionPhase;
+  onMotionEnd?: () => void;
   children: ReactNode;
 }
 
@@ -36,16 +35,18 @@ export default function DrawerPanel({
   closeClassName,
   headerActions,
   actionsClassName = "solid-math__actions",
+  isOpen = true,
   autoFocus = true,
   returnFocusRef,
-  motionProps,
+  motionState,
+  onMotionEnd,
   children,
 }: DrawerPanelProps) {
   const panelRef = useRef<HTMLElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
 
   const { close } = useFocusPanel({
-    isOpen: true,
+    isOpen,
     autoFocus,
     onClose,
     panelRef,
@@ -65,13 +66,16 @@ export default function DrawerPanel({
   ) : null;
 
   return (
-    <motion.aside
+    <aside
       ref={panelRef}
       id={id}
       className={className}
       aria-label={ariaLabel}
       tabIndex={-1}
-      {...motionProps}
+      data-motion={motionState}
+      onAnimationEnd={(e) => {
+        if (e.target === e.currentTarget) onMotionEnd?.();
+      }}
     >
       <div className={headClassName}>
         <h2 ref={headingRef} tabIndex={-1}>
@@ -87,6 +91,6 @@ export default function DrawerPanel({
         )}
       </div>
       {children}
-    </motion.aside>
+    </aside>
   );
 }
