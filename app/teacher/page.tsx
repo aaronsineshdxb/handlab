@@ -184,9 +184,8 @@ export default function TeacherPage() {
   /** Show a server failure; returns true when the class is gone for good. */
   const applyClassroomError = useCallback(
     async (err: unknown): Promise<boolean> => {
-      const { mapClassroomError } = await import(
-        "../../lib/classroom/errorMessages"
-      );
+      const { mapClassroomError } =
+        await import("../../lib/classroom/errorMessages");
       const { message, recovery, stopPolling } = mapClassroomError(err);
       setBannerError({ message, recovery, fatal: stopPolling });
       if (stopPolling) setPollStopped(true);

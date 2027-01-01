@@ -3,8 +3,10 @@ import { act, Profiler } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import TeacherPage from "./page";
-// Warm the lazy toggle so its arrival is not counted as a poll re-render.
+// Warm lazy modules so their arrival is not counted as poll re-renders or
+// missed by microtask flushes.
 import "../../components/bits/ThemeToggle";
+import "../../lib/classroom/errorMessages";
 import type { ClassStateFetchResult } from "../../lib/classroom/client";
 import type { ClassState } from "../../lib/classroom/types";
 
@@ -110,8 +112,9 @@ afterEach(() => {
 });
 
 async function flushMicrotasks(): Promise<void> {
-  await Promise.resolve();
-  await Promise.resolve();
+  for (let i = 0; i < 6; i += 1) {
+    await Promise.resolve();
+  }
 }
 
 describe("TeacherPage ETag 304 polling", () => {
