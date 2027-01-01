@@ -652,28 +652,30 @@ if (part === "all" || part === "teacher") {
     );
     await page.screenshot({ path: OUT + "e2e-teacher-live-focus.png" });
 
-    // 3. Close class with Enter -> focus moves to Start another button.
+    // 3. Close class with Enter -> focus moves to Start a new class button.
     const closeBtn = page.locator('button:has-text("Close class")');
     await closeBtn.focus();
     await page.keyboard.press("Enter");
-    const startAnotherBtn = page.locator('button:has-text("Start another")');
-    await startAnotherBtn.waitFor({ state: "visible", timeout: 15000 });
+    const startNewClassBtn = page.locator(
+      'button:has-text("Start a new class")',
+    );
+    await startNewClassBtn.waitFor({ state: "visible", timeout: 15000 });
     const afterClose = await activeInfo();
     check(
-      "teacher desk: Close class moves focus to Start another button",
-      afterClose.tag === "BUTTON" && afterClose.text === "Start another",
+      "teacher desk: Close class moves focus to Start a new class button",
+      afterClose.tag === "BUTTON" && afterClose.text === "Start a new class",
       JSON.stringify(afterClose),
     );
     await page.screenshot({ path: OUT + "e2e-teacher-closed-focus.png" });
 
-    // 4. Start another with Enter -> focus returns to Lesson to assign select.
+    // 4. Start a new class with Enter -> focus returns to Lesson to assign select.
     await page.keyboard.press("Enter");
     await page.waitForSelector('section[aria-label="Host a class"]', {
       timeout: 10000,
     });
     const afterStartAnother = await activeInfo();
     check(
-      "teacher desk: Start another returns focus to Lesson to assign select",
+      "teacher desk: Start a new class returns focus to Lesson to assign select",
       afterStartAnother.tag === "SELECT" &&
         afterStartAnother.ariaLabel === "Lesson to assign",
       JSON.stringify(afterStartAnother),
