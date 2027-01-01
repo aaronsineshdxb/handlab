@@ -21,6 +21,7 @@ const clientMocks = vi.hoisted(() => ({
       ) => Promise<ClassStateFetchResult>
     >(),
   hostClass: vi.fn(),
+  updateClassLesson: vi.fn(),
 }));
 
 vi.mock("../../lib/classroom/client", () => clientMocks);
@@ -65,6 +66,7 @@ beforeEach(() => {
   clientMocks.closeClass.mockReset();
   clientMocks.fetchClassState.mockReset();
   clientMocks.hostClass.mockReset();
+  clientMocks.updateClassLesson.mockReset();
 });
 
 afterEach(() => {
@@ -277,7 +279,7 @@ describe("TeacherPage lifecycle focus transitions", () => {
     expect(css).not.toMatch(/\.teacher-card:focus\s*\{/);
   });
 
-  it("moves focus across Use built-in, Host a class, Close class, and Start another", async () => {
+  it("moves focus across Use built-in, Host a class, Close class, and Start a new class", async () => {
     clientMocks.hostClass.mockResolvedValue({ code: "4G4XD", token: "tok-1" });
     clientMocks.fetchClassState.mockResolvedValue({
       modified: true,
@@ -392,7 +394,7 @@ describe("TeacherPage lifecycle focus transitions", () => {
     expect(document.activeElement).toBe(importBtn);
   });
 
-  it("moves focus to Start another on background poll close only when Close class is focused", async () => {
+  it("moves focus to Start a new class on background poll close only when Close class is focused", async () => {
     localStorage.setItem(
       HOSTING_KEY,
       JSON.stringify({ code: "4G4XD", token: "tok-123" }),
