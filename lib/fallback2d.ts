@@ -110,7 +110,29 @@ export class HandLabFallbackEngine {
   private ctx: CanvasRenderingContext2D;
   private raf = 0;
   private disposed = false;
+  private initialized = false;
+  private dirty = true;
+  private wasIdle = true;
+  private snapDirty = true;
+  private cachedSnap2d: {
+    x: number;
+    y: number;
+    chain: Chain2D | null;
+    seg: number;
+  } | null = null;
+  private lastSnapX = NaN;
+  private lastSnapY = NaN;
+  private lastHudX = NaN;
+  private lastHudY = NaN;
+  private lastHudZ = NaN;
   private lastT = performance.now();
+  private onDocVisibility = (): void => {
+    if (document.hidden) {
+      this.wasIdle = true;
+    } else if (this.dirty || this.needsContinuousRender()) {
+      this.requestRender(false);
+    }
+  };
 
   private shape: ShapeName = initialUiState.shape;
   private color: string = initialUiState.color;
@@ -230,6 +252,7 @@ export class HandLabFallbackEngine {
     captureStart: (t) => t.k ?? 1,
     applyScale: (t, startK, factor) => {
       t.k = Math.min(SCALE_MAX, Math.max(SCALE_MIN, startK * factor));
+      this.requestRender?.(true);
     },
     onStart: () => {
       this.toast("scaling — spread to enlarge, close to shrink (2D)");
@@ -238,6 +261,7 @@ export class HandLabFallbackEngine {
     onEnd: (_t, factor) => {
       this.toast(`scaled x${factor.toFixed(2)} (2D)`);
       this.opts.onAnnounce?.(`Scaled ${factor.toFixed(2)} times`, "polite");
+      this.requestRender?.(true);
     },
   });
   private shortcutsEnabled = true;
@@ -285,7 +309,9 @@ export class HandLabFallbackEngine {
         this.spin = false;
         this.emit();
       }
+      this.requestRender(false);
     });
+    document.addEventListener("visibilitychange", this.onDocVisibility);
     window.addEventListener("pointermove", this.onPointerMove);
     window.addEventListener("pointerup", this.onPointerUp);
     window.addEventListener("keydown", this.onKeyDown);
@@ -306,6 +332,7 @@ export class HandLabFallbackEngine {
         this.syncSw3dTheme();
         this.syncSw3dFlags();
         renderer.setCamera(this.camYaw, this.camPitch, this.camDist);
+        this.requestRender(false);
       })
       .catch(() => {
         /* stay on 2D canvas fallback if WASM fails to load */
@@ -314,6 +341,7 @@ export class HandLabFallbackEngine {
     // Start with an empty scene — user places shapes.
     this.setCount();
     this.emit();
+    this.initialized = true;
     this.lastT = performance.now();
     this.loop(this.lastT);
 
@@ -327,11 +355,13 @@ export class HandLabFallbackEngine {
   dispose(): void {
     this.disposed = true;
     cancelAnimationFrame(this.raf);
+    this.raf = 0;
     this.skelRenderer.dispose();
     this.themeOff?.();
     this.themeOff = null;
     this.motionOff?.();
     this.motionOff = null;
+    document.removeEventListener("visibilitychange", this.onDocVisibility);
     window.removeEventListener("pointermove", this.onPointerMove);
     window.removeEventListener("pointerup", this.onPointerUp);
     window.removeEventListener("keydown", this.onKeyDown);
@@ -367,6 +397,7 @@ export class HandLabFallbackEngine {
     this.lineMode = on;
     if (!on) this.activeLine = null;
     else this.toast("line mode (2D) — click to drop points");
+    this.requestRender?.(true);
     this.emit();
   }
   setShortcutsEnabled(on: boolean): void {
@@ -374,11 +405,13 @@ export class HandLabFallbackEngine {
   }
   toggleSnap(): void {
     this.snapOn = !this.snapOn;
+    this.requestRender?.(true);
     this.emit();
   }
   clearLines(): void {
     this.chains.length = 0;
     this.activeLine = null;
+    this.requestRender?.(true);
     this.toast("lines cleared");
     this.emitMath();
   }
@@ -386,12 +419,14 @@ export class HandLabFallbackEngine {
     const m = this.objs.pop();
     if (m) {
       if (this.selected === m) this.selected = null;
+      this.requestRender?.(true);
       this.setCount();
     }
   }
   clearAll(): void {
     this.objs.length = 0;
     this.selected = null;
+    this.requestRender?.(true);
     this.setCount();
   }
   recenter(): void {
@@ -412,10 +447,12 @@ export class HandLabFallbackEngine {
   }
   toggleSpin(): void {
     this.spin = !this.spin;
+    this.requestRender?.(false);
     this.emit();
   }
   toggleGrid(): void {
     this.grid = !this.grid;
+    this.requestRender?.(false);
     this.emit();
   }
 
@@ -494,6 +531,7 @@ export class HandLabFallbackEngine {
     }
     this.setCount();
     this.emitMath();
+    this.requestRender?.(true);
     this.toast(
       `scene loaded — ${data.objects.length} objects, ${data.chains.length} chains`,
     );
@@ -567,6 +605,7 @@ export class HandLabFallbackEngine {
     if (hadHand) {
       this.opts.onAnnounce?.("Hand tracking lost", "polite");
     }
+    this.requestRender?.(true);
   }
 
   /* ---------- internals ---------- */
@@ -682,6 +721,7 @@ export class HandLabFallbackEngine {
     if (on === this.wireframe) return;
     this.wireframe = on;
     this.syncSw3dFlags();
+    this.requestRender?.(false);
   }
 
   /** Material shading mode (standard / clay / flat) in Rust/WASM 3D. */
@@ -689,6 +729,7 @@ export class HandLabFallbackEngine {
     if (mode === this.matMode) return;
     this.matMode = mode;
     this.syncSw3dFlags();
+    this.requestRender?.(false);
   }
 
   /** Tessellation level 0-2 in Rust/WASM 3D. */
@@ -697,6 +738,7 @@ export class HandLabFallbackEngine {
     if (next === this.detail) return;
     this.detail = next;
     this.syncSw3dFlags();
+    this.requestRender?.(false);
   }
 
   /** Cross-section slicing plane in Rust/WASM 3D. */
@@ -706,6 +748,7 @@ export class HandLabFallbackEngine {
     this.clipAxis = axis;
     this.clipPos = nextPos;
     this.syncSw3dFlags();
+    this.requestRender?.(false);
   }
 
   /** Match WebGL camera distance framing (used by ShowcaseLab hero paint). */
@@ -714,6 +757,7 @@ export class HandLabFallbackEngine {
     this.camDist = Math.max(3.2, Math.min(16, d));
     this.defaultCamDist = this.camDist;
     this.sw3d?.setCamera(this.camYaw, this.camPitch, this.camDist);
+    this.requestRender?.(false);
   }
 
   getSceneObjects(): SceneObjectSummary[] {
@@ -729,6 +773,7 @@ export class HandLabFallbackEngine {
   selectObjectByIndex(index: number | null): void {
     if (index === null) {
       this.selected = null;
+      this.requestRender?.(false);
       this.opts.onScene?.();
       this.toast("selection cleared");
       return;
@@ -736,6 +781,7 @@ export class HandLabFallbackEngine {
     const target = this.objs[index];
     if (!target) return;
     this.selected = target;
+    this.requestRender?.(false);
     this.opts.onScene?.();
     this.toast(
       `selected #${index + 1} ${target.s} at ${formatCoords(target.x, target.y, target.z)}`,
@@ -762,6 +808,7 @@ export class HandLabFallbackEngine {
       this.selected.x = clampX(this.selected.x + dx);
       this.selected.y = clampY(this.selected.y + dy);
       this.selected.z = clampZ(this.selected.z + dz);
+      this.requestRender?.(true);
       this.opts.onScene?.();
       const idx = this.objs.indexOf(this.selected);
       this.toast(
@@ -772,6 +819,7 @@ export class HandLabFallbackEngine {
     this.cursor.x = clampX(this.cursor.x + dx);
     this.cursor.y = clampY(this.cursor.y + dy);
     this.cursor.z = clampZ(this.cursor.z + dz);
+    this.requestRender?.(false);
     this.toast(
       `cursor at ${formatCoords(this.cursor.x, this.cursor.y, this.cursor.z)}`,
     );
@@ -785,6 +833,7 @@ export class HandLabFallbackEngine {
     if (this.selected === target) this.selected = null;
     if (this.dragging === target) this.dragging = null;
     if (this.hovered === target) this.hovered = null;
+    this.requestRender?.(true);
     this.setCount();
     this.toast(`deleted ${target.s} (${this.objs.length} remaining)`);
     return true;
@@ -800,6 +849,7 @@ export class HandLabFallbackEngine {
   finishLine(): void {
     if (this.activeLine) {
       this.activeLine = null;
+      this.requestRender?.(true);
       this.toast("chain done");
       this.emitMath();
     } else if (this.lineMode) {
@@ -811,11 +861,13 @@ export class HandLabFallbackEngine {
     this.camYaw += dAzimuth;
     this.camPitch = Math.max(-1.25, Math.min(1.25, this.camPitch + dPolar));
     this.sw3d?.setCamera(this.camYaw, this.camPitch, this.camDist);
+    this.requestRender?.(false);
   }
 
   zoomCameraBy(delta: number): void {
     this.camDist = Math.max(3.2, Math.min(16, this.camDist + delta));
     this.sw3d?.setCamera(this.camYaw, this.camPitch, this.camDist);
+    this.requestRender?.(false);
   }
 
   resetCameraView(): void {
@@ -823,6 +875,7 @@ export class HandLabFallbackEngine {
     this.camPitch = 0.26;
     this.camDist = this.defaultCamDist;
     this.sw3d?.setCamera(this.camYaw, this.camPitch, this.camDist);
+    this.requestRender?.(false);
     this.toast("camera view reset");
   }
 
@@ -831,6 +884,7 @@ export class HandLabFallbackEngine {
     e.preventDefault();
     this.camDist = Math.max(3.2, Math.min(16, this.camDist + e.deltaY * 0.006));
     this.sw3d.setCamera(this.camYaw, this.camPitch, this.camDist);
+    this.requestRender(false);
   };
 
   private syncSw3dFlags(): void {
@@ -897,6 +951,7 @@ export class HandLabFallbackEngine {
     this.cachedSw3dColors.snap = parseHexColor(this.cachedC.snap, 0x2e7d46);
     this.cachedSw3dColors.cursor = accentNum;
     this.cachedSw3dColors.pinch = parseHexColor(this.cachedC.pinch, 0x2e7d46);
+    this.requestRender?.(false);
   }
 
   private cachedRgb(css: string, fallback = 0x0ea5e9): number {
@@ -1025,6 +1080,7 @@ export class HandLabFallbackEngine {
     cv.width = Math.round(w * dpr);
     cv.height = Math.round(h * dpr);
     this.updateViewCache();
+    this.requestRender(false);
   };
 
   private onPointerMove = (e: PointerEvent): void => {
@@ -1049,6 +1105,7 @@ export class HandLabFallbackEngine {
         Math.min(1.25, this.camPitch + dy * 0.008),
       );
       this.sw3d.setCamera(this.camYaw, this.camPitch, this.camDist);
+      this.requestRender(false);
       return;
     }
     if (this.handActive) return; // hand drives the cursor when live
@@ -1061,6 +1118,7 @@ export class HandLabFallbackEngine {
     if (this.dragging) {
       this.dragging.x = p.x;
       this.dragging.y = p.y;
+      this.requestRender(true);
     } else {
       this.hovered = this.nearestObj(p.x, p.y, 0.5);
       document.body.style.cursor = this.hovered
@@ -1068,6 +1126,7 @@ export class HandLabFallbackEngine {
         : this.sw3d
           ? "grab"
           : "default";
+      this.requestRender(false);
     }
   };
 
@@ -1078,6 +1137,7 @@ export class HandLabFallbackEngine {
       this.orbitLastX = e.clientX;
       this.orbitLastY = e.clientY;
       document.body.style.cursor = "grabbing";
+      this.requestRender(false);
       return;
     }
     const p = this.toWorld(e.clientX, e.clientY);
@@ -1094,10 +1154,12 @@ export class HandLabFallbackEngine {
         // Shift+click forces shape creation (see below).
         this.selected = hit;
         this.dragging = hit;
+        this.requestRender(true);
         return;
       }
       this.placeLinePoint(p);
       this.pinchHeld = false;
+      this.requestRender(true);
       return;
     }
     if (this.lineMode && e.shiftKey) {
@@ -1110,6 +1172,7 @@ export class HandLabFallbackEngine {
     if (hit) {
       this.selected = hit;
       this.dragging = hit;
+      this.requestRender(true);
     } else if (this.sw3d) {
       // In Rust/WASM 3D mode, left-dragging empty space orbits the camera
       // (matching Three.js OrbitControls), while a quick click places a shape.
@@ -1118,12 +1181,18 @@ export class HandLabFallbackEngine {
       this.orbitStartY = e.clientY;
       this.orbitLastX = e.clientX;
       this.orbitLastY = e.clientY;
+      this.requestRender(false);
     } else {
       this.placeShapeAt(p);
     }
   };
 
   private onPointerUp = (): void => {
+    const hadInteraction =
+      this.pendingOrbit ||
+      this.orbiting ||
+      this.pinchHeld ||
+      this.dragging !== null;
     if (this.pendingOrbit && !this.orbiting) {
       this.placeShapeAt(this.downPos);
     }
@@ -1136,6 +1205,7 @@ export class HandLabFallbackEngine {
       : this.sw3d
         ? "grab"
         : "default";
+    if (hadInteraction) this.requestRender(true);
   };
 
   /** Shared shape spawn (mouse Shift+click, keyboard P, toolbar place).
@@ -1153,6 +1223,7 @@ export class HandLabFallbackEngine {
     };
     this.objs.push(o);
     this.selected = o;
+    this.requestRender?.(true);
     this.setCount();
     this.toast("placed " + this.shape + " (2D)");
   }
@@ -1173,6 +1244,7 @@ export class HandLabFallbackEngine {
       onEscape: () => {
         this.activeLine = null;
         this.dragging = null;
+        this.requestRender?.(true);
       },
       onEnter: () => {
         if (this.lineMode && this.activeLine) {
@@ -1210,6 +1282,7 @@ export class HandLabFallbackEngine {
     if (connected) this.toast("connected + point added");
     else if (this.activeLine === null) this.toast("loop closed");
     else this.toast(`line point ${this.activeLine.pts.length} added`);
+    this.requestRender?.(true);
     this.emitMath();
   }
 
@@ -1236,6 +1309,7 @@ export class HandLabFallbackEngine {
       );
     }
     this.drive(hands);
+    this.requestRender?.(true);
   }
 
   private drive(hands: NormalizedLandmark[][]): void {
@@ -1373,12 +1447,38 @@ export class HandLabFallbackEngine {
 
   /* ---------- render ---------- */
 
+  private needsContinuousRender(): boolean {
+    return (
+      (this.spin && !this.reducedMotion) ||
+      this.handActive ||
+      this.dragging !== null ||
+      this.orbiting ||
+      (this.sw3d !== null && this.sw3dAdaptiveScale < 1 && !this.orbiting)
+    );
+  }
+
+  private requestRender(sceneChanged = true): void {
+    this.dirty = true;
+    if (sceneChanged) this.snapDirty = true;
+    if (!this.initialized || this.disposed || this.raf || document.hidden)
+      return;
+    this.raf = requestAnimationFrame(this.loop);
+  }
+
   private loop = (now: number): void => {
     if (this.disposed) return;
-    this.raf = requestAnimationFrame(this.loop);
-    if (document.hidden) return;
+    this.raf = 0;
+    if (document.hidden) {
+      this.wasIdle = true;
+      return;
+    }
+    this.dirty = false;
+    if (this.wasIdle) {
+      this.wasIdle = false;
+      this.lastT = now;
+    }
     // Raw delta before the clamp so perf.render sees real jank.
-    const rawDtMs = now - this.lastT;
+    const rawDtMs = Math.max(0, now - this.lastT);
     perf.render.push(rawDtMs);
     const dt = Math.min(0.05, rawDtMs / 1000);
     this.lastT = now;
@@ -1386,20 +1486,36 @@ export class HandLabFallbackEngine {
       for (const o of this.objs) o.rot += dt * 0.6;
     }
     this.draw();
-    if (!this.handActive) {
-      this.setText(
-        "t-xyz",
-        `${this.cursor.x.toFixed(1)}, ${this.cursor.y.toFixed(1)}, ${this.cursor.z.toFixed(1)}`,
-      );
+    const hudMoved =
+      this.cursor.x !== this.lastHudX ||
+      this.cursor.y !== this.lastHudY ||
+      this.cursor.z !== this.lastHudZ;
+    if (hudMoved) {
+      this.lastHudX = this.cursor.x;
+      this.lastHudY = this.cursor.y;
+      this.lastHudZ = this.cursor.z;
+      if (!this.handActive) {
+        this.setText(
+          "t-xyz",
+          `${this.cursor.x.toFixed(1)}, ${this.cursor.y.toFixed(1)}, ${this.cursor.z.toFixed(1)}`,
+        );
+      }
+      const zStr = this.cursor.z.toFixed(1);
+      this.setText("t-z", zStr);
+      const dw = (((this.cursor.z + 4) / 8) * 100).toFixed(1) + "%";
+      if (this.hudCache.depthw !== dw) {
+        this.hudCache.depthw = dw;
+        this.opts.hud.depthi.style.width = dw;
+        const meter = this.opts.hud.depthi.closest?.('[role="meter"]');
+        if (meter) meter.setAttribute("aria-valuenow", zStr);
+      }
     }
-    const zStr = this.cursor.z.toFixed(1);
-    this.setText("t-z", zStr);
-    const dw = (((this.cursor.z + 4) / 8) * 100).toFixed(1) + "%";
-    if (this.hudCache.depthw !== dw) {
-      this.hudCache.depthw = dw;
-      this.opts.hud.depthi.style.width = dw;
-      const meter = this.opts.hud.depthi.closest?.('[role="meter"]');
-      if (meter) meter.setAttribute("aria-valuenow", zStr);
+    if (this.dirty || this.needsContinuousRender()) {
+      if (!this.raf && !document.hidden) {
+        this.raf = requestAnimationFrame(this.loop);
+      }
+    } else {
+      this.wasIdle = true;
     }
   };
 
@@ -1508,7 +1624,17 @@ export class HandLabFallbackEngine {
     g.stroke();
     // snap ring: shows what a tap would snap/connect to in line mode
     if (this.lineMode && !this.pinchHeld) {
-      const sn = this.findSnap(this.cursor);
+      if (
+        this.snapDirty ||
+        this.cursor.x !== this.lastSnapX ||
+        this.cursor.y !== this.lastSnapY
+      ) {
+        this.snapDirty = false;
+        this.lastSnapX = this.cursor.x;
+        this.lastSnapY = this.cursor.y;
+        this.cachedSnap2d = this.findSnap(this.cursor);
+      }
+      const sn = this.cachedSnap2d;
       if (sn) {
         const sp = this.toScreen(sn.x, sn.y);
         g.strokeStyle = C.snap;
@@ -1517,6 +1643,8 @@ export class HandLabFallbackEngine {
         g.arc(sp.x, sp.y, 12, 0, 7);
         g.stroke();
       }
+    } else {
+      this.cachedSnap2d = null;
     }
   }
 
@@ -1610,6 +1738,7 @@ export class HandLabFallbackEngine {
           this.sw3dAdaptiveScale = 1;
           this.sw3dIdleFrames = 0;
           this.sw3dRenderMs = 0;
+          this.dirty = true;
         }
       }
       return;
