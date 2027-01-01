@@ -604,7 +604,7 @@ export default function TeacherPage() {
             </div>
           </div>
           <p className="teacher-note">
-            Share this link so students open the <b>Learn</b> drawer with the
+            Share this link so students open the <b>Lessons</b> drawer with the
             code prefilled and enter only their name.
             {ended && (
               <>

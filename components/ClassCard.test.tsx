@@ -269,6 +269,10 @@ describe("ClassCard accessibility", () => {
 
     expect(codeInput.value).toBe("K7M4P");
     expect(document.activeElement).toBe(nameInput);
+
+    // Clearing the prefilled code must stick, so a wrong link can be corrected.
+    setNativeValue(codeInput, "");
+    expect(codeInput.value).toBe("");
   });
 
   it("shows specific inline validation errors on submit with a short code or blank name", () => {

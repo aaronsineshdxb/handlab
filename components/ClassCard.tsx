@@ -59,12 +59,6 @@ export default function ClassCard({
   const { announce } = useStatusAnnouncer();
 
   useEffect(() => {
-    if (!classState && normalizedInitialCode && !code) {
-      setCode(normalizedInitialCode);
-    }
-  }, [classState, normalizedInitialCode, code]);
-
-  useEffect(() => {
     if (autoFocusName && !classState) {
       nameInputRef.current?.focus();
     }
