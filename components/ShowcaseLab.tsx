@@ -408,11 +408,13 @@ function UnifiedLab() {
   // Lessons progress (handlab.progress.v1) — persisted in this browser only.
   useEffect(() => setProgressMap(loadProgress()), []);
 
-  // Warm the ~19.5MB hand-tracking cache while the student reads onboarding,
-  // instead of on the camera click (see lib/handAssets.ts).
-  useEffect(() => {
+  const camPrefetchStartedRef = useRef(false);
+  const prefetchOnCamIntent = useCallback(() => {
+    if (camPrefetchStartedRef.current) return;
+    if (ui.cam !== "idle" || engineRev <= 0) return;
+    camPrefetchStartedRef.current = true;
     prefetchHandAssets();
-  }, []);
+  }, [ui.cam, engineRev]);
 
   const setDim = useCallback((key: keyof ShapeDims, value: number) => {
     setDims((d) => ({ ...d, [key]: value }));
@@ -949,6 +951,9 @@ function UnifiedLab() {
                 // Every handler below is a no-op until the engine exists (it is
                 // built after a dynamic import), so an early click was dropped.
                 disabled={engineRev === 0}
+                onPointerEnter={prefetchOnCamIntent}
+                onFocus={prefetchOnCamIntent}
+                onTouchStart={prefetchOnCamIntent}
                 onClick={() => {
                   if (ui.cam === "loading") {
                     // The label flips to "Cancel" the moment a start begins, so
