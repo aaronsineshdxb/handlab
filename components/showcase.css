@@ -13,6 +13,9 @@
   font-family: var(--font-body);
   overflow: hidden;
 }
+.sc-root #toast {
+  bottom: calc(160px + env(safe-area-inset-bottom, 0px));
+}
 .sc-main {
   grid-row: 2;
   grid-column: 1;
@@ -173,9 +176,21 @@
   justify-self: end;
   pointer-events: auto;
   display: flex;
+  align-items: center;
   gap: 8px;
   flex-wrap: wrap;
   justify-content: flex-end;
+}
+.sc-history-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.sc-btn--history {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 10px 13px;
 }
 .sc-btn {
   background: var(--color-ink);
@@ -577,11 +592,30 @@
   color: var(--color-paper);
   border-color: var(--color-ink);
 }
+.sc-chip--danger {
+  color: var(--color-bad);
+  border-color: color-mix(
+    in oklch,
+    var(--color-bad) 50%,
+    var(--color-control-border)
+  );
+}
+@media (hover: hover) and (pointer: fine) {
+  .sc-chip--danger:not(:disabled):hover {
+    border-color: var(--color-bad);
+    background: color-mix(in oklch, var(--color-bad) 10%, var(--color-paper-2));
+  }
+}
 .sc-chips {
   display: flex;
   gap: 7px;
   flex-wrap: wrap;
   margin: 8px 0 4px;
+}
+.sc-chips--danger {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-rule);
 }
 .sc-chips--lessons {
   margin-top: 8px;

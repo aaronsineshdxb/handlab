@@ -272,4 +272,87 @@ describe("VRHandLabEngine performance and correctness", () => {
     ctx.internals.setCursorFromController(0, false);
     expect(raySpy).toHaveBeenCalledTimes(11);
   });
+
+  it("supports snapshot undo/redo for clears, imports, line points, hovered Backspace, and Ctrl/Cmd+Z shortcuts", () => {
+    const ctx = makeEngine();
+    const { engine, internals, toast } = ctx;
+    try {
+      // Place a solid and add 2 line points.
+      engine.placeCurrentShape();
+      engine.setLineMode(true);
+      internals.dropLinePoint(new THREE.Vector3(0, 0, 0));
+      internals.dropLinePoint(new THREE.Vector3(1, 0, 0));
+      expect(engine.exportScene().objects).toHaveLength(1);
+      expect(engine.exportScene().chains[0]).toHaveLength(2);
+
+      // Undo while drawing lines removes only the last line point, not the solid.
+      engine.undo();
+      expect(engine.exportScene().objects).toHaveLength(1);
+      expect(engine.exportScene().chains[0]).toHaveLength(1);
+
+      // Redo restores the second line point.
+      engine.redo();
+      expect(engine.exportScene().chains[0]).toHaveLength(2);
+
+      // Clear solids shows undoable toast; clicking Undo restores the solid.
+      engine.clearAll();
+      expect(engine.exportScene().objects).toHaveLength(0);
+      const undoBtn = toast.querySelector(
+        "button.toast__action",
+      ) as HTMLButtonElement | null;
+      expect(undoBtn?.textContent).toBe("Undo");
+      undoBtn?.click();
+      expect(engine.exportScene().objects).toHaveLength(1);
+
+      // Clear lines shows undoable toast; clicking Undo restores the chain.
+      engine.clearLines();
+      expect(engine.exportScene().chains).toHaveLength(0);
+      (
+        toast.querySelector("button.toast__action") as HTMLButtonElement | null
+      )?.click();
+      expect(engine.exportScene().chains).toHaveLength(1);
+
+      // Delete hovered solid via Backspace, then undo via Ctrl+Z and redo via Cmd+Shift+Z.
+      engine.selectObjectByIndex(null);
+      internals.hovered = internals.spawnables[0];
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Backspace", bubbles: true }),
+      );
+      expect(internals.spawnables).toHaveLength(0);
+
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "z",
+          ctrlKey: true,
+          bubbles: true,
+        }),
+      );
+      expect(internals.spawnables).toHaveLength(1);
+
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Z",
+          metaKey: true,
+          shiftKey: true,
+          bubbles: true,
+        }),
+      );
+      expect(internals.spawnables).toHaveLength(0);
+
+      // Ignored inside text inputs.
+      const input = document.createElement("input");
+      document.body.appendChild(input);
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "z",
+          ctrlKey: true,
+          bubbles: true,
+        }),
+      );
+      expect(internals.spawnables).toHaveLength(0);
+      input.remove();
+    } finally {
+      ctx.cleanup();
+    }
+  });
 });

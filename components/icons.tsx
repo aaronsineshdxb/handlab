@@ -157,6 +157,24 @@ export function UploadIcon({ size = 14, ...props }: IconProps) {
   );
 }
 
+export function UndoIcon({ size = 14, ...props }: IconProps) {
+  return (
+    <svg {...base(size, props)}>
+      <path d="M6.5 6.5L3.5 9.5L6.5 12.5" />
+      <path d="M4 9.5H12.25A3.75 3.75 0 1 1 12.25 17H9.5" />
+    </svg>
+  );
+}
+
+export function RedoIcon({ size = 14, ...props }: IconProps) {
+  return (
+    <svg {...base(size, props)}>
+      <path d="M13.5 6.5L16.5 9.5L13.5 12.5" />
+      <path d="M16 9.5H7.75A3.75 3.75 0 1 0 7.75 17H10.5" />
+    </svg>
+  );
+}
+
 export function SaveIcon({ size = 14, ...props }: IconProps) {
   return (
     <svg {...base(size, props)}>

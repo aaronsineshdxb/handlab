@@ -49,6 +49,7 @@ import {
   LessonsIcon,
   LineToolIcon,
   MathSigmaIcon,
+  RedoIcon,
   RotateCwIcon,
   SHAPE_LABELS,
   SaveIcon,
@@ -56,6 +57,7 @@ import {
   SettingsIcon,
   ShapeGlyph,
   ShapesIcon,
+  UndoIcon,
   UploadIcon,
 } from "./icons";
 import { LESSONS } from "../lib/lessons/lessons.geometry";
@@ -929,6 +931,32 @@ function UnifiedLab() {
               />
             </div>
             <div className="sc-header__actions">
+              <div
+                className="sc-history-group"
+                role="group"
+                aria-label="Scene history"
+              >
+                <button
+                  type="button"
+                  className="sc-btn ghost sc-btn--history"
+                  disabled={engineRev === 0 || !ui.canUndo}
+                  title="Undo (Ctrl+Z)"
+                  onClick={() => engineRef.current?.undo()}
+                >
+                  <UndoIcon size={14} />
+                  <span>Undo</span>
+                </button>
+                <button
+                  type="button"
+                  className="sc-btn ghost sc-btn--history"
+                  disabled={engineRev === 0 || !ui.canRedo}
+                  title="Redo (Ctrl+Shift+Z)"
+                  onClick={() => engineRef.current?.redo()}
+                >
+                  <RedoIcon size={14} />
+                  <span>Redo</span>
+                </button>
+              </div>
               <button
                 type="button"
                 className="sc-btn"
@@ -1261,20 +1289,33 @@ function UnifiedLab() {
                 <button
                   type="button"
                   className="sc-chip"
+                  disabled={engineRev === 0 || !ui.canUndo}
                   onClick={() => engineRef.current?.undo()}
                 >
-                  Undo
+                  <UndoIcon size={13} />
+                  <span>Undo</span>
                 </button>
                 <button
                   type="button"
                   className="sc-chip"
+                  disabled={engineRev === 0 || !ui.canRedo}
+                  onClick={() => engineRef.current?.redo()}
+                >
+                  <RedoIcon size={13} />
+                  <span>Redo</span>
+                </button>
+              </div>
+              <div className="sc-chips sc-chips--danger">
+                <button
+                  type="button"
+                  className="sc-chip sc-chip--danger"
                   onClick={() => engineRef.current?.clearLines()}
                 >
                   Clear lines
                 </button>
                 <button
                   type="button"
-                  className="sc-chip"
+                  className="sc-chip sc-chip--danger"
                   onClick={() => engineRef.current?.clearAll()}
                 >
                   Clear solids

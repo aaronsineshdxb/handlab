@@ -79,6 +79,9 @@ export default function TeacherPage() {
   const fileRef = useRef<HTMLInputElement>(null);
   const [copied, setCopied] = useState(false);
   const [ended, setEnded] = useState(false);
+  const [pendingAction, setPendingAction] = useState<"close" | "unbind" | null>(
+    null,
+  );
   const { announce } = useStatusAnnouncer();
   const prevAssignedRef = useRef<string | null>(null);
   const prevEndedRef = useRef(false);
@@ -171,12 +174,27 @@ export default function TeacherPage() {
     try {
       await closeClass(hosting.code, hosting.token);
       setEnded(true);
+      setPendingAction(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "could not close class");
     } finally {
       setBusy(false);
     }
   }, [hosting]);
+
+  const unbind = useCallback((): void => {
+    // Unbinding must work with site data blocked too.
+    try {
+      localStorage.removeItem(HOSTING_KEY);
+    } catch {
+      /* nothing persisted to remove */
+    }
+    etagRef.current = null;
+    setHosting(null);
+    setState(null);
+    setEnded(false);
+    setPendingAction(null);
+  }, []);
 
   const onImportLesson = async (f: File): Promise<void> => {
     let parsed: unknown;
@@ -455,35 +473,104 @@ export default function TeacherPage() {
             >
               Export CSV
             </button>
-            {!ended && (
-              <button
-                type="button"
-                className="btn ghost"
-                disabled={busy}
-                onClick={() => void close()}
-              >
-                Close class
-              </button>
-            )}
-            <button
-              type="button"
-              className="btn ghost"
-              onClick={() => {
-                // Unbinding must work with site data blocked too.
-                try {
-                  localStorage.removeItem(HOSTING_KEY);
-                } catch {
-                  /* nothing persisted to remove */
-                }
-                etagRef.current = null;
-                setHosting(null);
-                setState(null);
-                setEnded(false);
-              }}
-            >
-              {ended ? "Start another" : "Unbind this desk"}
-            </button>
+            <div className="teacher-actions__danger">
+              {!ended && (
+                <button
+                  type="button"
+                  className="btn danger"
+                  disabled={busy}
+                  aria-expanded={pendingAction === "close"}
+                  onClick={() =>
+                    setPendingAction((cur) =>
+                      cur === "close" ? null : "close",
+                    )
+                  }
+                >
+                  Close class
+                </button>
+              )}
+              {ended ? (
+                <button type="button" className="btn ghost" onClick={unbind}>
+                  Start another
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn danger"
+                  disabled={busy}
+                  aria-expanded={pendingAction === "unbind"}
+                  onClick={() =>
+                    setPendingAction((cur) =>
+                      cur === "unbind" ? null : "unbind",
+                    )
+                  }
+                >
+                  Unbind this desk
+                </button>
+              )}
+            </div>
           </div>
+          {pendingAction === "close" && !ended && (
+            <div
+              className="teacher-confirm"
+              role="region"
+              aria-label="Confirm close class"
+            >
+              <p className="teacher-confirm__text">
+                <b>Close this live class?</b> Students will no longer be able to
+                join or submit progress. You can still export the CSV afterward.
+              </p>
+              <div className="teacher-confirm__actions">
+                <button
+                  type="button"
+                  className="btn danger-solid"
+                  disabled={busy}
+                  onClick={() => void close()}
+                >
+                  Confirm close
+                </button>
+                <button
+                  type="button"
+                  className="btn ghost"
+                  disabled={busy}
+                  onClick={() => setPendingAction(null)}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+          {pendingAction === "unbind" && !ended && (
+            <div
+              className="teacher-confirm"
+              role="region"
+              aria-label="Confirm unbind desk"
+            >
+              <p className="teacher-confirm__text">
+                <b>Unbind this desk from the live class?</b> Unbinding removes
+                the local host token from this browser and cannot be recovered,
+                which strands the live session unless you close the class first.
+              </p>
+              <div className="teacher-confirm__actions">
+                <button
+                  type="button"
+                  className="btn danger-solid"
+                  disabled={busy}
+                  onClick={unbind}
+                >
+                  Confirm unbind
+                </button>
+                <button
+                  type="button"
+                  className="btn ghost"
+                  disabled={busy}
+                  onClick={() => setPendingAction(null)}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
           {error && (
             <p className="teacher-error" role="alert">
               {error}

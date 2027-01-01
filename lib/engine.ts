@@ -42,6 +42,7 @@ import {
 } from "./sceneStorage";
 import { handleSharedLabShortcut } from "./labShortcuts";
 import { cmPerMeterFor, ndcFromLandmark, rulerText } from "./ruler";
+import { DEFAULT_HISTORY_LIMIT, SceneHistory } from "./sceneHistory";
 import type { SceneSnap } from "./lessons/checks";
 import {
   SCENE_THEMES,
@@ -114,6 +115,7 @@ export interface LabEngine extends SceneControlApi {
   setRulerSpanCm: (cm: number) => void;
   clearLines: () => void;
   undo: () => void;
+  redo: () => void;
   clearAll: () => void;
   recenter: () => void;
   toggleSpin: () => void;
@@ -144,6 +146,8 @@ export interface UiState {
   spin: boolean;
   grid: boolean;
   cam: CamState;
+  canUndo: boolean;
+  canRedo: boolean;
 }
 
 export const initialUiState: UiState = {
@@ -154,7 +158,14 @@ export const initialUiState: UiState = {
   spin: false,
   grid: true,
   cam: "idle",
+  canUndo: false,
+  canRedo: false,
 };
+
+interface EngineSnapshot {
+  scene: SceneData;
+  activeLineIdx: number | null;
+}
 
 export const SHAPES: ShapeName[] = [
   "cube",
@@ -559,15 +570,25 @@ export class HandLabEngine {
       this.shadowsDirty = true;
     },
     onStart: () => {
+      this.pendingScaleSnapshot = this.captureSnapshot();
       this.toast("scaling — spread to enlarge, close to shrink");
       this.opts.onAnnounce?.("Scaling started", "polite");
     },
     onEnd: (_t, factor) => {
+      if (this.pendingScaleSnapshot) {
+        this.pushHistory(this.pendingScaleSnapshot);
+        this.pendingScaleSnapshot = null;
+      }
       this.toast(`scaled x${factor.toFixed(2)}`);
       this.opts.onAnnounce?.(`Scaled ${factor.toFixed(2)} times`, "polite");
       this.opts.onScene?.();
     },
   });
+
+  // Bounded snapshot undo/redo history (30 states max).
+  private history = new SceneHistory<EngineSnapshot>(DEFAULT_HISTORY_LIMIT);
+  private pendingDragSnapshot: EngineSnapshot | null = null;
+  private pendingScaleSnapshot: EngineSnapshot | null = null;
 
   // two-hand pinch ruler (line-drawer chip): while armed, the both-hands
   // spread measures instead of scaling — each pinch midpoint is projected
@@ -1108,6 +1129,7 @@ export class HandLabEngine {
   /** Place the current shape at the live cursor — works in any mode,
    *  including line mode, so solids stay creatable while drawing chains. */
   placeCurrentShape(): void {
+    this.pushHistory?.();
     this.setSelected(this.placeAt(this.cursor.position));
     this.toast("placed " + this.shape);
     this.emitMath();
@@ -1166,6 +1188,7 @@ export class HandLabEngine {
 
   nudgeSelectedOrCursor(dx: number, dy: number, dz: number): void {
     if (this.selected && this.spawnables.includes(this.selected)) {
+      this.pushHistory?.();
       const p = this.selected.position;
       p.set(p.x + dx, p.y + dy, p.z + dz).clamp(this.LIM_MIN, this.LIM_MAX);
       this.shadowsDirty = true;
@@ -1187,6 +1210,7 @@ export class HandLabEngine {
   deleteSelected(): boolean {
     const v = this.selected || this.grabbed || this.hovered;
     if (!v) return false;
+    this.pushHistory?.();
     const idx = this.spawnables.indexOf(v);
     const s = this.shapeOf(v);
     this.scene.remove(v);
@@ -1196,7 +1220,9 @@ export class HandLabEngine {
     if (this.selected === v) this.setSelected(null);
     this.shadowsDirty = true;
     this.setCount();
-    this.toast(`deleted ${s} (${this.spawnables.length} remaining)`);
+    const msg = `deleted ${s} (${this.spawnables.length} remaining)`;
+    if (this.toastWithUndo) this.toastWithUndo(msg);
+    else this.toast(msg);
     return true;
   }
 
@@ -1209,6 +1235,7 @@ export class HandLabEngine {
 
   finishLine(): void {
     if (this.activeLine) {
+      this.pushHistory?.();
       this.activeLine = null;
       this.toast("chain done");
       this.emitMath();
@@ -1306,35 +1333,115 @@ export class HandLabEngine {
     this.polylines.forEach((L) => this.updateLine(L));
   }
 
-  clearLines(): void {
+  private clearObjectsSilent(): void {
+    [...this.spawnables].forEach((m) => this.scene.remove(m));
+    this.spawnables.length = 0;
+    this.grabbed = null;
+    this.hovered = null;
+    this.setSelected(null);
+  }
+
+  private clearLinesSilent(): void {
     this.polylines.forEach((L) => {
       this.scene.remove(L.group);
       disposeGroup(L.group);
     });
     this.polylines.length = 0;
     this.activeLine = null;
+    this.grabbedHandle = null;
     this.disposeJunctionPool();
+  }
+
+  private captureSnapshot(): EngineSnapshot {
+    const activeLineIdx = this.activeLine
+      ? this.polylines.indexOf(this.activeLine)
+      : -1;
+    return {
+      scene: this.exportScene(),
+      activeLineIdx: activeLineIdx >= 0 ? activeLineIdx : null,
+    };
+  }
+
+  private pushHistory(snapshot?: EngineSnapshot): void {
+    if (!this.history) return;
+    this.history.push(snapshot ?? this.captureSnapshot());
+    if (this.opts) this.emit();
+  }
+
+  private applySceneSnapshot(snap: EngineSnapshot): void {
+    this.clearObjectsSilent();
+    this.clearLinesSilent();
+    for (const o of snap.scene.objects) {
+      this.placeAt(
+        new THREE.Vector3(o.p[0], o.p[1], o.p[2]),
+        o.s,
+        o.c,
+        o.r,
+        o.k,
+      );
+    }
+    for (const ch of snap.scene.chains) {
+      if (ch.length === 0) continue;
+      const L = this.newLine(new THREE.Vector3(ch[0][0], ch[0][1], ch[0][2]));
+      for (let i = 1; i < ch.length; i++)
+        L.pts.push(new THREE.Vector3(ch[i][0], ch[i][1], ch[i][2]));
+      this.buildLineStructure(L);
+    }
+    this.activeLine =
+      snap.activeLineIdx !== null
+        ? (this.polylines[snap.activeLineIdx] ?? null)
+        : null;
+    this.rebuildJunctions();
     this.shadowsDirty = true;
-    this.toast("lines cleared");
+    this.setCount();
+    this.emitMath();
+    if (this.opts) this.emit();
+  }
+
+  clearLines(): void {
+    if (this.polylines.length === 0) {
+      this.toast("no lines to clear");
+      return;
+    }
+    const removed = this.polylines.length;
+    this.pushHistory();
+    this.clearLinesSilent();
+    this.shadowsDirty = true;
+    this.toastWithUndo(
+      `Lines cleared · ${removed} ${removed === 1 ? "chain" : "chains"} removed`,
+    );
     this.emitMath();
   }
 
   undo(): void {
-    const m = this.spawnables.pop();
-    if (m) {
-      this.scene.remove(m);
-      if (m === this.selected) this.setSelected(null);
-      this.shadowsDirty = true;
-    }
-    this.setCount();
+    if (!this.history) return;
+    const prev = this.history.undo(this.captureSnapshot());
+    if (!prev) return;
+    this.applySceneSnapshot(prev);
+    this.toast("Undone");
+  }
+
+  redo(): void {
+    if (!this.history) return;
+    const next = this.history.redo(this.captureSnapshot());
+    if (!next) return;
+    this.applySceneSnapshot(next);
+    this.toast("Redone");
   }
 
   clearAll(): void {
-    [...this.spawnables].forEach((m) => this.scene.remove(m));
-    this.spawnables.length = 0;
-    this.setSelected(null);
+    if (this.spawnables.length === 0) {
+      this.toast("no solids to clear");
+      return;
+    }
+    const removed = this.spawnables.length;
+    this.pushHistory();
+    this.clearObjectsSilent();
     this.shadowsDirty = true;
     this.setCount();
+    this.toastWithUndo(
+      `Scene cleared · ${removed} ${removed === 1 ? "solid" : "solids"} removed`,
+    );
   }
 
   recenter(): void {
@@ -1408,8 +1515,9 @@ export class HandLabEngine {
       this.toast("scene data invalid — nothing loaded");
       return false;
     }
-    this.clearAll();
-    this.clearLines();
+    this.pushHistory();
+    this.clearObjectsSilent();
+    this.clearLinesSilent();
     // spawnScale is deliberately kept: imported objects carry their own
     // scale, and resetting it only shrank solids placed afterwards while the
     // dimension sliders still showed the values it had just discarded.
@@ -1431,9 +1539,11 @@ export class HandLabEngine {
     }
     this.activeLine = null;
     this.rebuildJunctions();
+    this.shadowsDirty = true;
+    this.setCount();
     this.emitMath();
-    this.toast(
-      `scene loaded — ${data.objects.length} objects, ${data.chains.length} chains`,
+    this.toastWithUndo(
+      `Scene loaded — ${data.objects.length} objects, ${data.chains.length} chains`,
     );
     return true;
   }
@@ -1581,6 +1691,8 @@ export class HandLabEngine {
       spin: this.controls.autoRotate,
       grid: this.chrome.gridVisible,
       cam: this.camState(),
+      canUndo: this.history?.canUndo ?? false,
+      canRedo: this.history?.canRedo ?? false,
     });
   }
 
@@ -1595,6 +1707,17 @@ export class HandLabEngine {
 
   private toast(s: string): void {
     showToast(this.opts.toast, s, 1400);
+  }
+
+  private toastWithUndo(s: string): void {
+    if (this.opts?.toast) {
+      showToast(this.opts.toast, s, 5000, {
+        label: "Undo",
+        onAction: () => this.undo(),
+      });
+    } else {
+      this.toast(s);
+    }
   }
 
   private setText(id: keyof HudNodes, txt: string): void {
@@ -1923,6 +2046,8 @@ export class HandLabEngine {
     }
     if (this.grabbed)
       this.grabOffset.copy(this.grabbed.position).sub(this.cursor.position);
+    this.pendingDragSnapshot =
+      this.grabbed || this.grabbedHandle ? this.captureSnapshot() : null;
     this.pressUIAtCursor(true);
   }
 
@@ -1936,6 +2061,12 @@ export class HandLabEngine {
     (this.ring.material as THREE.MeshBasicMaterial).color.setHex(
       this.cursorRest,
     );
+    const dragged =
+      (this.grabbed !== null || this.grabbedHandle !== null) && !quick;
+    if (dragged && this.pendingDragSnapshot) {
+      this.pushHistory(this.pendingDragSnapshot);
+    }
+    this.pendingDragSnapshot = null;
     if (this.grabbed && !quick) {
       this.grabbed = null;
     }
@@ -1977,6 +2108,7 @@ export class HandLabEngine {
   private placeOrSelectAtCursor(): void {
     const hit = this.nearestTo(this.cursor.position, 0.8);
     if (!hit) {
+      this.pushHistory();
       this.setSelected(this.placeAt(this.cursor.position));
       this.toast("placed " + this.shape);
     } else {
@@ -2071,6 +2203,7 @@ export class HandLabEngine {
     const v =
       this.grabbed || this.hovered || this.nearestTo(this.cursor.position, 1.0);
     if (v) {
+      this.pushHistory();
       this.scene.remove(v);
       const idx = this.spawnables.indexOf(v);
       if (idx !== -1) this.spawnables.splice(idx, 1);
@@ -2080,7 +2213,7 @@ export class HandLabEngine {
       if (this.scaleCtrl.target === v) this.scaleCtrl.end(true);
       this.hovered = null;
       if (this.selected === v) this.setSelected(null);
-      this.toast("deleted");
+      this.toastWithUndo("deleted");
       this.fistSince = 0;
     }
   }
@@ -2556,6 +2689,7 @@ export class HandLabEngine {
   }
 
   private placeLinePoint(p: THREE.Vector3): void {
+    this.pushHistory();
     const s = this.findSnapTarget(p, null, this.activeLine);
     // Tapping mid-way along another line connects to it: drop a real vertex
     // into that line at the tap point so both chains share the point.
@@ -2618,8 +2752,24 @@ export class HandLabEngine {
   };
 
   private handleKeyDown(e: KeyboardEvent): void {
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (isEditableEventTarget(e.target)) return;
+    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+      const k = e.key.toLowerCase();
+      if (k === "z" && !e.shiftKey) {
+        e.preventDefault();
+        this.undo();
+        return;
+      }
+      if (
+        (k === "z" && e.shiftKey) ||
+        (k === "y" && !e.shiftKey && e.ctrlKey)
+      ) {
+        e.preventDefault();
+        this.redo();
+        return;
+      }
+    }
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
 
     const canvasFocused = document.activeElement === this.opts.canvas;
 
@@ -2728,6 +2878,7 @@ export class HandLabEngine {
     if (e.key === "Escape") {
       if (this.lineMode) {
         if (this.activeLine && this.activeLine.pts.length > 1) {
+          this.pushHistory?.();
           this.activeLine = null;
           this.toast("chain done");
           this.emitMath();
@@ -2737,6 +2888,7 @@ export class HandLabEngine {
       }
     }
     if (e.key === "Enter" && this.lineMode && this.activeLine) {
+      this.pushHistory?.();
       this.activeLine = null;
       this.toast("chain done");
       this.emitMath();
