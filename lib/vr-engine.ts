@@ -8,7 +8,6 @@ import { clearToast, showToast } from "./toast";
  */
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { XRHandModelFactory } from "three/addons/webxr/XRHandModelFactory.js";
 import { requestVRSession } from "./xr/session";
 import {
   currentCustomHex,
@@ -111,7 +110,7 @@ export interface VrUiState {
   xr: VrXrState;
   count: number;
   hint: string;
-  objects?: SceneObjectSummary[];
+  sceneVersion: number;
 }
 
 export interface VrSceneObjectData {
@@ -171,7 +170,9 @@ export class VRHandLabEngine implements SceneControlApi {
   private selected: THREE.Mesh | null = null;
   private selectRing: THREE.Mesh;
   private grabbed: THREE.Mesh | null = null;
+  private grabMoved = false;
   private grabOffset = new THREE.Vector3();
+  private sceneVersion = 0;
   private _sph = new THREE.Spherical();
 
   // tap vs hold per input source ("c0" | "c1" | "h0" | "h1")
@@ -182,6 +183,8 @@ export class VRHandLabEngine implements SceneControlApi {
   private controllers: THREE.Group[] = [];
   private lasers: THREE.Line[] = [];
   private hands: THREE.Group[] = [];
+  private handModelsAttached = false;
+  private handModelsPromise: Promise<void> | null = null;
   private handPinched = [false, false];
   /** Per slot: its input source is a hand right now, and how long its joints
    *  have gone unposed. three reuses a slot for whichever source is active. */
@@ -405,18 +408,6 @@ export class VRHandLabEngine implements SceneControlApi {
         ): void;
       };
       const hand = this.renderer.xr.getHand(i) as HandGroup;
-      try {
-        const factory = new XRHandModelFactory();
-        // three's default hand profile path is a jsdelivr CDN URL, which this
-        // app's CSP (connect-src 'self') blocks — and the load happens on the
-        // controller's "connected" event, long after this try/catch, so a
-        // blocked fetch fails silently. The generic hand meshes are vendored
-        // under /models/hand/ instead.
-        factory.setPath("/models/hand/");
-        hand.add(factory.createHandModel(hand, "mesh"));
-      } catch {
-        /* hand mesh optional — joints still tracked */
-      }
       this.rig.add(hand);
       this.hands.push(hand);
       // A hand group keeps its last joint transforms when its slot stops
@@ -436,10 +427,54 @@ export class VRHandLabEngine implements SceneControlApi {
     }
   }
 
+  private loadXRHandModelFactory() {
+    return import("three/addons/webxr/XRHandModelFactory.js");
+  }
+
+  private ensureXRHandModels(): Promise<void> {
+    if (this.handModelsAttached || this.disposed) {
+      return Promise.resolve();
+    }
+    if (!this.handModelsPromise) {
+      this.handModelsPromise = (async () => {
+        try {
+          const { XRHandModelFactory } = await this.loadXRHandModelFactory();
+          if (this.disposed || this.handModelsAttached) return;
+          const factory = new XRHandModelFactory();
+          // three's default hand profile path is a jsdelivr CDN URL, which this
+          // app's CSP (connect-src 'self') blocks — and the load happens on the
+          // controller's "connected" event, long after this try/catch, so a
+          // blocked fetch fails silently. The generic hand meshes are vendored
+          // under /models/hand/ instead.
+          factory.setPath("/models/hand/");
+          for (const hand of this.hands) {
+            hand.add(
+              factory.createHandModel(hand as THREE.XRHandSpace, "mesh"),
+            );
+          }
+          this.handModelsAttached = true;
+        } catch {
+          /* hand mesh optional — joints still tracked */
+          this.handModelsPromise = null;
+        }
+      })();
+    }
+    return this.handModelsPromise;
+  }
+
   async enterVR(): Promise<boolean> {
     let session: XRSession | null = null;
     try {
       session = await requestVRSession();
+      if (this.disposed) {
+        await session.end().catch(() => undefined);
+        return false;
+      }
+      await this.ensureXRHandModels();
+      if (this.disposed) {
+        await session.end().catch(() => undefined);
+        return false;
+      }
       // "local-floor" is requested as an OPTIONAL feature, so the session can
       // start without it — and three asks for the reference space by type,
       // so a UA that cannot grant it rejects *after* the session exists.
@@ -479,7 +514,7 @@ export class VRHandLabEngine implements SceneControlApi {
 
   private onSessionEnd = (): void => {
     this.presenting = false;
-    this.grabbed = null;
+    this.releaseGrab(false);
     this.pointerHoverDirty = false;
     this.xrHoverTick = 0;
     this.lastRayHitDist = null;
@@ -558,6 +593,7 @@ export class VRHandLabEngine implements SceneControlApi {
     const g = this.nearestTo(this.cursorPos, 1.0);
     if (g) {
       this.grabbed = g;
+      this.grabMoved = false;
       this.setSelected(g);
       this.grabOffset.copy(g.position).sub(this.cursorPos);
     }
@@ -573,13 +609,7 @@ export class VRHandLabEngine implements SceneControlApi {
       this.cursorRest,
     );
     if (quick && !wasGrabbing) this.tapAction();
-    if (!quick || !wasGrabbing) {
-      // hold-release drops a grabbed object
-      if (!(quick && wasGrabbing)) this.grabbed = null;
-      else this.grabbed = null;
-    } else {
-      this.grabbed = null;
-    }
+    this.releaseGrab();
     this.pressT.delete(id);
     this.pressPos.delete(id);
   }
@@ -588,6 +618,7 @@ export class VRHandLabEngine implements SceneControlApi {
     const g = this.nearestTo(this.cursorPos, 1.2);
     if (g) {
       this.grabbed = g;
+      this.grabMoved = false;
       this.grabOffset.copy(g.position).sub(this.cursorPos);
       this.toast("grabbed — move to drag, release grip to drop");
     } else {
@@ -596,10 +627,36 @@ export class VRHandLabEngine implements SceneControlApi {
   }
 
   private onGrabEnd(): void {
-    this.grabbed = null;
+    this.releaseGrab();
     (this.core.material as THREE.MeshBasicMaterial).color.setHex(
       this.cursorRest,
     );
+  }
+
+  private moveGrabbedToCursor(): void {
+    if (!this.grabbed) return;
+    const prevX = this.grabbed.position.x;
+    const prevY = this.grabbed.position.y;
+    const prevZ = this.grabbed.position.z;
+    this.grabbed.position.copy(this.cursorPos).add(this.grabOffset);
+    if (
+      this.grabbed.position.x !== prevX ||
+      this.grabbed.position.y !== prevY ||
+      this.grabbed.position.z !== prevZ
+    ) {
+      this.grabMoved = true;
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+  }
+
+  private releaseGrab(emitIfMoved = true): void {
+    const moved = this.grabbed !== null && this.grabMoved;
+    this.grabbed = null;
+    this.grabMoved = false;
+    if (moved) {
+      this.sceneVersion += 1;
+      if (emitIfMoved) this.emit();
+    }
   }
 
   private tapAction(): void {
@@ -694,6 +751,7 @@ export class VRHandLabEngine implements SceneControlApi {
     this.spawnables.push(m);
     this.renderer.shadowMap.needsUpdate = true;
     if (!silent) {
+      this.sceneVersion += 1;
       this.setCount();
       this.emit();
     }
@@ -728,6 +786,7 @@ export class VRHandLabEngine implements SceneControlApi {
       const s = Math.max(m.scale.x, 1);
       this.selectRing.scale.setScalar(s);
     }
+    this.sceneVersion += 1;
     this.emit();
   }
 
@@ -820,6 +879,7 @@ export class VRHandLabEngine implements SceneControlApi {
       this.selectRing.visible = true;
       this.selectRing.position.copy(m.position);
     }
+    this.sceneVersion = (this.sceneVersion ?? 0) + 1;
     this.toast(`placed ${this.shape}`);
     this.emit?.();
   }
@@ -877,6 +937,7 @@ export class VRHandLabEngine implements SceneControlApi {
       if (this.selectRing) this.selectRing.position.copy(p);
       this.renderer.shadowMap.needsUpdate = true;
       const idx = this.spawnables.indexOf(this.selected);
+      this.sceneVersion += 1;
       this.toast(
         `moved #${idx + 1} ${this.shapeOf(this.selected)} to ${formatCoords(x, y, z)}`,
       );
@@ -899,12 +960,16 @@ export class VRHandLabEngine implements SceneControlApi {
     this.scene.remove(target);
     this.spawnables = this.spawnables.filter((m) => m !== target);
     if (this.hovered === target) this.setHover(null);
-    if (this.grabbed === target) this.grabbed = null;
+    if (this.grabbed === target) {
+      this.grabbed = null;
+      this.grabMoved = false;
+    }
     if (this.selected === target) {
       this.selected = null;
       if (this.selectRing) this.selectRing.visible = false;
     }
     this.renderer.shadowMap.needsUpdate = true;
+    this.sceneVersion = (this.sceneVersion ?? 0) + 1;
     this.setCount();
     this.toast(`deleted ${s} (${this.spawnables.length} remaining)`);
     this.emit();
@@ -971,19 +1036,28 @@ export class VRHandLabEngine implements SceneControlApi {
         this.selected = null;
         this.selectRing.visible = false;
       }
+      if (this.grabbed === m) {
+        this.grabbed = null;
+        this.grabMoved = false;
+      }
       if (this.hovered === m) this.setHover(null);
       this.renderer.shadowMap.needsUpdate = true;
+      this.sceneVersion += 1;
     }
     this.setCount();
     this.emit();
   }
   private clearObjectsSilent(): void {
+    const hadObjectsOrSelection =
+      this.spawnables.length > 0 || this.selected !== null;
     for (const m of this.spawnables) this.scene.remove(m);
     this.spawnables.length = 0;
     this.selected = null;
     this.grabbed = null;
+    this.grabMoved = false;
     this.selectRing.visible = false;
     this.setHover(null);
+    if (hadObjectsOrSelection) this.sceneVersion += 1;
   }
 
   private clearLinesSilent(): void {
@@ -1048,6 +1122,7 @@ export class VRHandLabEngine implements SceneControlApi {
     }
     this.activeChain = null;
     this.rebuildChains();
+    this.sceneVersion += 1;
     this.setCount();
     this.toast(
       `scene loaded — ${data.objects.length} objects` +
@@ -1090,7 +1165,7 @@ export class VRHandLabEngine implements SceneControlApi {
     const id = `h${i}`;
     this.pressT.delete(id);
     this.pressPos.delete(id);
-    this.grabbed = null;
+    this.releaseGrab();
     if (this.pressT.size === 0) {
       (this.core.material as THREE.MeshBasicMaterial).color.setHex(
         this.cursorRest,
@@ -1139,10 +1214,7 @@ export class VRHandLabEngine implements SceneControlApi {
       } else if (!now && was) {
         this.onSourceUp(id);
       } else if (now) {
-        if (this.grabbed) {
-          this.grabbed.position.copy(this.cursorPos).add(this.grabOffset);
-          this.renderer.shadowMap.needsUpdate = true;
-        }
+        this.moveGrabbedToCursor();
       } else {
         this.setHover(this.nearestTo(this.cursorPos, 0.6));
       }
@@ -1196,10 +1268,7 @@ export class VRHandLabEngine implements SceneControlApi {
         this.setCursorFromController(this.activeControllerIdx, true);
       }
       this.pollSticks(dt);
-      if (this.grabbed) {
-        this.grabbed.position.copy(this.cursorPos).add(this.grabOffset);
-        this.renderer.shadowMap.needsUpdate = true;
-      }
+      this.moveGrabbedToCursor();
     } else {
       this.controls?.update();
       if (this.pointerHoverDirty && !this.grabbed) {
@@ -1246,8 +1315,7 @@ export class VRHandLabEngine implements SceneControlApi {
         .addScaledVector(this.ray.ray.direction, Math.min(Math.max(t, 1), 8));
       const [x, y, z] = clampTarget([this._v1.x, this._v1.y, this._v1.z]);
       this.cursorPos.set(x, y, z);
-      this.grabbed.position.copy(this.cursorPos).add(this.grabOffset);
-      this.renderer.shadowMap.needsUpdate = true;
+      this.moveGrabbedToCursor();
     } else {
       this.pointerHoverDirty = true;
     }
@@ -1291,7 +1359,7 @@ export class VRHandLabEngine implements SceneControlApi {
     const wasGrabbing = this.grabbed !== null;
     if (isQuickTap(downAt, performance.now(), moved) && !wasGrabbing)
       this.tapAction();
-    this.grabbed = null;
+    this.releaseGrab();
   };
 
   setShortcutsEnabled(on: boolean): void {
@@ -1443,7 +1511,7 @@ export class VRHandLabEngine implements SceneControlApi {
       xr: this.presenting ? "presenting" : "ready",
       count: this.spawnables.length,
       hint: hint ?? "",
-      objects: this.getSceneObjects(),
+      sceneVersion: this.sceneVersion,
     });
   }
 
