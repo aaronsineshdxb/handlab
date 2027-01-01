@@ -198,13 +198,14 @@ if (part === "all" || part === "camera") {
   await camButton(page).click({ force: true });
   await page.waitForFunction(
     () =>
-      /keeping previous stream/.test(
-        document.getElementById("toast")?.textContent ?? "",
+      /keeping your previous stream/i.test(
+        document.querySelector('#sc-async-banner[role="alert"]')?.textContent ??
+          "",
       ),
     null,
     { timeout: 60000 },
   );
-  const toast = await hud(page, "toast");
+  const bannerText = await hud(page, "sc-async-banner");
   await sleep(600);
   // The old code said "keeping previous stream" after stopping it: verify the
   // stream itself is still live and its frames still advance.
@@ -228,7 +229,7 @@ if (part === "all" || part === "camera") {
     live.track === "live" &&
       live.advanced &&
       (await camLabel(page)) === "Restart camera",
-    JSON.stringify(live) + " " + toast,
+    JSON.stringify(live) + " " + bannerText,
   );
   await page.evaluate(() => {
     window.__denyCamera = false;
