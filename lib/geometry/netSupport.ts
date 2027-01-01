@@ -6,7 +6,6 @@ export const UNFOLDABLE_NETS = new Set<ShowcaseShapeId>([
   "cylinder",
   "cone",
   "pyramid",
-  "sphere",
   "tetra",
   "octa",
   "triPrism",

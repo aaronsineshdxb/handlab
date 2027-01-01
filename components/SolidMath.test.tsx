@@ -186,7 +186,7 @@ describe("SolidMath lazy 2D net preview", () => {
 
       expect(host.textContent).toContain("Cube net");
       expect(
-        host.querySelector('input[aria-label="Unfold amount"]'),
+        host.querySelector('input[aria-label="Face spacing"]'),
       ).not.toBeNull();
     } finally {
       act(() => root.unmount());

@@ -14,6 +14,7 @@ const clientMocks = vi.hoisted(() => ({
         code: string,
         token: string,
         etag?: string | null,
+        signal?: AbortSignal,
       ) => Promise<ClassStateFetchResult>
     >(),
   hostClass: vi.fn(),
@@ -71,8 +72,21 @@ const initialState: ClassState = {
 let container: HTMLElement | null = null;
 let root: Root | null = null;
 
+function setDocumentHidden(hidden: boolean): void {
+  Object.defineProperty(document, "hidden", {
+    configurable: true,
+    get: () => hidden,
+  });
+}
+
+function dispatchVisibilityChange(hidden: boolean): void {
+  setDocumentHidden(hidden);
+  document.dispatchEvent(new Event("visibilitychange"));
+}
+
 beforeEach(() => {
   vi.useFakeTimers();
+  setDocumentHidden(false);
   localStorage.clear();
   clientMocks.closeClass.mockReset();
   clientMocks.fetchClassState.mockReset();
@@ -86,6 +100,8 @@ afterEach(() => {
   root = null;
   container?.remove();
   container = null;
+  setDocumentHidden(false);
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
@@ -140,6 +156,7 @@ describe("TeacherPage ETag 304 polling", () => {
       "ABCDE",
       "tok-123",
       null,
+      expect.any(AbortSignal),
     );
     expect(container.textContent).toContain("Ada");
 
@@ -157,6 +174,7 @@ describe("TeacherPage ETag 304 polling", () => {
       "ABCDE",
       "tok-123",
       '"etag-1"',
+      expect.any(AbortSignal),
     );
     // Zero re-renders of TeacherPage on idle 304!
     expect(onRender.mock.calls.length).toBe(rendersAfterInitial);
@@ -180,8 +198,308 @@ describe("TeacherPage ETag 304 polling", () => {
       "ABCDE",
       "tok-123",
       '"etag-1"',
+      expect.any(AbortSignal),
     );
     expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("serializes slow polls so advancing timers past 3s never overlaps in-flight requests", async () => {
+    localStorage.setItem(
+      HOSTING_KEY,
+      JSON.stringify({ code: "ABCDE", token: "tok-123" }),
+    );
+
+    let resolveFirst!: (res: ClassStateFetchResult) => void;
+    clientMocks.fetchClassState
+      .mockImplementationOnce(
+        () =>
+          new Promise<ClassStateFetchResult>((resolve) => {
+            resolveFirst = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({
+        modified: false,
+        etag: '"etag-1"',
+      });
+
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root!.render(<TeacherPage />);
+      await flushMicrotasks();
+    });
+    expect(clientMocks.fetchClassState).toHaveBeenCalledTimes(1);
+
+    // Advance 9s while poll #1 is still pending — no second poll may start.
+    await act(async () => {
+      vi.advanceTimersByTime(9000);
+      await flushMicrotasks();
+    });
+    expect(clientMocks.fetchClassState).toHaveBeenCalledTimes(1);
+
+    // Resolve poll #1 — poll #2 should wait a full 3s after settlement.
+    await act(async () => {
+      resolveFirst({
+        modified: true,
+        state: initialState,
+        etag: '"etag-1"',
+      });
+      await flushMicrotasks();
+    });
+    expect(clientMocks.fetchClassState).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      vi.advanceTimersByTime(2999);
+      await flushMicrotasks();
+    });
+    expect(clientMocks.fetchClassState).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      vi.advanceTimersByTime(1);
+      await flushMicrotasks();
+    });
+    expect(clientMocks.fetchClassState).toHaveBeenCalledTimes(2);
+    expect(clientMocks.fetchClassState).toHaveBeenNthCalledWith(
+      2,
+      "ABCDE",
+      "tok-123",
+      '"etag-1"',
+      expect.any(AbortSignal),
+    );
+  });
+
+  it("aborts in-flight poll without alert when hidden, pauses while hidden, and polls immediately on return", async () => {
+    localStorage.setItem(
+      HOSTING_KEY,
+      JSON.stringify({ code: "ABCDE", token: "tok-123" }),
+    );
+
+    const signals: Array<AbortSignal | undefined> = [];
+    clientMocks.fetchClassState
+      .mockImplementationOnce((_code, _token, _etag, signal) => {
+        signals.push(signal);
+        return new Promise<ClassStateFetchResult>((_resolve, reject) => {
+          signal?.addEventListener("abort", () => {
+            reject(new DOMException("Aborted", "AbortError"));
+          });
+        });
+      })
+      .mockImplementationOnce((_code, _token, _etag, signal) => {
+        signals.push(signal);
+        return Promise.resolve({
+          modified: true,
+          state: initialState,
+          etag: '"etag-2"',
+        });
+      });
+
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root!.render(<TeacherPage />);
+      await flushMicrotasks();
+    });
+    expect(clientMocks.fetchClassState).toHaveBeenCalledTimes(1);
+    expect(signals[0]?.aborted).toBe(false);
+
+    // Hide the tab while poll #1 is in flight.
+    await act(async () => {
+      dispatchVisibilityChange(true);
+      await flushMicrotasks();
+    });
+    expect(signals[0]?.aborted).toBe(true);
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+
+    // No polls should fire while hidden even after 30s.
+    await act(async () => {
+      vi.advanceTimersByTime(30000);
+      await flushMicrotasks();
+    });
+    expect(clientMocks.fetchClassState).toHaveBeenCalledTimes(1);
+
+    // Returning to visibility triggers 1 immediate poll without waiting 3s.
+    await act(async () => {
+      dispatchVisibilityChange(false);
+      await flushMicrotasks();
+    });
+    expect(clientMocks.fetchClassState).toHaveBeenCalledTimes(2);
+    expect(signals[1]?.aborted).toBe(false);
+    expect(container.textContent).toContain("Ada");
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("pauses RelativeTime ticks while document is hidden and refreshes immediately on return to visibility", async () => {
+    const startNow = 1700000010000;
+    vi.setSystemTime(startNow);
+    localStorage.setItem(
+      HOSTING_KEY,
+      JSON.stringify({ code: "ABCDE", token: "tok-123" }),
+    );
+    clientMocks.fetchClassState.mockResolvedValue({
+      modified: true,
+      state: {
+        ...initialState,
+        students: [
+          {
+            ...initialState.students[0]!,
+            updatedAt: startNow,
+          },
+        ],
+      },
+      etag: '"etag-1"',
+    });
+
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root!.render(<TeacherPage />);
+      await flushMicrotasks();
+    });
+
+    const getLastSeen = () =>
+      container?.querySelector("tbody tr td:last-child")?.textContent;
+    expect(getLastSeen()).toBe("0s ago");
+
+    // Hide tab and advance 25s — RelativeTime must NOT tick while hidden.
+    await act(async () => {
+      dispatchVisibilityChange(true);
+      vi.advanceTimersByTime(25000);
+      await flushMicrotasks();
+    });
+    expect(getLastSeen()).toBe("0s ago");
+
+    // Becoming visible updates RelativeTime immediately without waiting 5s.
+    await act(async () => {
+      dispatchVisibilityChange(false);
+      await flushMicrotasks();
+    });
+    expect(getLastSeen()).toBe("25s ago");
+
+    // After 5s visible, RelativeTime resumes ticking normally.
+    await act(async () => {
+      vi.advanceTimersByTime(5000);
+      await flushMicrotasks();
+    });
+    expect(getLastSeen()).toBe("30s ago");
+  });
+
+  it("aborts in-flight requests and removes visibilitychange listeners on unmount and class close", async () => {
+    const addSpy = vi.spyOn(document, "addEventListener");
+    const removeSpy = vi.spyOn(document, "removeEventListener");
+
+    localStorage.setItem(
+      HOSTING_KEY,
+      JSON.stringify({ code: "ABCDE", token: "tok-123" }),
+    );
+
+    const signals: Array<AbortSignal | undefined> = [];
+    clientMocks.fetchClassState
+      .mockResolvedValueOnce({
+        modified: true,
+        state: initialState,
+        etag: '"etag-1"',
+      })
+      .mockImplementationOnce((_code, _token, _etag, signal) => {
+        signals.push(signal);
+        return new Promise<ClassStateFetchResult>((_resolve, reject) => {
+          signal?.addEventListener("abort", () => {
+            reject(new DOMException("Aborted", "AbortError"));
+          });
+        });
+      });
+    clientMocks.closeClass.mockResolvedValueOnce(undefined);
+
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root!.render(<TeacherPage />);
+      await flushMicrotasks();
+    });
+
+    // Advance 3s so poll #2 is in flight.
+    await act(async () => {
+      vi.advanceTimersByTime(3000);
+      await flushMicrotasks();
+    });
+    expect(signals[0]?.aborted).toBe(false);
+
+    const addedBeforeClose = addSpy.mock.calls.filter(
+      ([type]) => type === "visibilitychange",
+    ).length;
+    expect(addedBeforeClose).toBeGreaterThanOrEqual(1);
+
+    // Click "Close class" — must abort in-flight poll #2 and remove polling visibility listener.
+    const closeBtn = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent === "Close class",
+    );
+    expect(closeBtn).toBeDefined();
+
+    await act(async () => {
+      closeBtn!.click();
+      await flushMicrotasks();
+    });
+    expect(signals[0]?.aborted).toBe(true);
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+
+    // Unmount — removes remaining visibilitychange listener (RelativeTime ticker).
+    await act(async () => {
+      root!.unmount();
+      root = null;
+    });
+
+    const addedTotal = addSpy.mock.calls.filter(
+      ([type]) => type === "visibilitychange",
+    ).length;
+    const removedTotal = removeSpy.mock.calls.filter(
+      ([type]) => type === "visibilitychange",
+    ).length;
+    expect(removedTotal).toBe(addedTotal);
+
+    // Also verify unmounting directly while a poll is in flight aborts it and removes listeners.
+    addSpy.mockClear();
+    removeSpy.mockClear();
+    let unmountSignal: AbortSignal | undefined;
+    clientMocks.fetchClassState.mockImplementationOnce(
+      (_code, _token, _etag, signal) => {
+        unmountSignal = signal;
+        return new Promise<ClassStateFetchResult>((_resolve, reject) => {
+          signal?.addEventListener("abort", () => {
+            reject(new DOMException("Aborted", "AbortError"));
+          });
+        });
+      },
+    );
+
+    root = createRoot(container);
+    await act(async () => {
+      root!.render(<TeacherPage />);
+      await flushMicrotasks();
+    });
+    expect(unmountSignal?.aborted).toBe(false);
+
+    await act(async () => {
+      root!.unmount();
+      root = null;
+      await flushMicrotasks();
+    });
+    expect(unmountSignal?.aborted).toBe(true);
+
+    const addedOnRemount = addSpy.mock.calls.filter(
+      ([type]) => type === "visibilitychange",
+    ).length;
+    const removedOnUnmount = removeSpy.mock.calls.filter(
+      ([type]) => type === "visibilitychange",
+    ).length;
+    expect(addedOnRemount).toBe(1);
+    expect(removedOnUnmount).toBe(1);
   });
 });
 
