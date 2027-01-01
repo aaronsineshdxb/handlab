@@ -111,27 +111,27 @@ afterEach(() => {
 });
 
 describe("NumericCard grading", () => {
-  it("grades a blank submit as wrong — empty string must not parse as the answer 0", () => {
+  it("prompts for a number on blank submit without grading wrong or calling onAnswer", () => {
     vi.useFakeTimers();
     const { onAnswer, card, input, submit, assertive } = mountNumericCard(0);
     expect(input.value).toBe("");
 
     fireClick(submit);
 
-    expect(onAnswer).toHaveBeenCalledWith(Number.NaN);
+    expect(onAnswer).not.toHaveBeenCalled();
     expect(card.querySelector('[role="alert"]')).toBeNull();
-    const err = card.querySelector(".form-field__error");
-    expect(err?.textContent).toBe("Not quite — try again.");
-    expect(card.textContent).not.toContain("Inside tolerance");
+    const feedback = card.querySelector(".step-feedback--empty");
+    expect(feedback?.textContent).toBe("Enter a number to check your answer.");
+    expect(input.getAttribute("aria-invalid")).toBeNull();
+    expect(input.className).not.toContain("is-wrong");
+    expect(card.textContent).not.toContain("Correct! Great job.");
     act(() => vi.advanceTimersByTime(40));
-    expect(assertive.textContent).toBe("Not quite — try again.");
-    // Wrong state must not lock the card up like the correct state does;
-    // upstream, onAnswer(NaN) leaves the step incomplete so Next stays blocked.
+    expect(assertive.textContent).toBe("Enter a number to check your answer.");
     expect(input.disabled).toBe(false);
     expect(submit.disabled).toBe(false);
   });
 
-  it("grades a whitespace-only submit as wrong", () => {
+  it("prompts for a number on whitespace-only submit without grading wrong", () => {
     vi.useFakeTimers();
     const { onAnswer, card, input, submit, assertive } = mountNumericCard(0);
 
@@ -139,13 +139,14 @@ describe("NumericCard grading", () => {
     fireInput(input, "   ");
     fireClick(submit);
 
-    expect(onAnswer).toHaveBeenCalledWith(Number.NaN);
+    expect(onAnswer).not.toHaveBeenCalled();
     expect(card.querySelector('[role="alert"]')).toBeNull();
-    const err = card.querySelector(".form-field__error");
-    expect(err?.textContent).toBe("Not quite — try again.");
-    expect(card.textContent).not.toContain("Inside tolerance");
+    const feedback = card.querySelector(".step-feedback--empty");
+    expect(feedback?.textContent).toBe("Enter a number to check your answer.");
+    expect(input.getAttribute("aria-invalid")).toBeNull();
+    expect(input.className).not.toContain("is-wrong");
     act(() => vi.advanceTimersByTime(40));
-    expect(assertive.textContent).toBe("Not quite — try again.");
+    expect(assertive.textContent).toBe("Enter a number to check your answer.");
     expect(input.disabled).toBe(false);
     expect(submit.disabled).toBe(false);
   });
@@ -162,16 +163,16 @@ describe("NumericCard grading", () => {
 
     expect(onAnswer).toHaveBeenCalledWith(7);
     expect(card.querySelector('[role="alert"]')).toBeNull();
-    const err = card.querySelector(".form-field__error");
+    const err = card.querySelector(".step-feedback--bad");
     expect(err).not.toBeNull();
-    expect(err?.textContent).toBe("Not quite — try again.");
+    expect(err?.textContent).toBe("Not quite. Try again.");
     expect(err?.id).toBeTruthy();
     expect(input.getAttribute("aria-invalid")).toBe("true");
     expect(input.getAttribute("aria-describedby")).toBe(err?.id);
-    expect(card.textContent).not.toContain("Inside tolerance");
+    expect(card.textContent).not.toContain("Correct! Great job.");
     act(() => vi.advanceTimersByTime(40));
     expect(assertive.textContent).toBe(
-      "Not quite — try again. Hint: Check the scale.",
+      "Not quite. Try again. Hint: Check the scale.",
     );
   });
 
@@ -195,11 +196,11 @@ describe("NumericCard grading", () => {
     expect(submit.getAttribute("aria-disabled")).toBe("true");
 
     expect(card.querySelector('[role="status"], [aria-live]')).toBeNull();
-    expect(card.querySelector(".numeric-card__ok")?.textContent).toContain(
-      "Inside tolerance",
+    expect(card.querySelector(".step-feedback--good")?.textContent).toContain(
+      "Correct! Great job.",
     );
     act(() => vi.advanceTimersByTime(40));
-    expect(polite.textContent).toBe("Inside tolerance.");
+    expect(polite.textContent).toBe("Correct! Great job.");
 
     // Repeat submission must be blocked by the submit guard.
     fireClick(submit);

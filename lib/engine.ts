@@ -2729,8 +2729,6 @@ export class HandLabEngine {
     // Continuous navigation shortcuts (allowed to repeat while canvas is focused)
     if (canvasFocused) {
       const step = e.shiftKey ? KEYBOARD_FINE_STEP : KEYBOARD_STEP;
-      const orbitStep = e.shiftKey ? ORBIT_FINE_STEP : ORBIT_STEP;
-      const zoomStep = e.shiftKey ? ZOOM_FINE_STEP : ZOOM_STEP;
       switch (e.key) {
         case "ArrowLeft":
           e.preventDefault();
@@ -2756,6 +2754,15 @@ export class HandLabEngine {
           e.preventDefault();
           this.nudgeSelectedOrCursor(0, 0, -step);
           return;
+      }
+    }
+
+    if (
+      canFireSingleKeyShortcut(e, this.opts.canvas, this.shortcutsEnabled, true)
+    ) {
+      const orbitStep = e.shiftKey ? ORBIT_FINE_STEP : ORBIT_STEP;
+      const zoomStep = e.shiftKey ? ZOOM_FINE_STEP : ZOOM_STEP;
+      switch (e.key) {
         case "w":
         case "W":
           e.preventDefault();
@@ -2791,7 +2798,14 @@ export class HandLabEngine {
 
     if (e.repeat) return;
 
-    if (canvasFocused) {
+    if (canvasFocused && (e.key === " " || e.code === "Space")) {
+      e.preventDefault();
+      if (this.lineMode) this.dropLinePointAtCursor();
+      else this.placeCurrentShape();
+      return;
+    }
+
+    if (canFireSingleKeyShortcut(e, this.opts.canvas, this.shortcutsEnabled)) {
       if (e.key === "[") {
         e.preventDefault();
         this.cycleSelection(-1);
@@ -2802,20 +2816,11 @@ export class HandLabEngine {
         this.cycleSelection(1);
         return;
       }
-      if (e.key === " " || e.code === "Space") {
-        e.preventDefault();
-        if (this.lineMode) this.dropLinePointAtCursor();
-        else this.placeCurrentShape();
-        return;
-      }
       if (e.key === "0") {
         e.preventDefault();
         this.resetCameraView();
         return;
       }
-    }
-
-    if (canFireSingleKeyShortcut(e, this.opts.canvas, this.shortcutsEnabled)) {
       if (
         handleSharedLabShortcut(e, {
           shapes: SHAPES,

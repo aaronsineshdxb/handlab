@@ -480,6 +480,9 @@ h3,
   font-style: normal;
   text-transform: uppercase;
 }
+.hint h2:not(:first-child) {
+  margin-top: 12px;
+}
 .hint kbd {
   font-family: var(--font-mono);
   background: var(--color-paper-3);
@@ -488,6 +491,44 @@ h3,
   padding: 1px 6px;
   font-size: 11px;
   color: var(--color-ink);
+}
+.vr-shortcut-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 6px;
+  padding: 5px 12px;
+  min-height: 28px;
+  border-radius: 999px;
+  border: 1px solid var(--color-control-border);
+  background: var(--color-paper-2);
+  color: var(--color-ink);
+  font-family: var(--font-body);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.25;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-micro) var(--ease-out),
+    border-color var(--dur-micro) var(--ease-out),
+    color var(--dur-micro) var(--ease-out);
+}
+.vr-shortcut-toggle:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .vr-shortcut-toggle:hover {
+    border-color: var(--color-ink);
+  }
+}
+.vr-shortcut-toggle.on {
+  background: var(--color-ink);
+  border-color: var(--color-ink);
+  color: var(--color-paper);
+}
+.vr-shortcut-note {
+  margin: 0 0 10px;
 }
 
 .vr-tools-toggle,
@@ -757,6 +798,54 @@ h3,
 .lesson-panel__blocked {
   margin-top: 6px;
 }
+.lesson-complete {
+  margin-top: 14px;
+  padding: 12px;
+  border: 1px solid var(--color-rule);
+  border-radius: 12px;
+  background: var(--color-paper-2);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.lesson-complete__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.lesson-complete__title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.lesson-complete__badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--color-good);
+  color: var(--color-paper);
+  flex-shrink: 0;
+}
+.lesson-complete__title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-ink);
+}
+.lesson-complete__actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.lesson-complete__actions .btn {
+  width: 100%;
+  justify-content: center;
+}
 .alist__item .mini {
   white-space: normal;
   text-align: left;
@@ -841,17 +930,36 @@ h3,
 .quiz-card__option.is-wrong .quiz-card__option-icon {
   color: var(--color-bad);
 }
+.step-feedback {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.step-feedback__icon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
 .quiz-card__feedback--good {
   margin-top: 10px;
-  padding: 7px 9px;
+  padding: 7px 10px;
   border-radius: 8px;
+  border: 1px solid rgba(24, 107, 65, 0.25);
+  border-color: color-mix(in oklch, var(--color-good) 28%, transparent);
   background: rgba(24, 107, 65, 0.14);
   background: color-mix(in oklch, var(--color-good) 14%, transparent);
   color: var(--color-good);
+  font-weight: 500;
 }
 .quiz-card__feedback--bad {
   margin-top: 10px;
   color: var(--color-bad);
+}
+.step-feedback--empty {
+  color: var(--color-muted);
 }
 .quiz-card__hint {
   margin-top: 6px;
