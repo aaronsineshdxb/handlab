@@ -530,7 +530,7 @@ describe("HandCameraPipeline", () => {
     }));
     const detectForVideo = vi.fn(() => ({
       landmarks: [fakeLm],
-      handednesses: [[{ categoryName: "Left" }]],
+      handedness: [[{ categoryName: "Left" }]],
     }));
     const closeMock = vi.fn();
     const inlineLandmarker = {
