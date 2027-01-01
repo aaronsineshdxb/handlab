@@ -136,6 +136,7 @@ export interface VrEngineOpts {
   onCount?: (n: number) => void;
   emit: (s: VrUiState) => void;
   onFatal?: (msg: string) => void;
+  shortcutsEnabled?: boolean;
 }
 
 const PLACE_MIN: Vec3 = [-4, -2.5, -3.9];
@@ -222,6 +223,7 @@ export class VRHandLabEngine implements SceneControlApi {
   });
 
   private disposed = false;
+  private shortcutsEnabled = true;
   private _v1 = new THREE.Vector3();
   private _v2 = new THREE.Vector3();
   private _v3 = new THREE.Vector3();
@@ -229,6 +231,7 @@ export class VRHandLabEngine implements SceneControlApi {
 
   constructor(opts: VrEngineOpts) {
     this.opts = opts;
+    this.shortcutsEnabled = opts.shortcutsEnabled ?? true;
     const ipad = isIPadOS();
     try {
       this.renderer = new THREE.WebGLRenderer({
@@ -1331,6 +1334,10 @@ export class VRHandLabEngine implements SceneControlApi {
     this.releaseGrab();
   };
 
+  setShortcutsEnabled(on: boolean): void {
+    this.shortcutsEnabled = on;
+  }
+
   private onKeyDown = (e: KeyboardEvent): void => {
     this.handleKeyDown(e);
   };
@@ -1339,6 +1346,7 @@ export class VRHandLabEngine implements SceneControlApi {
     if (this.presenting) return;
     dispatchSceneKeyDown(e, this.opts.canvas, this, {
       lineMode: this.lineMode,
+      shortcutsEnabled: this.shortcutsEnabled,
       onEscape: () => {
         if (this.lineMode) this.finishLine();
       },

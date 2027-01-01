@@ -69,9 +69,11 @@ export function isEditableEventTarget(target: EventTarget | null): boolean {
 /**
  * Stateless keyboard dispatcher shared by WebGL, 2D fallback, and VR engines.
  * Preserves modifier/editable-target guards, canvas-focused repeating
- * navigation, repeat gating, canvas-focused single-press actions (with `0`
- * camera reset ahead of shared lab shortcuts), optional shared single-key
- * shortcuts, engine-specific Escape/Enter hooks, and Delete/Backspace removal.
+ * non-character navigation, single-key shortcut gating (including repeating
+ * camera keys and non-repeating `[`, `]`, `0`, and optional shared lab
+ * shortcuts, with `0` camera reset ahead of shared lab shortcuts), Space
+ * placement/line-point dropping, engine-specific Escape/Enter hooks, and
+ * Delete/Backspace removal.
  */
 export function dispatchSceneKeyDown<TShape = ShapeName>(
   e: KeyboardEvent,
@@ -86,12 +88,11 @@ export function dispatchSceneKeyDown<TShape = ShapeName>(
     typeof document !== "undefined" &&
     canvas !== null &&
     document.activeElement === canvas;
+  const shortcutsEnabled = options.shortcutsEnabled ?? true;
 
-  // Continuous navigation shortcuts (allowed to repeat while canvas is focused)
+  // Continuous non-character navigation shortcuts (allowed to repeat while canvas is focused)
   if (canvasFocused) {
     const step = e.shiftKey ? KEYBOARD_FINE_STEP : KEYBOARD_STEP;
-    const orbitStep = e.shiftKey ? ORBIT_FINE_STEP : ORBIT_STEP;
-    const zoomStep = e.shiftKey ? ZOOM_FINE_STEP : ZOOM_STEP;
     switch (e.key) {
       case "ArrowLeft":
         e.preventDefault();
@@ -117,6 +118,14 @@ export function dispatchSceneKeyDown<TShape = ShapeName>(
         e.preventDefault();
         api.nudgeSelectedOrCursor(0, 0, -step);
         return;
+    }
+  }
+
+  // Continuous single-key camera shortcuts (gated by shortcutsEnabled, allowed to repeat)
+  if (canFireSingleKeyShortcut(e, canvas, shortcutsEnabled, true)) {
+    const orbitStep = e.shiftKey ? ORBIT_FINE_STEP : ORBIT_STEP;
+    const zoomStep = e.shiftKey ? ZOOM_FINE_STEP : ZOOM_STEP;
+    switch (e.key) {
       case "w":
       case "W":
         e.preventDefault();
@@ -152,7 +161,14 @@ export function dispatchSceneKeyDown<TShape = ShapeName>(
 
   if (e.repeat) return;
 
-  if (canvasFocused) {
+  if (canvasFocused && (e.key === " " || e.code === "Space")) {
+    e.preventDefault();
+    if (options.lineMode) api.dropLinePointAtCursor();
+    else api.placeCurrentShape();
+    return;
+  }
+
+  if (canFireSingleKeyShortcut(e, canvas, shortcutsEnabled)) {
     if (e.key === "[") {
       e.preventDefault();
       api.cycleSelection(-1);
@@ -163,24 +179,13 @@ export function dispatchSceneKeyDown<TShape = ShapeName>(
       api.cycleSelection(1);
       return;
     }
-    if (e.key === " " || e.code === "Space") {
-      e.preventDefault();
-      if (options.lineMode) api.dropLinePointAtCursor();
-      else api.placeCurrentShape();
-      return;
-    }
     if (e.key === "0") {
       e.preventDefault();
       api.resetCameraView();
       return;
     }
-  }
-
-  if (
-    options.shapes &&
-    canFireSingleKeyShortcut(e, canvas, options.shortcutsEnabled ?? false)
-  ) {
     if (
+      options.shapes &&
       handleSharedLabShortcut(e, {
         shapes: options.shapes,
         setShape: (s) => api.setShape?.(s),

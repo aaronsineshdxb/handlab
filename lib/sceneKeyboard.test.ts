@@ -325,6 +325,117 @@ describe("dispatchSceneKeyDown", () => {
       expect(evNone.defaultPrevented).toBe(false);
     }
   });
+
+  it("gates single-key shortcuts when shortcutsEnabled is false while keeping non-character keys active", () => {
+    canvas.focus();
+    const api = makeApi(true);
+    const onEscape = vi.fn();
+    const onEnter = vi.fn();
+
+    for (const key of [
+      "w",
+      "W",
+      "a",
+      "A",
+      "s",
+      "S",
+      "d",
+      "D",
+      "+",
+      "=",
+      "-",
+      "_",
+      "[",
+      "]",
+      "0",
+      "1",
+      "l",
+      "p",
+      "r",
+    ]) {
+      const ev = makeKeyEvent(key, { target: canvas });
+      dispatchSceneKeyDown(ev, canvas, api, {
+        lineMode: false,
+        shapes: SHAPES,
+        shortcutsEnabled: false,
+        onEscape,
+        onEnter,
+      });
+      expect(ev.defaultPrevented).toBe(false);
+    }
+    expect(api.orbitCameraBy).not.toHaveBeenCalled();
+    expect(api.zoomCameraBy).not.toHaveBeenCalled();
+    expect(api.cycleSelection).not.toHaveBeenCalled();
+    expect(api.resetCameraView).not.toHaveBeenCalled();
+    expect(api.setShape).not.toHaveBeenCalled();
+    expect(api.placeCurrentShape).not.toHaveBeenCalled();
+
+    // Non-character keys remain active when shortcutsEnabled is false
+    const arrowEv = makeKeyEvent("ArrowLeft", { target: canvas, repeat: true });
+    dispatchSceneKeyDown(arrowEv, canvas, api, {
+      lineMode: false,
+      shapes: SHAPES,
+      shortcutsEnabled: false,
+      onEscape,
+      onEnter,
+    });
+    expect(arrowEv.defaultPrevented).toBe(true);
+    expect(api.nudgeSelectedOrCursor).toHaveBeenLastCalledWith(
+      -KEYBOARD_STEP,
+      0,
+      0,
+    );
+
+    const spaceEv = makeKeyEvent(" ", { code: "Space", target: canvas });
+    dispatchSceneKeyDown(spaceEv, canvas, api, {
+      lineMode: false,
+      shapes: SHAPES,
+      shortcutsEnabled: false,
+      onEscape,
+      onEnter,
+    });
+    expect(spaceEv.defaultPrevented).toBe(true);
+    expect(api.placeCurrentShape).toHaveBeenCalledTimes(1);
+
+    dispatchSceneKeyDown(
+      makeKeyEvent("Escape", { target: canvas }),
+      canvas,
+      api,
+      {
+        lineMode: false,
+        shapes: SHAPES,
+        shortcutsEnabled: false,
+        onEscape,
+        onEnter,
+      },
+    );
+    expect(onEscape).toHaveBeenCalledTimes(1);
+
+    dispatchSceneKeyDown(
+      makeKeyEvent("Enter", { target: canvas }),
+      canvas,
+      api,
+      {
+        lineMode: false,
+        shapes: SHAPES,
+        shortcutsEnabled: false,
+        onEscape,
+        onEnter,
+      },
+    );
+    expect(onEnter).toHaveBeenCalledTimes(1);
+
+    const delEv = makeKeyEvent("Delete", { target: canvas });
+    dispatchSceneKeyDown(delEv, canvas, api, {
+      lineMode: false,
+      shapes: SHAPES,
+      shortcutsEnabled: false,
+      onEscape,
+      onEnter,
+    });
+    expect(delEv.defaultPrevented).toBe(true);
+    expect(api.deleteSelected).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("engine keyboard dispatcher integration", () => {

@@ -7,22 +7,7 @@ import {
   type ShapeDims,
   type ShowcaseShapeId,
 } from "../lib/geometry/math";
-
-const UNFOLDABLE_NETS = new Set<ShowcaseShapeId>([
-  "cube",
-  "prism",
-  "cylinder",
-  "cone",
-  "pyramid",
-  "tetra",
-  "octa",
-  "triPrism",
-  "hexPrism",
-]);
-
-export function hasUnfoldableNet(shape: ShowcaseShapeId | "knot"): boolean {
-  return shape !== "knot" && UNFOLDABLE_NETS.has(shape);
-}
+export { hasUnfoldableNet } from "../lib/geometry/netSupport";
 
 export interface NetSvgProps {
   shape: ShowcaseShapeId;

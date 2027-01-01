@@ -191,7 +191,7 @@ describe("LessonPanel progress", () => {
     expect(markup).not.toContain('role="progressbar"');
   });
 
-  it("shows the resume step and score", () => {
+  it("shows Completed when progress.done is true", () => {
     const markup = renderPanel({
       lessonId: lesson.id,
       stepIdx: 1,
@@ -200,10 +200,165 @@ describe("LessonPanel progress", () => {
       updatedAt: 1,
     });
 
-    expect(markup).toContain("Resume · Step 2");
+    expect(markup).toContain("Completed");
+    expect(markup).not.toContain("Resume · Step");
     expect(markup).toContain('role="progressbar"');
     expect(markup).toContain('aria-valuenow="75"');
     expect(markup).toContain("75%");
+  });
+
+  it("shows Step X of Y while actively working on the saved step", () => {
+    const markup = renderPanel({
+      lessonId: lesson.id,
+      stepIdx: 0,
+      done: false,
+      score: 0.33,
+      updatedAt: 1,
+    });
+
+    expect(markup).toContain("Step 1 of 3");
+    expect(markup).not.toContain("Resume · Step");
+    expect(markup).not.toContain("Completed");
+  });
+
+  it("shows Resume · Step N only when returning to a different saved step", () => {
+    const markup = renderPanel({
+      lessonId: lesson.id,
+      stepIdx: 1,
+      done: false,
+      score: 0.5,
+      updatedAt: 1,
+    });
+
+    expect(markup).toContain("Resume · Step 2");
+    expect(markup).not.toContain("Completed");
+  });
+});
+
+describe("LessonPanel completion summary card", () => {
+  const secondLesson: Lesson = {
+    id: "lesson-2",
+    title: "Measure & Close",
+    level: "intro",
+    objectives: ["Close a loop"],
+    steps: [
+      {
+        id: "m1",
+        title: "Close a triangle",
+        prompt: "Close a triangle.",
+        level: "intro",
+        checks: [],
+      },
+    ],
+  };
+
+  let root: Root | null = null;
+  let container: HTMLElement | null = null;
+
+  afterEach(() => {
+    act(() => {
+      root?.unmount();
+    });
+    container?.remove();
+    root = null;
+    container = null;
+  });
+
+  it("replaces disabled Next with a Lesson Complete summary card and invokes Next lesson / Back to lessons", () => {
+    const onSelect = vi.fn();
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+
+    act(() => {
+      root!.render(
+        <LessonPanel
+          lessons={[lesson, secondLesson]}
+          active={lesson.id}
+          stepIdx={2}
+          progress={{
+            lessonId: lesson.id,
+            stepIdx: 2,
+            done: true,
+            score: 1,
+            updatedAt: 1,
+          }}
+          progressAll={{
+            [lesson.id]: {
+              lessonId: lesson.id,
+              stepIdx: 2,
+              done: true,
+              score: 1,
+              updatedAt: 1,
+            },
+          }}
+          playlists={[
+            {
+              id: "core",
+              title: "Geometry Core",
+              lessonIds: [lesson.id, secondLesson.id],
+            },
+          ]}
+          onSelect={onSelect}
+          onNext={() => {}}
+          onBack={() => {}}
+        />,
+      );
+    });
+
+    const buttons = [...container.querySelectorAll("button")];
+    expect(buttons.find((b) => b.textContent === "Next")).toBeUndefined();
+    const summary = container.querySelector("section.lesson-complete");
+    expect(summary).not.toBeNull();
+    expect(summary?.textContent).toContain("Lesson 1 complete");
+    expect(summary?.textContent).toContain("100%");
+
+    const nextLessonBtn = buttons.find(
+      (b) => b.textContent === "Next lesson: Measure & Close",
+    ) as HTMLButtonElement;
+    expect(nextLessonBtn).toBeDefined();
+    expect(nextLessonBtn.disabled).toBe(false);
+
+    act(() => {
+      nextLessonBtn.click();
+    });
+    expect(onSelect).toHaveBeenCalledWith(secondLesson.id);
+
+    const backToLessonsBtn = buttons.find(
+      (b) => b.textContent === "Back to lessons",
+    ) as HTMLButtonElement;
+    expect(backToLessonsBtn).toBeDefined();
+    act(() => {
+      backToLessonsBtn.click();
+    });
+    expect(onSelect).toHaveBeenCalledWith(lesson.id);
+  });
+
+  it("gates Next lesson inside ordered courses when progressAll has not unlocked it", () => {
+    const markup = renderToStaticMarkup(
+      <LessonPanel
+        lessons={[lesson, secondLesson]}
+        active={lesson.id}
+        stepIdx={2}
+        progressAll={{}}
+        playlists={[
+          {
+            id: "core",
+            title: "Geometry Core",
+            lessonIds: [lesson.id, secondLesson.id],
+          },
+        ]}
+        onSelect={() => {}}
+        onNext={() => {}}
+        onBack={() => {}}
+      />,
+    );
+
+    const nextLessonBtn = markup.match(
+      /<button[^>]*>Next lesson: Measure &amp; Close<\/button>/,
+    )?.[0];
+    expect(nextLessonBtn).toBeDefined();
+    expect(nextLessonBtn).toContain('disabled=""');
   });
 });
 
@@ -319,7 +474,7 @@ describe("LessonPanel hint ladder", () => {
       container = null;
     });
 
-    it("moves focus to the revealed hint text after Show hint and to the ghost status banner after Show me", () => {
+    it("moves focus to the revealed hint text after Show hint and toggles Show me / Hide guide inline", () => {
       const ghostLesson: Lesson = {
         ...hintedLesson,
         steps: [
@@ -377,24 +532,34 @@ describe("LessonPanel hint ladder", () => {
       expect(hintParagraph.getAttribute("tabindex")).toBe("-1");
       expect(document.activeElement).toBe(hintParagraph);
 
-      const showMeBtn = [...container.querySelectorAll("button")].find(
+      const guideBtn = [...container.querySelectorAll("button")].find(
         (b) => b.textContent === "Show me",
       ) as HTMLButtonElement;
-      showMeBtn.focus();
-      expect(document.activeElement).toBe(showMeBtn);
+      guideBtn.focus();
+      expect(document.activeElement).toBe(guideBtn);
+      expect(guideBtn.getAttribute("aria-pressed")).toBe("false");
 
       act(() => {
-        showMeBtn.click();
+        guideBtn.click();
       });
 
       expect(onShowSolution).toHaveBeenCalledTimes(1);
-      const ghostBanner = container.querySelector(
-        'p[role="status"]',
-      ) as HTMLParagraphElement;
-      expect(ghostBanner).not.toBeNull();
-      expect(ghostBanner.textContent).toContain("Solution ghost showing");
-      expect(ghostBanner.getAttribute("tabindex")).toBe("-1");
-      expect(document.activeElement).toBe(ghostBanner);
+      expect(onShowSolution).toHaveBeenLastCalledWith(
+        JSON.stringify(ghostLesson.steps[0]!.solution),
+      );
+      expect(guideBtn.textContent).toBe("Hide guide");
+      expect(guideBtn.getAttribute("aria-pressed")).toBe("true");
+      expect(document.activeElement).toBe(guideBtn);
+      expect(container.textContent).not.toContain("Solution ghost showing");
+
+      act(() => {
+        guideBtn.click();
+      });
+
+      expect(onShowSolution).toHaveBeenCalledTimes(2);
+      expect(onShowSolution).toHaveBeenLastCalledWith(null);
+      expect(guideBtn.textContent).toBe("Show me");
+      expect(guideBtn.getAttribute("aria-pressed")).toBe("false");
     });
 
     it("moves focus from Back to Next when returning to an unblocked first step", () => {
@@ -422,9 +587,6 @@ describe("LessonPanel hint ladder", () => {
       const backBtn = [...container.querySelectorAll("button")].find(
         (b) => b.textContent === "Back",
       ) as HTMLButtonElement;
-      const nextBtn = [...container.querySelectorAll("button")].find(
-        (b) => b.textContent === "Next",
-      ) as HTMLButtonElement;
 
       backBtn.focus();
       expect(document.activeElement).toBe(backBtn);
@@ -433,6 +595,9 @@ describe("LessonPanel hint ladder", () => {
         backBtn.click();
       });
 
+      const nextBtn = [...container.querySelectorAll("button")].find(
+        (b) => b.textContent === "Next",
+      ) as HTMLButtonElement;
       expect(backBtn.disabled).toBe(true);
       expect(nextBtn.disabled).toBe(false);
       expect(document.activeElement).toBe(nextBtn);
@@ -463,17 +628,17 @@ describe("LessonPanel hint ladder", () => {
       const backBtn = [...container.querySelectorAll("button")].find(
         (b) => b.textContent === "Back",
       ) as HTMLButtonElement;
-      const nextBtn = [...container.querySelectorAll("button")].find(
-        (b) => b.textContent === "Next",
-      ) as HTMLButtonElement;
 
       backBtn.focus();
       act(() => {
         backBtn.click();
       });
 
+      const nextBtn = [...container.querySelectorAll("button")].find(
+        (b) => b.textContent === "Next",
+      ) as HTMLButtonElement;
       const stepHeading = [...container.querySelectorAll("h3")].find(
-        (h) => h.textContent === "Step 1",
+        (h) => h.textContent === "Step 1 of 2",
       ) as HTMLHeadingElement;
       expect(backBtn.disabled).toBe(true);
       expect(nextBtn.disabled).toBe(true);
@@ -544,7 +709,7 @@ describe("LessonPanel hint ladder", () => {
       });
 
       const step2Heading = [...container.querySelectorAll("h3")].find(
-        (h) => h.textContent === "Step 2",
+        (h) => h.textContent === "Step 2 of 3",
       ) as HTMLHeadingElement;
       expect(nextBtn1.disabled).toBe(true);
       expect(step2Heading.getAttribute("tabindex")).toBe("-1");
@@ -568,9 +733,9 @@ describe("LessonPanel hint ladder", () => {
       });
 
       const step3Heading = [...container.querySelectorAll("h3")].find(
-        (h) => h.textContent === "Step 3",
+        (h) => h.textContent === "Step 3 of 3",
       ) as HTMLHeadingElement;
-      expect(nextBtn2.disabled).toBe(true);
+      expect(nextBtn2.isConnected).toBe(false);
       expect(step3Heading.getAttribute("tabindex")).toBe("-1");
       expect(document.activeElement).toBe(step3Heading);
     });

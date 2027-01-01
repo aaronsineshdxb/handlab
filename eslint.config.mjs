@@ -27,6 +27,14 @@ const eslintConfig = [
       ],
     },
   },
+  // TypeScript checks undefined identifiers in .ts/.tsx/.mts/.cts files, but
+  // JS/MJS scripts are outside tsconfig.json so ESLint must enforce no-undef.
+  {
+    files: ["**/*.{js,jsx,mjs,cjs}"],
+    rules: {
+      "no-undef": "error",
+    },
+  },
   eslintConfigPrettier,
   {
     ignores: [
