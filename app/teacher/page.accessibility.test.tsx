@@ -171,6 +171,350 @@ describe("TeacherPage landmark structure", () => {
   });
 });
 
+function setNativeValue(input: HTMLInputElement, value: string): void {
+  const setter = Object.getOwnPropertyDescriptor(
+    window.HTMLInputElement.prototype,
+    "value",
+  )!.set!;
+  const tracker = (
+    input as unknown as { _valueTracker?: { setValue(v: string): void } }
+  )._valueTracker;
+  act(() => {
+    setter.call(input, value);
+    tracker?.setValue("");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+function findButton(dom: HTMLElement, label: string): HTMLButtonElement {
+  const btn = [...dom.querySelectorAll("button")].find(
+    (b) => b.textContent?.trim() === label,
+  );
+  if (!btn) throw new Error(`Button "${label}" not found`);
+  return btn;
+}
+
+const validImportedLesson = {
+  id: "custom-imported-lesson",
+  title: "Custom Imported Lesson",
+  level: "intro",
+  objectives: ["Build a cube"],
+  steps: [
+    {
+      id: "step-1",
+      title: "Place a cube",
+      prompt: "Place one cube in the workspace.",
+      level: "intro",
+      checks: [],
+    },
+  ],
+};
+
+async function waitForCondition(
+  predicate: () => boolean,
+  timeoutMs = 2000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate()) {
+    if (Date.now() >= deadline) {
+      throw new Error("Timed out waiting for condition");
+    }
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+    });
+  }
+}
+
+async function importLessonFile(dom: HTMLElement): Promise<void> {
+  const fileInput = dom.querySelector<HTMLInputElement>('input[type="file"]');
+  if (!fileInput) throw new Error("File input not found");
+  const json = JSON.stringify(validImportedLesson);
+  const file = new File([json], "custom.json", { type: "application/json" });
+  if (typeof file.text !== "function") {
+    Object.defineProperty(file, "text", {
+      value: async () => json,
+    });
+  }
+  Object.defineProperty(fileInput, "files", {
+    configurable: true,
+    value: [file],
+  });
+  await act(async () => {
+    fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+    await flushMicrotasks();
+  });
+  await waitForCondition(() =>
+    [...dom.querySelectorAll("button")].some(
+      (b) => b.textContent?.trim() === "Use built-in",
+    ),
+  );
+}
+
+async function mountTeacherPage(): Promise<HTMLElement> {
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => {
+    root!.render(
+      <LiveAnnouncerProvider>
+        <TeacherPage />
+      </LiveAnnouncerProvider>,
+    );
+    await flushMicrotasks();
+  });
+  return container;
+}
+
+describe("TeacherPage lifecycle focus transitions", () => {
+  it("defines a :focus-visible outline rule on .teacher-card without a bare :focus rule", () => {
+    const css = readFileSync(resolve(__dirname, "teacher.css"), "utf8");
+    expect(css).toMatch(
+      /\.teacher-card:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--color-focus\)/,
+    );
+    expect(css).toMatch(
+      /\.teacher-card:focus-visible\s*\{[^}]*outline-offset:\s*2px/,
+    );
+    expect(css).not.toMatch(/\.teacher-card:focus\s*\{/);
+  });
+
+  it("moves focus across Use built-in, Host a class, Close class, and Start another", async () => {
+    clientMocks.hostClass.mockResolvedValue({ code: "4G4XD", token: "tok-1" });
+    clientMocks.fetchClassState.mockResolvedValue({
+      modified: true,
+      state: sampleState,
+      etag: '"etag-1"',
+    });
+    clientMocks.closeClass.mockResolvedValue(undefined);
+
+    const dom = await mountTeacherPage();
+
+    // 1. Import a lesson JSON, then click Use built-in -> focus lands on re-enabled select
+    await importLessonFile(dom);
+    const selectBefore = dom.querySelector<HTMLSelectElement>(
+      'select[aria-label="Lesson to assign"]',
+    )!;
+    expect(selectBefore.disabled).toBe(true);
+
+    const useBuiltInBtn = findButton(dom, "Use built-in");
+    useBuiltInBtn.focus();
+    expect(document.activeElement).toBe(useBuiltInBtn);
+
+    act(() => {
+      useBuiltInBtn.click();
+    });
+
+    expect(selectBefore.disabled).toBe(false);
+    expect(document.activeElement).toBe(selectBefore);
+
+    // 2. Host a class -> focus lands on Live class section (tabIndex=-1)
+    const passcodeInput = dom.querySelector<HTMLInputElement>(
+      'input[type="password"]',
+    )!;
+    setNativeValue(passcodeInput, "secret-passcode");
+    const hostBtn = findButton(dom, "Host a class");
+    hostBtn.focus();
+
+    await act(async () => {
+      hostBtn.click();
+      await flushMicrotasks();
+    });
+    await waitForCondition(
+      () => dom.querySelector('section[aria-label="Live class"]') !== null,
+    );
+
+    const liveSection = dom.querySelector<HTMLElement>(
+      'section[aria-label="Live class"]',
+    );
+    expect(liveSection).not.toBeNull();
+    expect(liveSection?.tabIndex).toBe(-1);
+    expect(document.activeElement).toBe(liveSection);
+
+    // 3. Close class -> focus moves to Start another button
+    const closeBtn = findButton(dom, "Close class");
+    closeBtn.focus();
+    expect(document.activeElement).toBe(closeBtn);
+
+    await act(async () => {
+      closeBtn.click();
+      await flushMicrotasks();
+    });
+
+    const startAnotherBtn = findButton(dom, "Start another");
+    expect(document.activeElement).toBe(startAnotherBtn);
+
+    // 4. Start another -> focus returns to lesson select
+    act(() => {
+      startAnotherBtn.click();
+    });
+
+    const restoredSelect = dom.querySelector<HTMLSelectElement>(
+      'select[aria-label="Lesson to assign"]',
+    );
+    expect(restoredSelect).not.toBeNull();
+    expect(restoredSelect?.disabled).toBe(false);
+    expect(document.activeElement).toBe(restoredSelect);
+  });
+
+  it("moves focus to Upload lesson file when leaving class view while an imported lesson disables the select", async () => {
+    clientMocks.hostClass.mockResolvedValue({ code: "4G4XD", token: "tok-1" });
+    clientMocks.fetchClassState.mockResolvedValue({
+      modified: true,
+      state: sampleState,
+      etag: '"etag-1"',
+    });
+
+    const dom = await mountTeacherPage();
+    await importLessonFile(dom);
+
+    const passcodeInput = dom.querySelector<HTMLInputElement>(
+      'input[type="password"]',
+    )!;
+    setNativeValue(passcodeInput, "secret-passcode");
+    const hostBtn = findButton(dom, "Host a class");
+
+    await act(async () => {
+      hostBtn.click();
+      await flushMicrotasks();
+      await flushMicrotasks();
+    });
+
+    const unbindBtn = findButton(dom, "Leave this class view");
+    unbindBtn.focus();
+    act(() => {
+      unbindBtn.click();
+    });
+
+    const selectAfter = dom.querySelector<HTMLSelectElement>(
+      'select[aria-label="Lesson to assign"]',
+    )!;
+    const importBtn = findButton(dom, "Upload lesson file");
+    expect(selectAfter.disabled).toBe(true);
+    expect(document.activeElement).toBe(importBtn);
+  });
+
+  it("moves focus to Start another on background poll close only when Close class is focused", async () => {
+    localStorage.setItem(
+      HOSTING_KEY,
+      JSON.stringify({ code: "4G4XD", token: "tok-123" }),
+    );
+    let resolvePoll!: (res: ClassStateFetchResult) => void;
+    clientMocks.fetchClassState.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolvePoll = resolve;
+        }),
+    );
+
+    const dom = await mountTeacherPage();
+
+    // Initial rehydration must not steal focus onto the Live class section
+    const liveSection = dom.querySelector<HTMLElement>(
+      'section[aria-label="Live class"]',
+    );
+    expect(document.activeElement).not.toBe(liveSection);
+
+    const closeBtn = findButton(dom, "Close class");
+    closeBtn.focus();
+    expect(document.activeElement).toBe(closeBtn);
+
+    await act(async () => {
+      resolvePoll({
+        modified: true,
+        state: { ...sampleState, closed: true },
+        etag: '"etag-closed"',
+      });
+      await flushMicrotasks();
+    });
+
+    const startAnotherBtn = findButton(dom, "Start another");
+    expect(document.activeElement).toBe(startAnotherBtn);
+  });
+
+  it("does not steal focus on background poll close when focus is on another control", async () => {
+    localStorage.setItem(
+      HOSTING_KEY,
+      JSON.stringify({ code: "4G4XD", token: "tok-123" }),
+    );
+    let resolvePoll!: (res: ClassStateFetchResult) => void;
+    clientMocks.fetchClassState.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolvePoll = resolve;
+        }),
+    );
+
+    const dom = await mountTeacherPage();
+    const backLink = dom.querySelector<HTMLAnchorElement>("a.teacher-back")!;
+    backLink.focus();
+    expect(document.activeElement).toBe(backLink);
+
+    await act(async () => {
+      resolvePoll({
+        modified: true,
+        state: { ...sampleState, closed: true },
+        etag: '"etag-closed"',
+      });
+      await flushMicrotasks();
+    });
+
+    expect(findButton(dom, "Start another")).toBeDefined();
+    expect(document.activeElement).toBe(backLink);
+  });
+
+  it("preserves focus and shows an alert when hostClass or closeClass fails", async () => {
+    clientMocks.hostClass.mockRejectedValueOnce(new Error("bad passcode"));
+    const dom = await mountTeacherPage();
+
+    const passcodeInput = dom.querySelector<HTMLInputElement>(
+      'input[type="password"]',
+    )!;
+    setNativeValue(passcodeInput, "wrong");
+    const hostBtn = findButton(dom, "Host a class");
+    hostBtn.focus();
+
+    await act(async () => {
+      hostBtn.click();
+      await flushMicrotasks();
+    });
+    await waitForCondition(
+      () => dom.querySelector('[role="alert"]')?.textContent === "bad passcode",
+    );
+    expect(dom.querySelector('section[aria-label="Live class"]')).toBeNull();
+    expect(document.activeElement).toBe(hostBtn);
+
+    // Now succeed hosting, then fail closeClass
+    clientMocks.hostClass.mockResolvedValueOnce({
+      code: "4G4XD",
+      token: "tok-2",
+    });
+    clientMocks.fetchClassState.mockResolvedValue({
+      modified: true,
+      state: sampleState,
+      etag: '"etag-2"',
+    });
+    clientMocks.closeClass.mockRejectedValueOnce(new Error("network down"));
+
+    await act(async () => {
+      hostBtn.click();
+      await flushMicrotasks();
+      await flushMicrotasks();
+    });
+
+    const closeBtn = findButton(dom, "Close class");
+    closeBtn.focus();
+
+    await act(async () => {
+      closeBtn.click();
+      await flushMicrotasks();
+    });
+
+    expect(dom.querySelector('[role="alert"]')?.textContent).toBe(
+      "network down",
+    );
+    expect(document.activeElement).toBe(closeBtn);
+  });
+});
+
 function setNativeInputValue(input: HTMLInputElement, value: string): void {
   const descriptor = Object.getOwnPropertyDescriptor(
     HTMLInputElement.prototype,

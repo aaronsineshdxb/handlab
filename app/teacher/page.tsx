@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import "../../components/bits/bits.css";
 import "./teacher.css";
 import { LESSON_META } from "../../lib/lessons/lessons.meta";
 import { LEVEL_LABELS, type Lesson } from "../../lib/lessons/types";
@@ -14,6 +15,7 @@ import type { ClassState } from "../../lib/classroom/types";
 import { useStatusAnnouncer } from "../../components/LiveAnnouncer";
 import PageShell from "../../components/bits/PageShell";
 import FormField from "../../components/bits/FormField";
+import { useFocusTransition } from "../../lib/useFocusTransition";
 
 /**
  * Teacher desk: host a class (picking the lesson students receive on join),
@@ -141,6 +143,13 @@ export default function TeacherPage() {
   const [hostSecret, setHostSecret] = useState("");
   const [joinUrl, setJoinUrl] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
+  const lessonSelectRef = useRef<HTMLSelectElement>(null);
+  const importBtnRef = useRef<HTMLButtonElement>(null);
+  const hostBtnRef = useRef<HTMLButtonElement>(null);
+  const liveSectionRef = useRef<HTMLElement>(null);
+  const closeBtnRef = useRef<HTMLButtonElement>(null);
+  const unbindBtnRef = useRef<HTMLButtonElement>(null);
+  const requestFocus = useFocusTransition();
   const [copied, setCopied] = useState(false);
   const [ended, setEnded] = useState(false);
   const { announce } = useStatusAnnouncer();
@@ -173,7 +182,6 @@ export default function TeacherPage() {
     let timer: ReturnType<typeof setTimeout> | null = null;
     let controller: AbortController | null = null;
     etagRef.current = null;
-
     const clearTimer = (): void => {
       if (timer !== null) {
         clearTimeout(timer);
@@ -221,6 +229,9 @@ export default function TeacherPage() {
         setState(res.state);
         if (res.state.closed) {
           shouldScheduleNext = false;
+          if (document.activeElement === closeBtnRef.current) {
+            requestFocus(unbindBtnRef);
+          }
           setEnded(true);
         }
       } catch (err: unknown) {
@@ -267,7 +278,7 @@ export default function TeacherPage() {
         document.removeEventListener("visibilitychange", onVisibilityChange);
       }
     };
-  }, [hosting, ended]);
+  }, [hosting, ended, requestFocus]);
 
   const host = useCallback(async (): Promise<void> => {
     const trimmedSecret = hostSecret.trim();
@@ -277,6 +288,7 @@ export default function TeacherPage() {
       );
       return;
     }
+    const returnFocusToHost = document.activeElement === hostBtnRef.current;
     setBusy(true);
     setError(null);
     setValidationIssues([]);
@@ -293,6 +305,7 @@ export default function TeacherPage() {
       } catch {
         /* private mode — hosting just won't survive a reload */
       }
+      requestFocus(liveSectionRef);
       setError(null);
       setHosting(res);
       setJoinUrl(window.location.origin);
@@ -303,23 +316,39 @@ export default function TeacherPage() {
       } else {
         setHostError(err instanceof Error ? err.message : "could not host");
       }
+      if (
+        returnFocusToHost &&
+        (document.activeElement === document.body ||
+          document.activeElement === hostBtnRef.current)
+      ) {
+        requestFocus(hostBtnRef);
+      }
     } finally {
       setBusy(false);
     }
-  }, [hostSecret, importedLesson, lessonChoice]);
+  }, [hostSecret, importedLesson, lessonChoice, requestFocus]);
 
   const close = useCallback(async (): Promise<void> => {
     if (!hosting) return;
+    const returnFocusToClose = document.activeElement === closeBtnRef.current;
     setBusy(true);
     try {
       await closeClass(hosting.code, hosting.token);
+      requestFocus(unbindBtnRef);
       setEnded(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "could not close class");
+      if (
+        returnFocusToClose &&
+        (document.activeElement === document.body ||
+          document.activeElement === closeBtnRef.current)
+      ) {
+        requestFocus(closeBtnRef);
+      }
     } finally {
       setBusy(false);
     }
-  }, [hosting]);
+  }, [hosting, requestFocus]);
 
   const onImportLesson = async (f: File): Promise<void> => {
     setError(null);
@@ -434,6 +463,7 @@ export default function TeacherPage() {
           <h2 className="teacher-card__label">1 · Assign a lesson</h2>
           <div className="teacher-row">
             <select
+              ref={lessonSelectRef}
               className="teacher-select"
               value={lessonChoice}
               onChange={(e) => setLessonChoice(e.target.value)}
@@ -447,6 +477,7 @@ export default function TeacherPage() {
               ))}
             </select>
             <button
+              ref={importBtnRef}
               type="button"
               className="btn ghost"
               onClick={() => fileRef.current?.click()}
@@ -458,6 +489,7 @@ export default function TeacherPage() {
                 type="button"
                 className="btn ghost"
                 onClick={() => {
+                  requestFocus(lessonSelectRef);
                   setImportedLesson(null);
                   setValidationIssues([]);
                 }}
@@ -544,6 +576,7 @@ export default function TeacherPage() {
               )}
             </FormField>
             <button
+              ref={hostBtnRef}
               type="submit"
               className="btn teacher-host-btn"
               disabled={busy}
@@ -560,7 +593,12 @@ export default function TeacherPage() {
       )}
 
       {hosting && (
-        <section className="teacher-card" aria-label="Live class">
+        <section
+          ref={liveSectionRef}
+          tabIndex={-1}
+          className="teacher-card"
+          aria-label="Live class"
+        >
           <div className="teacher-join">
             <div className="teacher-join__codebox">
               <span className="teacher-card__label">Class code</span>
@@ -650,6 +688,7 @@ export default function TeacherPage() {
             </button>
             {!ended && (
               <button
+                ref={closeBtnRef}
                 type="button"
                 className="btn ghost"
                 disabled={busy}
@@ -659,6 +698,7 @@ export default function TeacherPage() {
               </button>
             )}
             <button
+              ref={unbindBtnRef}
               type="button"
               className="btn ghost"
               onClick={() => {
@@ -669,6 +709,7 @@ export default function TeacherPage() {
                   /* nothing persisted to remove */
                 }
                 etagRef.current = null;
+                requestFocus(importedLesson ? importBtnRef : lessonSelectRef);
                 setHosting(null);
                 setState(null);
                 setEnded(false);

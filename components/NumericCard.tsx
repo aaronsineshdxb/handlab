@@ -1,16 +1,16 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { CheckIcon } from "./icons";
+import { useEffect, useId, useState } from "react";
 import FormField from "./bits/FormField";
 import { useStatusAnnouncer } from "./LiveAnnouncer";
+import StepFeedback from "./StepFeedback";
 
 export interface NumericCardProps {
   question: string;
   answer: number;
   tolerance: number;
   hint?: string;
-  /** Fires on every submit with the parsed value (NaN-guarded upstream). */
+  /** Fires on every valid numeric submit with the parsed value. */
   onAnswer: (value: number) => void;
 }
 
@@ -24,7 +24,10 @@ export default function NumericCard({
   onAnswer,
 }: NumericCardProps) {
   const [value, setValue] = useState("");
-  const [state, setState] = useState<"idle" | "correct" | "wrong">("idle");
+  const [state, setState] = useState<"idle" | "empty" | "correct" | "wrong">(
+    "idle",
+  );
+  const feedbackId = useId();
   const { announce } = useStatusAnnouncer();
 
   useEffect(() => {
@@ -33,24 +36,28 @@ export default function NumericCard({
   }, [question, answer, tolerance]);
 
   const wrongAnnouncement = hint
-    ? `Not quite — try again. Hint: ${hint}`
-    : "Not quite — try again.";
+    ? `Not quite. Try again. Hint: ${hint}`
+    : "Not quite. Try again.";
 
   const submit = () => {
     if (state === "correct") return;
-    // Blank/whitespace must grade invalid, not parse as the answer
+    // Blank/whitespace must prompt for a number without grading wrong
     // (Number("") === 0 would otherwise read a 0-answer check as correct).
-    const parsed = value.trim() === "" ? Number.NaN : Number(value);
+    if (value.trim() === "") {
+      setState("empty");
+      announce("Enter a number to check your answer.", "assertive");
+      return;
+    }
+    const parsed = Number(value);
     if (!Number.isFinite(parsed)) {
-      setState("wrong");
-      announce(wrongAnnouncement, "assertive");
-      onAnswer(Number.NaN);
+      setState("empty");
+      announce("Enter a number to check your answer.", "assertive");
       return;
     }
     const correct = Math.abs(parsed - answer) <= tolerance;
     setState(correct ? "correct" : "wrong");
     announce(
-      correct ? "Correct." : wrongAnnouncement,
+      correct ? "Correct! Great job." : wrongAnnouncement,
       correct ? "polite" : "assertive",
     );
     onAnswer(parsed);
@@ -60,16 +67,17 @@ export default function NumericCard({
   const stateClass =
     state === "correct" ? " is-correct" : state === "wrong" ? " is-wrong" : "";
   const isWrong = state === "wrong";
+  const hasFeedback = state === "wrong" || state === "empty";
 
   return (
     <section className="numeric-card" aria-label="Numeric challenge">
       <FormField
         label={question}
         labelClassName="numeric-card__q"
-        error={isWrong ? "Not quite — try again." : null}
+        error={null}
         announceError={false}
-        errorClassName="quiz-card__feedback--bad"
         invalid={isWrong}
+        describedBy={hasFeedback ? feedbackId : undefined}
       >
         {(controlProps) => (
           <div className="numeric-card__row">
@@ -83,7 +91,10 @@ export default function NumericCard({
               aria-disabled={locked || undefined}
               aria-label={`Your answer for ${question}`}
               onChange={(e) => {
-                if (!locked) setValue(e.target.value);
+                if (!locked) {
+                  setValue(e.target.value);
+                  if (state === "empty") setState("idle");
+                }
               }}
               onKeyDown={(e) => e.key === "Enter" && submit()}
               className={"numeric-card__input" + stateClass}
@@ -99,11 +110,11 @@ export default function NumericCard({
           </div>
         )}
       </FormField>
-      {state === "correct" && (
-        <p className="m-sub numeric-card__ok">
-          <span>Correct</span>
-          <CheckIcon size={13} />
-        </p>
+      {state !== "idle" && (
+        <StepFeedback
+          id={hasFeedback ? feedbackId : undefined}
+          status={state}
+        />
       )}
     </section>
   );

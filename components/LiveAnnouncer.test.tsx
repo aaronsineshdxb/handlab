@@ -187,10 +187,10 @@ describe("Accessible control primitives", () => {
     expect(controlsId).toBeTruthy();
     expect(dom.querySelector(`[id="${controlsId}"]`)).not.toBeNull();
 
-    const unfoldSlider = dom.querySelector<HTMLInputElement>(
-      'input[aria-label="Unfold amount"]',
+    const spacingSlider = dom.querySelector<HTMLInputElement>(
+      'input[aria-label="Face spacing"]',
     )!;
-    expect(unfoldSlider.getAttribute("aria-valuetext")).toBe("70%");
+    expect(spacingSlider.getAttribute("aria-valuetext")).toBe("0%");
 
     vi.unstubAllGlobals();
   });
@@ -208,16 +208,26 @@ describe("Accessible control primitives", () => {
       </LiveAnnouncerProvider>,
     );
 
+    const input = dom.querySelector<HTMLInputElement>("input")!;
     const submit = dom.querySelector<HTMLButtonElement>("button")!;
     const assertive = dom.querySelector('[data-live-announcer="assertive"]')!;
 
+    const setNativeValue = Object.getOwnPropertyDescriptor(
+      window.HTMLInputElement.prototype,
+      "value",
+    )!.set!;
+    act(() => {
+      setNativeValue.call(input, "9");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
     act(() => submit.click());
     act(() => vi.advanceTimersByTime(40));
-    expect(assertive.textContent).toBe("Not quite — try again.");
+    expect(assertive.textContent).toBe("Not quite. Try again.");
 
     act(() => submit.click());
     expect(assertive.textContent).toBe("");
     act(() => vi.advanceTimersByTime(40));
-    expect(assertive.textContent).toBe("Not quite — try again.");
+    expect(assertive.textContent).toBe("Not quite. Try again.");
   });
 });

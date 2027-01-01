@@ -12,7 +12,7 @@
  *
  * Usage:
  *   node scripts/e2e/smoke.mjs [part] [--url http://127.0.0.1:3100] [--out <dir>]
- *     part             camera | lessons | webgl | touch | layout | all (default: all)
+ *     part             camera | lessons | teacher | webgl | touch | layout | all (default: all)
  *     --url            where the app is served
  *     --out            where screenshots + results.json go (default: a new
  *                      directory under the OS temp dir, printed at the end)
@@ -162,22 +162,63 @@ if (part === "all" || part === "camera") {
   );
 
   // Restart: fps must not double (a second hand loop used to stack per restart).
+  // Wait for the video element to swap to a new MediaStream so we don't
+  // resolve on the pre-click "Restart camera" label before the restart runs.
+  await page.evaluate(() => {
+    window.__prevCamStream = document.querySelector("video")?.srcObject ?? null;
+  });
   await camButton(page).click({ force: true });
   await page.waitForFunction(
-    () =>
-      document
-        .querySelector("header.sc-header button.sc-btn")
-        ?.textContent?.trim() === "Restart camera",
+    () => {
+      const stream = document.querySelector("video")?.srcObject ?? null;
+      return (
+        stream !== null &&
+        stream !== window.__prevCamStream &&
+        document
+          .querySelector("header.sc-header button.sc-btn")
+          ?.textContent?.trim() === "Restart camera"
+      );
+    },
     null,
     { timeout: 90000 },
   );
-  await sleep(2500);
-  const fps2 = await hud(page, "t-fps");
+  // Compare the HUD readout against the actual browser rAF rate over the same
+  // post-restart window. Comparing raw fps1 vs fps2 across separate sleeps
+  // flakes when cold-start warmup depresses fps1 (e.g. 19 -> 28 fps), whereas
+  // a stacked handLoop increments the HUD counter ~2x per rAF regardless of load.
+  const fpsCheck = await page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const el = document.getElementById("t-fps");
+        if (!el) {
+          resolve({ hudText: null, rafFps: 0 });
+          return;
+        }
+        let rafTicks = 0;
+        const t0 = performance.now();
+        const tick = (now) => {
+          rafTicks++;
+          const elapsed = now - t0;
+          if (elapsed >= 2200) {
+            resolve({
+              hudText: el.textContent,
+              rafFps: (rafTicks * 1000) / elapsed,
+            });
+            return;
+          }
+          requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      }),
+  );
+  const fps2 = fpsCheck.hudText;
   const num = (s) => Number((s ?? "").match(/([\d.]+)/)?.[1] ?? NaN);
   check(
     "HUD frame rate is unchanged after a restart",
-    Math.abs(num(fps1) - num(fps2)) <= Math.max(3, 0.25 * num(fps1)),
-    `${fps1} -> ${fps2}`,
+    fpsCheck.rafFps > 0 &&
+      Math.abs(num(fps2) - fpsCheck.rafFps) <=
+        Math.max(3, 0.25 * fpsCheck.rafFps),
+    `${fps1} -> ${fps2} (actual rAF: ${fpsCheck.rafFps.toFixed(1)} fps)`,
   );
 
   // A failed restart must keep the working stream (deny the camera first).
@@ -525,6 +566,159 @@ if (part === "all" || part === "lessons") {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ code: hosted.code, token: hosted.token }),
     });
+  }
+}
+
+/* ---------------- teacher desk: keyboard focus transitions ---------------- */
+if (part === "all" || part === "teacher") {
+  const context = await browser.newContext({
+    viewport: { width: 1280, height: 720 },
+  });
+  const page = await context.newPage();
+  const pageErrors = [];
+  page.on("pageerror", (e) => pageErrors.push(String(e)));
+
+  const activeInfo = () =>
+    page.evaluate(() => {
+      const el = document.activeElement;
+      return {
+        tag: el?.tagName ?? null,
+        ariaLabel: el?.getAttribute("aria-label") ?? null,
+        text: el?.textContent?.trim() ?? null,
+        tabIndex: el instanceof HTMLElement ? el.tabIndex : null,
+      };
+    });
+
+  let openHosted = null;
+  try {
+    await page.goto(ORIGIN + "/teacher");
+    await page.waitForSelector('section[aria-label="Host a class"]', {
+      timeout: 30000,
+    });
+
+    // 1. Import a lesson JSON, then activate "Use built-in" with Enter.
+    const customLesson = {
+      id: "teacher-focus-smoke",
+      title: "Teacher Focus Smoke",
+      level: "intro",
+      objectives: ["o"],
+      steps: [
+        {
+          id: "s1",
+          title: "Step one",
+          prompt: "p1",
+          level: "intro",
+          checks: [],
+        },
+      ],
+    };
+    await page.locator('input[type="file"]').setInputFiles({
+      name: "teacher-focus-smoke.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(customLesson)),
+    });
+    const useBuiltInBtn = page.locator('button:has-text("Use built-in")');
+    await useBuiltInBtn.waitFor({ state: "visible", timeout: 10000 });
+    await useBuiltInBtn.focus();
+    await page.keyboard.press("Enter");
+    await useBuiltInBtn.waitFor({ state: "detached", timeout: 10000 });
+    const afterUseBuiltIn = await activeInfo();
+    check(
+      "teacher desk: Use built-in keeps focus on Lesson to assign select",
+      afterUseBuiltIn.tag === "SELECT" &&
+        afterUseBuiltIn.ariaLabel === "Lesson to assign",
+      JSON.stringify(afterUseBuiltIn),
+    );
+
+    // 2. Host a class with Enter -> focus lands on Live class section.
+    await page.fill(
+      'input[type="password"]',
+      process.env.HANDLAB_HOST_SECRET ?? "",
+    );
+    const hostBtn = page.locator('button:has-text("Host a class")');
+    await hostBtn.focus();
+    await page.keyboard.press("Enter");
+    await page.waitForSelector('section[aria-label="Live class"]', {
+      timeout: 15000,
+    });
+    const afterHost = await activeInfo();
+    check(
+      "teacher desk: Host a class moves focus to Live class section",
+      afterHost.tag === "SECTION" &&
+        afterHost.ariaLabel === "Live class" &&
+        afterHost.tabIndex === -1,
+      JSON.stringify(afterHost),
+    );
+    await page.screenshot({ path: OUT + "e2e-teacher-live-focus.png" });
+
+    // 3. Close class with Enter -> focus moves to Start another button.
+    const closeBtn = page.locator('button:has-text("Close class")');
+    await closeBtn.focus();
+    await page.keyboard.press("Enter");
+    const startAnotherBtn = page.locator('button:has-text("Start another")');
+    await startAnotherBtn.waitFor({ state: "visible", timeout: 15000 });
+    const afterClose = await activeInfo();
+    check(
+      "teacher desk: Close class moves focus to Start another button",
+      afterClose.tag === "BUTTON" && afterClose.text === "Start another",
+      JSON.stringify(afterClose),
+    );
+    await page.screenshot({ path: OUT + "e2e-teacher-closed-focus.png" });
+
+    // 4. Start another with Enter -> focus returns to Lesson to assign select.
+    await page.keyboard.press("Enter");
+    await page.waitForSelector('section[aria-label="Host a class"]', {
+      timeout: 10000,
+    });
+    const afterStartAnother = await activeInfo();
+    check(
+      "teacher desk: Start another returns focus to Lesson to assign select",
+      afterStartAnother.tag === "SELECT" &&
+        afterStartAnother.ariaLabel === "Lesson to assign",
+      JSON.stringify(afterStartAnother),
+    );
+
+    // 5. Host again and activate Leave this class view with Enter -> focus returns to select.
+    await hostBtn.focus();
+    await page.keyboard.press("Enter");
+    await page.waitForSelector('section[aria-label="Live class"]', {
+      timeout: 15000,
+    });
+    openHosted = await page.evaluate(() => {
+      const raw = localStorage.getItem("handlab.teacher.v1");
+      return raw ? JSON.parse(raw) : null;
+    });
+    const unbindBtn = page.locator('button:has-text("Leave this class view")');
+    await unbindBtn.focus();
+    await page.keyboard.press("Enter");
+    await page.waitForSelector('section[aria-label="Host a class"]', {
+      timeout: 10000,
+    });
+    const afterUnbind = await activeInfo();
+    check(
+      "teacher desk: Leave this class view returns focus to Lesson to assign select",
+      afterUnbind.tag === "SELECT" &&
+        afterUnbind.ariaLabel === "Lesson to assign",
+      JSON.stringify(afterUnbind),
+    );
+
+    check(
+      "no uncaught page errors (teacher run)",
+      pageErrors.length === 0,
+      pageErrors.join(" | "),
+    );
+  } finally {
+    if (openHosted?.code && openHosted?.token) {
+      await fetch(ORIGIN + "/api/class/close", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          code: openHosted.code,
+          token: openHosted.token,
+        }),
+      }).catch(() => {});
+    }
+    await context.close();
   }
 }
 

@@ -3,8 +3,6 @@ import { Geist, Newsreader, Geist_Mono } from "next/font/google";
 import { Analytics } from "@vercel/analytics/next";
 import "../tokens.css";
 import "./globals.css";
-import "../components/bits/bits.css";
-import "../components/showcase.css";
 import { LiveAnnouncerProvider } from "../components/LiveAnnouncer";
 
 const sans = Geist({
