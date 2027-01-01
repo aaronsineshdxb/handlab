@@ -12,6 +12,7 @@ import {
 import type { ClassState } from "../../lib/classroom/types";
 import { useStatusAnnouncer } from "../../components/LiveAnnouncer";
 import PageShell from "../../components/bits/PageShell";
+import FormField from "../../components/bits/FormField";
 
 /**
  * Teacher desk: host a class (picking the lesson students receive on join),
@@ -69,6 +70,7 @@ export default function TeacherPage() {
   const [hosting, setHosting] = useState<Hosting | null>(() => readHosting());
   const [state, setState] = useState<ClassState | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [hostError, setHostError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [lessonChoice, setLessonChoice] = useState<string>(
     LESSON_META[0]?.id ?? "",
@@ -137,13 +139,13 @@ export default function TeacherPage() {
   const host = useCallback(async (): Promise<void> => {
     const trimmedSecret = hostSecret.trim();
     if (!trimmedSecret) {
-      setError(
+      setHostError(
         "Enter the host passcode from the server terminal or HANDLAB_HOST_SECRET.",
       );
       return;
     }
     setBusy(true);
-    setError(null);
+    setHostError(null);
     try {
       let lesson: Lesson | null = importedLesson;
       if (!lesson) {
@@ -156,10 +158,11 @@ export default function TeacherPage() {
       } catch {
         /* private mode — hosting just won't survive a reload */
       }
+      setError(null);
       setHosting(res);
       setJoinUrl(window.location.origin);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "could not host");
+      setHostError(err instanceof Error ? err.message : "could not host");
     } finally {
       setBusy(false);
     }
@@ -329,27 +332,35 @@ export default function TeacherPage() {
           <h2 className="teacher-card__label">2 · Host</h2>
           <form
             className="teacher-host-form"
+            noValidate
             onSubmit={(e) => {
               e.preventDefault();
               void host();
             }}
           >
-            <label className="teacher-field">
-              <span className="teacher-card__label">Host passcode</span>
-              <input
-                type="password"
-                className="teacher-input"
-                value={hostSecret}
-                onChange={(e) => {
-                  const next = e.target.value;
-                  setHostSecret(next);
-                  saveHostSecret(next);
-                }}
-                placeholder="From server terminal or HANDLAB_HOST_SECRET"
-                autoComplete="off"
-                spellCheck={false}
-              />
-            </label>
+            <FormField
+              label="Host passcode"
+              hint="From the server terminal or HANDLAB_HOST_SECRET."
+              error={hostError}
+            >
+              {(controlProps) => (
+                <input
+                  {...controlProps}
+                  type="password"
+                  className="teacher-input"
+                  value={hostSecret}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setHostSecret(next);
+                    saveHostSecret(next);
+                    setHostError(null);
+                  }}
+                  aria-required="true"
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+              )}
+            </FormField>
             <button
               type="submit"
               className="btn teacher-host-btn"
@@ -479,6 +490,7 @@ export default function TeacherPage() {
                 setHosting(null);
                 setState(null);
                 setEnded(false);
+                setHostError(null);
               }}
             >
               {ended ? "Start another" : "Unbind this desk"}
