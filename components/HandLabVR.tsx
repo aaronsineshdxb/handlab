@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { VR_SHAPES, VRHandLabEngine, type VrUiState } from "../lib/vr-engine";
 import { isVRSupported, supportHint, xrApiPresent } from "../lib/xr/session";
+import { loadShortcutsEnabled, saveShortcutsEnabled } from "../lib/shortcuts";
 import { clearToast, showToast as showToastEl } from "../lib/toast";
 import { useFocusPanel } from "../lib/useFocusPanel";
 import Magnet from "./bits/Magnet";
@@ -52,6 +53,7 @@ export default function HandLabVR() {
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
   const [mobileHintOpen, setMobileHintOpen] = useState(false);
   const [sceneControlsOpen, setSceneControlsOpen] = useState(false);
+  const [shortcutsOn, setShortcutsOn] = useState(() => loadShortcutsEnabled());
   const engineRef = useRef<VRHandLabEngine | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const toastRef = useRef<HTMLDivElement>(null);
@@ -108,6 +110,7 @@ export default function HandLabVR() {
         canvas: canvasRef.current,
         toast: toastEl,
         emit: setUi,
+        shortcutsEnabled: loadShortcutsEnabled(),
         // A fatal engine (lost WebGL context) is replaced by the fatal view:
         // stop its loop and listeners now rather than at unmount.
         onFatal: (msg) => {
@@ -139,6 +142,23 @@ export default function HandLabVR() {
   }, []);
 
   const eng = () => engineRef.current;
+
+  useEffect(() => {
+    setShortcutsOn(loadShortcutsEnabled());
+  }, []);
+
+  useEffect(() => {
+    engineRef.current?.setShortcutsEnabled(shortcutsOn);
+  }, [shortcutsOn]);
+
+  const toggleShortcuts = useCallback(() => {
+    setShortcutsOn((prev) => {
+      const next = !prev;
+      saveShortcutsEnabled(next);
+      engineRef.current?.setShortcutsEnabled(next);
+      return next;
+    });
+  }, []);
 
   const onEnterVR = async () => {
     const e = eng();
@@ -572,28 +592,58 @@ export default function HandLabVR() {
             <kbd>pinch</kbd> (hands) = same as trigger
           </div>
           <h2>KEYBOARD &amp; PREVIEW</h2>
+          <button
+            type="button"
+            className={"vr-shortcut-toggle" + (shortcutsOn ? " on" : "")}
+            aria-pressed={shortcutsOn}
+            onClick={toggleShortcuts}
+          >
+            Single-key shortcuts: {shortcutsOn ? "On" : "Off"}
+          </button>
+          <p className="m-sub vr-shortcut-note">
+            {shortcutsOn
+              ? "Single-key shortcuts ([, ], W/A/S/D, +/-, 0) work when the canvas has focus."
+              : "Single-key shortcuts are off. Use Scene controller or navigation keys."}
+          </p>
           <div>
             <kbd>Tab</kbd> focus canvas · <kbd>Space</kbd> place / line point
           </div>
-          <div>
-            <kbd>[</kbd> <kbd>]</kbd> select solid · <kbd>Del</kbd> delete
-            selected
-          </div>
-          <div>
-            <kbd>Arrows</kbd> / <kbd>PgUp</kbd> <kbd>PgDn</kbd> move (
-            <kbd>Shift</kbd> fine)
-          </div>
-          <div>
-            <kbd>W</kbd>
-            <kbd>A</kbd>
-            <kbd>S</kbd>
-            <kbd>D</kbd> orbit · <kbd>+</kbd> <kbd>-</kbd> zoom · <kbd>0</kbd>{" "}
-            reset
-          </div>
-          <div>
-            <kbd>Enter</kbd> finish line · open <b>Scene controller</b> for
-            single-click buttons
-          </div>
+          {shortcutsOn ? (
+            <>
+              <div>
+                <kbd>[</kbd> <kbd>]</kbd> select solid · <kbd>Del</kbd> delete
+                selected
+              </div>
+              <div>
+                <kbd>Arrows</kbd> / <kbd>PgUp</kbd> <kbd>PgDn</kbd> move (
+                <kbd>Shift</kbd> fine)
+              </div>
+              <div>
+                <kbd>W</kbd>
+                <kbd>A</kbd>
+                <kbd>S</kbd>
+                <kbd>D</kbd> orbit · <kbd>+</kbd> <kbd>-</kbd> zoom ·{" "}
+                <kbd>0</kbd> reset
+              </div>
+              <div>
+                <kbd>Enter</kbd> finish line · open <b>Scene controller</b> for
+                single-click buttons
+              </div>
+            </>
+          ) : (
+            <>
+              <div>
+                <kbd>Del</kbd> delete selected · <kbd>Enter</kbd> finish line
+              </div>
+              <div>
+                <kbd>Arrows</kbd> / <kbd>PgUp</kbd> <kbd>PgDn</kbd> move (
+                <kbd>Shift</kbd> fine)
+              </div>
+              <div>
+                Open <b>Scene controller</b> for single-click buttons
+              </div>
+            </>
+          )}
           {ui.hint && <div className="m-sub lesson-panel__text">{ui.hint}</div>}
         </aside>
       </div>

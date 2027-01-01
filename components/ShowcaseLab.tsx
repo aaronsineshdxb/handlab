@@ -1145,8 +1145,8 @@ function UnifiedLab() {
               </div>
               <p className="sc-note">
                 {shortcutsOn
-                  ? "Single-key shortcuts (1–9, Shift+1–5, L, P, R) work when the canvas has focus."
-                  : "Single-key shortcuts are off. Use the toolbar and drawers instead."}
+                  ? "Single-key shortcuts (1–9, Shift+1–5, L, P, R, [, ], W/A/S/D, +/-, 0) work when the canvas has focus."
+                  : "Single-key shortcuts are off. Use the toolbar, drawers, or navigation keys instead."}
               </p>
               <h3 className="solid-math__h">Scene</h3>
               <div className="sc-chips">
@@ -1393,8 +1393,8 @@ function UnifiedLab() {
                 ) : null}
                 {" / Shift+click. "}
                 {shortcutsOn
-                  ? "Single-key shortcuts require canvas focus and can be turned off in Settings."
-                  : "Single-key shortcuts are off in Settings."}
+                  ? "Single-key shortcuts require canvas focus and can be turned off in Scene (Settings & scene)."
+                  : "Single-key shortcuts are off in Scene (Settings & scene)."}
               </p>
             </DrawerPanel>
           )}
@@ -1414,33 +1414,37 @@ function UnifiedLab() {
                 drop line point
               </p>
               <p className="sc-note">
-                <kbd>[</kbd> <kbd>]</kbd> select solid · <kbd>Arrows</kbd> /{" "}
-                <kbd>PgUp</kbd> <kbd>PgDn</kbd> move X/Y/Z (<kbd>Shift</kbd>{" "}
-                fine)
-              </p>
-              <p className="sc-note">
-                <kbd>Del</kbd> delete selected · <kbd>W</kbd>
-                <kbd>A</kbd>
-                <kbd>S</kbd>
-                <kbd>D</kbd> orbit · <kbd>+</kbd> <kbd>-</kbd> zoom ·{" "}
-                <kbd>0</kbd> reset view
-              </p>
-              <p className="sc-note">
-                {shortcutsOn ? (
+                {shortcutsOn && (
                   <>
-                    <kbd>L</kbd> line mode · <kbd>Enter</kbd> finish line ·{" "}
-                    <kbd>P</kbd> place shape · <kbd>R</kbd> recenter
-                  </>
-                ) : (
-                  <>
-                    <kbd>Enter</kbd> finish line
+                    <kbd>[</kbd> <kbd>]</kbd> select solid ·{" "}
                   </>
                 )}
+                <kbd>Arrows</kbd> / <kbd>PgUp</kbd> <kbd>PgDn</kbd> move X/Y/Z (
+                <kbd>Shift</kbd> fine)
               </p>
+              {shortcutsOn ? (
+                <>
+                  <p className="sc-note">
+                    <kbd>Del</kbd> delete selected · <kbd>W</kbd>
+                    <kbd>A</kbd>
+                    <kbd>S</kbd>
+                    <kbd>D</kbd> orbit · <kbd>+</kbd> <kbd>-</kbd> zoom ·{" "}
+                    <kbd>0</kbd> reset view
+                  </p>
+                  <p className="sc-note">
+                    <kbd>L</kbd> line mode · <kbd>Enter</kbd> finish line ·{" "}
+                    <kbd>P</kbd> place shape · <kbd>R</kbd> recenter
+                  </p>
+                </>
+              ) : (
+                <p className="sc-note">
+                  <kbd>Del</kbd> delete selected · <kbd>Enter</kbd> finish line
+                </p>
+              )}
               <p className="sc-note">
                 {shortcutsOn
-                  ? "Single-key shortcuts (1–9, Shift+1–5, L, P, R) work when the canvas has focus and can be turned off in Settings."
-                  : "Single-key shortcuts are turned off in Settings."}
+                  ? "Single-key shortcuts (1–9, Shift+1–5, L, P, R, [, ], W/A/S/D, +/-, 0) work when the canvas has focus and can be turned off in Scene (Settings & scene)."
+                  : "Single-key shortcuts are turned off in Scene (Settings & scene)."}
               </p>
               <p className="sc-note">
                 No dragging? Open the <b>Control</b> drawer for single-pointer
