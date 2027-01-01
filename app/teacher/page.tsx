@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import "../../components/bits/bits.css";
 import "./teacher.css";
 import { LESSON_META } from "../../lib/lessons/lessons.meta";
 import type { Lesson } from "../../lib/lessons/types";
@@ -12,6 +13,8 @@ import {
 import type { ClassState } from "../../lib/classroom/types";
 import { useStatusAnnouncer } from "../../components/LiveAnnouncer";
 import PageShell from "../../components/bits/PageShell";
+import FormField from "../../components/bits/FormField";
+import { useFocusTransition } from "../../lib/useFocusTransition";
 
 /**
  * Teacher desk: host a class (picking the lesson students receive on join),
@@ -33,19 +36,61 @@ function relativeTime(ts: number): string {
 // 304 polls without re-rendering TeacherPage or forcing server payloads.
 const tickListeners = new Set<() => void>();
 let tickTimer: ReturnType<typeof setInterval> | null = null;
+let tickVisibilityListener: (() => void) | null = null;
+
+function isDocumentHidden(): boolean {
+  return typeof document !== "undefined" && document.hidden;
+}
+
+function notifyTickListeners(): void {
+  for (const fn of tickListeners) fn();
+}
+
+function stopTickTimer(): void {
+  if (tickTimer !== null) {
+    clearInterval(tickTimer);
+    tickTimer = null;
+  }
+}
+
+function startTickTimer(): void {
+  if (tickTimer !== null || isDocumentHidden()) return;
+  tickTimer = setInterval(() => {
+    if (isDocumentHidden()) {
+      stopTickTimer();
+      return;
+    }
+    notifyTickListeners();
+  }, 5000);
+}
+
+function handleTickVisibilityChange(): void {
+  if (isDocumentHidden()) {
+    stopTickTimer();
+    return;
+  }
+  notifyTickListeners();
+  startTickTimer();
+}
 
 function subscribeTimeTick(listener: () => void): () => void {
   tickListeners.add(listener);
-  if (tickTimer === null) {
-    tickTimer = setInterval(() => {
-      for (const fn of tickListeners) fn();
-    }, 5000);
+  if (tickVisibilityListener === null && typeof document !== "undefined") {
+    tickVisibilityListener = handleTickVisibilityChange;
+    document.addEventListener("visibilitychange", tickVisibilityListener);
   }
+  startTickTimer();
   return () => {
     tickListeners.delete(listener);
-    if (tickListeners.size === 0 && tickTimer !== null) {
-      clearInterval(tickTimer);
-      tickTimer = null;
+    if (tickListeners.size === 0) {
+      stopTickTimer();
+      if (tickVisibilityListener !== null && typeof document !== "undefined") {
+        document.removeEventListener(
+          "visibilitychange",
+          tickVisibilityListener,
+        );
+        tickVisibilityListener = null;
+      }
     }
   };
 }
@@ -69,6 +114,7 @@ export default function TeacherPage() {
   const [hosting, setHosting] = useState<Hosting | null>(() => readHosting());
   const [state, setState] = useState<ClassState | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [hostError, setHostError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [lessonChoice, setLessonChoice] = useState<string>(
     LESSON_META[0]?.id ?? "",
@@ -77,6 +123,13 @@ export default function TeacherPage() {
   const [hostSecret, setHostSecret] = useState("");
   const [joinUrl, setJoinUrl] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
+  const lessonSelectRef = useRef<HTMLSelectElement>(null);
+  const importBtnRef = useRef<HTMLButtonElement>(null);
+  const hostBtnRef = useRef<HTMLButtonElement>(null);
+  const liveSectionRef = useRef<HTMLElement>(null);
+  const closeBtnRef = useRef<HTMLButtonElement>(null);
+  const unbindBtnRef = useRef<HTMLButtonElement>(null);
+  const requestFocus = useFocusTransition();
   const [copied, setCopied] = useState(false);
   const [ended, setEnded] = useState(false);
   const { announce } = useStatusAnnouncer();
@@ -106,44 +159,118 @@ export default function TeacherPage() {
   useEffect(() => {
     if (!hosting || ended) return;
     let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let controller: AbortController | null = null;
     etagRef.current = null;
-    const poll = (): void => {
-      fetchClassState(hosting.code, hosting.token, etagRef.current)
-        .then((res) => {
-          if (cancelled) return;
-          if (res.etag) etagRef.current = res.etag;
-          // A poll that succeeds again clears an earlier failure: one Wi-Fi
-          // blip used to leave its error on screen for the rest of the class.
-          if (errorRef.current !== null) setError(null);
-          if (!res.modified) return;
-          setState(res.state);
-          if (res.state.closed) setEnded(true);
-        })
-        .catch((err: unknown) => {
-          if (cancelled) return;
-          setError(
-            err instanceof Error ? err.message : "roster refresh failed",
-          );
-        });
+    const clearTimer = (): void => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
     };
-    poll();
-    const timer = setInterval(poll, 3000);
+
+    const abortInFlight = (): void => {
+      if (controller !== null) {
+        controller.abort();
+        controller = null;
+      }
+    };
+
+    const scheduleNext = (): void => {
+      if (cancelled || isDocumentHidden()) return;
+      clearTimer();
+      timer = setTimeout(() => {
+        timer = null;
+        void poll();
+      }, 3000);
+    };
+
+    const poll = async (): Promise<void> => {
+      if (cancelled || isDocumentHidden() || controller !== null) return;
+      clearTimer();
+      const nextController = new AbortController();
+      controller = nextController;
+      const { signal } = nextController;
+      let shouldScheduleNext = true;
+
+      try {
+        const res = await fetchClassState(
+          hosting.code,
+          hosting.token,
+          etagRef.current,
+          signal,
+        );
+        if (cancelled || signal.aborted) return;
+        if (res.etag) etagRef.current = res.etag;
+        // A poll that succeeds again clears an earlier failure: one Wi-Fi
+        // blip used to leave its error on screen for the rest of the class.
+        if (errorRef.current !== null) setError(null);
+        if (!res.modified) return;
+        setState(res.state);
+        if (res.state.closed) {
+          shouldScheduleNext = false;
+          if (document.activeElement === closeBtnRef.current) {
+            requestFocus(unbindBtnRef);
+          }
+          setEnded(true);
+        }
+      } catch (err: unknown) {
+        if (cancelled || signal.aborted) return;
+        setError(err instanceof Error ? err.message : "roster refresh failed");
+      } finally {
+        if (controller === nextController) {
+          controller = null;
+        }
+        if (
+          !cancelled &&
+          !signal.aborted &&
+          shouldScheduleNext &&
+          !isDocumentHidden()
+        ) {
+          scheduleNext();
+        }
+      }
+    };
+
+    const onVisibilityChange = (): void => {
+      if (cancelled) return;
+      if (isDocumentHidden()) {
+        clearTimer();
+        abortInFlight();
+        return;
+      }
+      void poll();
+    };
+
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
+
+    if (!isDocumentHidden()) {
+      void poll();
+    }
+
     return () => {
       cancelled = true;
-      clearInterval(timer);
+      clearTimer();
+      abortInFlight();
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
     };
-  }, [hosting, ended]);
+  }, [hosting, ended, requestFocus]);
 
   const host = useCallback(async (): Promise<void> => {
     const trimmedSecret = hostSecret.trim();
     if (!trimmedSecret) {
-      setError(
+      setHostError(
         "Enter the host passcode from the server terminal or HANDLAB_HOST_SECRET.",
       );
       return;
     }
+    const returnFocusToHost = document.activeElement === hostBtnRef.current;
     setBusy(true);
-    setError(null);
+    setHostError(null);
     try {
       let lesson: Lesson | null = importedLesson;
       if (!lesson) {
@@ -156,27 +283,45 @@ export default function TeacherPage() {
       } catch {
         /* private mode — hosting just won't survive a reload */
       }
+      requestFocus(liveSectionRef);
+      setError(null);
       setHosting(res);
       setJoinUrl(window.location.origin);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "could not host");
+      setHostError(err instanceof Error ? err.message : "could not host");
+      if (
+        returnFocusToHost &&
+        (document.activeElement === document.body ||
+          document.activeElement === hostBtnRef.current)
+      ) {
+        requestFocus(hostBtnRef);
+      }
     } finally {
       setBusy(false);
     }
-  }, [hostSecret, importedLesson, lessonChoice]);
+  }, [hostSecret, importedLesson, lessonChoice, requestFocus]);
 
   const close = useCallback(async (): Promise<void> => {
     if (!hosting) return;
+    const returnFocusToClose = document.activeElement === closeBtnRef.current;
     setBusy(true);
     try {
       await closeClass(hosting.code, hosting.token);
+      requestFocus(unbindBtnRef);
       setEnded(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "could not close class");
+      if (
+        returnFocusToClose &&
+        (document.activeElement === document.body ||
+          document.activeElement === closeBtnRef.current)
+      ) {
+        requestFocus(closeBtnRef);
+      }
     } finally {
       setBusy(false);
     }
-  }, [hosting]);
+  }, [hosting, requestFocus]);
 
   const onImportLesson = async (f: File): Promise<void> => {
     let parsed: unknown;
@@ -281,6 +426,7 @@ export default function TeacherPage() {
           <h2 className="teacher-card__label">1 · Assign a lesson</h2>
           <div className="teacher-row">
             <select
+              ref={lessonSelectRef}
               className="teacher-select"
               value={lessonChoice}
               onChange={(e) => setLessonChoice(e.target.value)}
@@ -294,6 +440,7 @@ export default function TeacherPage() {
               ))}
             </select>
             <button
+              ref={importBtnRef}
               type="button"
               className="btn ghost"
               onClick={() => fileRef.current?.click()}
@@ -304,7 +451,10 @@ export default function TeacherPage() {
               <button
                 type="button"
                 className="btn ghost"
-                onClick={() => setImportedLesson(null)}
+                onClick={() => {
+                  requestFocus(lessonSelectRef);
+                  setImportedLesson(null);
+                }}
               >
                 Use built-in
               </button>
@@ -329,28 +479,37 @@ export default function TeacherPage() {
           <h2 className="teacher-card__label">2 · Host</h2>
           <form
             className="teacher-host-form"
+            noValidate
             onSubmit={(e) => {
               e.preventDefault();
               void host();
             }}
           >
-            <label className="teacher-field">
-              <span className="teacher-card__label">Host passcode</span>
-              <input
-                type="password"
-                className="teacher-input"
-                value={hostSecret}
-                onChange={(e) => {
-                  const next = e.target.value;
-                  setHostSecret(next);
-                  saveHostSecret(next);
-                }}
-                placeholder="From server terminal or HANDLAB_HOST_SECRET"
-                autoComplete="off"
-                spellCheck={false}
-              />
-            </label>
+            <FormField
+              label="Host passcode"
+              hint="From the server terminal or HANDLAB_HOST_SECRET."
+              error={hostError}
+            >
+              {(controlProps) => (
+                <input
+                  {...controlProps}
+                  type="password"
+                  className="teacher-input"
+                  value={hostSecret}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setHostSecret(next);
+                    saveHostSecret(next);
+                    setHostError(null);
+                  }}
+                  aria-required="true"
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+              )}
+            </FormField>
             <button
+              ref={hostBtnRef}
               type="submit"
               className="btn teacher-host-btn"
               disabled={busy}
@@ -367,7 +526,12 @@ export default function TeacherPage() {
       )}
 
       {hosting && (
-        <section className="teacher-card" aria-label="Live class">
+        <section
+          ref={liveSectionRef}
+          tabIndex={-1}
+          className="teacher-card"
+          aria-label="Live class"
+        >
           <div className="teacher-join">
             <div className="teacher-join__codebox">
               <span className="teacher-card__label">Class code</span>
@@ -457,6 +621,7 @@ export default function TeacherPage() {
             </button>
             {!ended && (
               <button
+                ref={closeBtnRef}
                 type="button"
                 className="btn ghost"
                 disabled={busy}
@@ -466,6 +631,7 @@ export default function TeacherPage() {
               </button>
             )}
             <button
+              ref={unbindBtnRef}
               type="button"
               className="btn ghost"
               onClick={() => {
@@ -476,9 +642,11 @@ export default function TeacherPage() {
                   /* nothing persisted to remove */
                 }
                 etagRef.current = null;
+                requestFocus(importedLesson ? importBtnRef : lessonSelectRef);
                 setHosting(null);
                 setState(null);
                 setEnded(false);
+                setHostError(null);
               }}
             >
               {ended ? "Start another" : "Unbind this desk"}

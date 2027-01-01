@@ -1,9 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { VR_SHAPES, VRHandLabEngine, type VrUiState } from "../lib/vr-engine";
+import type { SceneObjectSummary } from "../lib/sceneControl";
 import { isVRSupported, supportHint, xrApiPresent } from "../lib/xr/session";
+import { loadShortcutsEnabled, saveShortcutsEnabled } from "../lib/shortcuts";
 import { clearToast, showToast as showToastEl } from "../lib/toast";
 import { useFocusPanel } from "../lib/useFocusPanel";
 import Magnet from "./bits/Magnet";
@@ -22,6 +24,8 @@ import {
   UploadIcon,
 } from "./icons";
 
+const EMPTY_SCENE_OBJECTS: SceneObjectSummary[] = [];
+
 const initial: VrUiState = {
   shape: "cube",
   color: "#2563eb",
@@ -30,7 +34,7 @@ const initial: VrUiState = {
   xr: "ready",
   count: 0,
   hint: "",
-  objects: [],
+  sceneVersion: 0,
 };
 
 function matchesMobileVrViewport(): boolean {
@@ -52,6 +56,8 @@ export default function HandLabVR() {
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
   const [mobileHintOpen, setMobileHintOpen] = useState(false);
   const [sceneControlsOpen, setSceneControlsOpen] = useState(false);
+  const [shortcutsOn, setShortcutsOn] = useState(() => loadShortcutsEnabled());
+  const [toolbarHasMoreBelow, setToolbarHasMoreBelow] = useState(false);
   const engineRef = useRef<VRHandLabEngine | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const toastRef = useRef<HTMLDivElement>(null);
@@ -100,6 +106,29 @@ export default function HandLabVR() {
   });
 
   useEffect(() => {
+    const el = toolbarRef.current;
+    if (!el) return;
+    const updateScrollCue = () => {
+      const overflow = el.scrollHeight > el.clientHeight + 2;
+      const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 2;
+      setToolbarHasMoreBelow(overflow && !atBottom);
+    };
+    updateScrollCue();
+    el.addEventListener("scroll", updateScrollCue, { passive: true });
+    window.addEventListener("resize", updateScrollCue);
+    const ro =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(updateScrollCue)
+        : null;
+    ro?.observe(el);
+    return () => {
+      el.removeEventListener("scroll", updateScrollCue);
+      window.removeEventListener("resize", updateScrollCue);
+      ro?.disconnect();
+    };
+  }, [mobileToolsOpen, sceneControlsOpen, ui.lineMode, ui.xr, supported]);
+
+  useEffect(() => {
     if (!canvasRef.current || !toastRef.current) return;
     const toastEl = toastRef.current;
     let engine: VRHandLabEngine | null = null;
@@ -108,6 +137,7 @@ export default function HandLabVR() {
         canvas: canvasRef.current,
         toast: toastEl,
         emit: setUi,
+        shortcutsEnabled: loadShortcutsEnabled(),
         // A fatal engine (lost WebGL context) is replaced by the fatal view:
         // stop its loop and listeners now rather than at unmount.
         onFatal: (msg) => {
@@ -139,6 +169,60 @@ export default function HandLabVR() {
   }, []);
 
   const eng = () => engineRef.current;
+
+  useEffect(() => {
+    setShortcutsOn(loadShortcutsEnabled());
+  }, []);
+
+  useEffect(() => {
+    engineRef.current?.setShortcutsEnabled(shortcutsOn);
+  }, [shortcutsOn]);
+
+  const toggleShortcuts = useCallback(() => {
+    setShortcutsOn((prev) => {
+      const next = !prev;
+      saveShortcutsEnabled(next);
+      engineRef.current?.setShortcutsEnabled(next);
+      return next;
+    });
+  }, []);
+
+  const sceneObjects = useMemo(() => {
+    void ui.sceneVersion;
+    if (!sceneControlsOpen) return EMPTY_SCENE_OBJECTS;
+    return engineRef.current?.getSceneObjects() ?? EMPTY_SCENE_OBJECTS;
+  }, [sceneControlsOpen, ui.sceneVersion]);
+
+  const handleSelectObject = useCallback((idx: number | null) => {
+    engineRef.current?.selectObjectByIndex(idx);
+  }, []);
+  const handleCycleSelection = useCallback((d: number) => {
+    engineRef.current?.cycleSelection(d);
+  }, []);
+  const handleNudge = useCallback((dx: number, dy: number, dz: number) => {
+    engineRef.current?.nudgeSelectedOrCursor(dx, dy, dz);
+  }, []);
+  const handleDeleteSelected = useCallback(() => {
+    engineRef.current?.deleteSelected();
+  }, []);
+  const handlePlaceShape = useCallback(() => {
+    engineRef.current?.placeCurrentShape();
+  }, []);
+  const handleDropLinePoint = useCallback(() => {
+    engineRef.current?.dropLinePointAtCursor();
+  }, []);
+  const handleFinishLine = useCallback(() => {
+    engineRef.current?.finishLine();
+  }, []);
+  const handleOrbit = useCallback((da: number, dp: number) => {
+    engineRef.current?.orbitCameraBy(da, dp);
+  }, []);
+  const handleZoom = useCallback((d: number) => {
+    engineRef.current?.zoomCameraBy(d);
+  }, []);
+  const handleResetView = useCallback(() => {
+    engineRef.current?.resetCameraView();
+  }, []);
 
   const onEnterVR = async () => {
     const e = eng();
@@ -315,6 +399,7 @@ export default function HandLabVR() {
           id="vr-toolbar"
           tabIndex={-1}
           className={"toolbar" + (mobileToolsOpen ? "" : " is-mobile-hidden")}
+          data-scroll-more={toolbarHasMoreBelow ? "true" : undefined}
           aria-label="VR palette"
         >
           <h2>ENTER VR</h2>
@@ -466,23 +551,19 @@ export default function HandLabVR() {
             <div id="vr-scene-controller" className="vr-scene-controller">
               <SceneController
                 variant="vr"
-                objects={ui.objects ?? []}
+                objects={sceneObjects}
                 lineMode={ui.lineMode}
                 shapeLabel={shapeLabel}
-                onSelectObject={(idx) => eng()?.selectObjectByIndex(idx)}
-                onCycleSelection={(d) => eng()?.cycleSelection(d)}
-                onNudge={(dx, dy, dz) =>
-                  eng()?.nudgeSelectedOrCursor(dx, dy, dz)
-                }
-                onDeleteSelected={() => {
-                  eng()?.deleteSelected();
-                }}
-                onPlaceShape={() => eng()?.placeCurrentShape()}
-                onDropLinePoint={() => eng()?.dropLinePointAtCursor()}
-                onFinishLine={() => eng()?.finishLine()}
-                onOrbit={(da, dp) => eng()?.orbitCameraBy(da, dp)}
-                onZoom={(d) => eng()?.zoomCameraBy(d)}
-                onResetView={() => eng()?.resetCameraView()}
+                onSelectObject={handleSelectObject}
+                onCycleSelection={handleCycleSelection}
+                onNudge={handleNudge}
+                onDeleteSelected={handleDeleteSelected}
+                onPlaceShape={handlePlaceShape}
+                onDropLinePoint={handleDropLinePoint}
+                onFinishLine={handleFinishLine}
+                onOrbit={handleOrbit}
+                onZoom={handleZoom}
+                onResetView={handleResetView}
               />
             </div>
           )}
@@ -543,6 +624,7 @@ export default function HandLabVR() {
             <ThemeToggle />
           </div>
           <AccentSection headingLevel={3} />
+          <div className="toolbar__scroll-fade" aria-hidden="true" />
         </aside>
 
         <aside
@@ -572,28 +654,58 @@ export default function HandLabVR() {
             <kbd>pinch</kbd> (hands) = same as trigger
           </div>
           <h2>KEYBOARD &amp; PREVIEW</h2>
+          <button
+            type="button"
+            className={"vr-shortcut-toggle" + (shortcutsOn ? " on" : "")}
+            aria-pressed={shortcutsOn}
+            onClick={toggleShortcuts}
+          >
+            Single-key shortcuts: {shortcutsOn ? "On" : "Off"}
+          </button>
+          <p className="m-sub vr-shortcut-note">
+            {shortcutsOn
+              ? "Single-key shortcuts ([, ], W/A/S/D, +/-, 0) work when the canvas has focus."
+              : "Single-key shortcuts are off. Use Scene controller or navigation keys."}
+          </p>
           <div>
             <kbd>Tab</kbd> focus canvas · <kbd>Space</kbd> place / line point
           </div>
-          <div>
-            <kbd>[</kbd> <kbd>]</kbd> select solid · <kbd>Del</kbd> delete
-            selected
-          </div>
-          <div>
-            <kbd>Arrows</kbd> / <kbd>PgUp</kbd> <kbd>PgDn</kbd> move (
-            <kbd>Shift</kbd> fine)
-          </div>
-          <div>
-            <kbd>W</kbd>
-            <kbd>A</kbd>
-            <kbd>S</kbd>
-            <kbd>D</kbd> orbit · <kbd>+</kbd> <kbd>-</kbd> zoom · <kbd>0</kbd>{" "}
-            reset
-          </div>
-          <div>
-            <kbd>Enter</kbd> finish line · open <b>Scene controller</b> for
-            single-click buttons
-          </div>
+          {shortcutsOn ? (
+            <>
+              <div>
+                <kbd>[</kbd> <kbd>]</kbd> select solid · <kbd>Del</kbd> delete
+                selected
+              </div>
+              <div>
+                <kbd>Arrows</kbd> / <kbd>PgUp</kbd> <kbd>PgDn</kbd> move (
+                <kbd>Shift</kbd> fine)
+              </div>
+              <div>
+                <kbd>W</kbd>
+                <kbd>A</kbd>
+                <kbd>S</kbd>
+                <kbd>D</kbd> orbit · <kbd>+</kbd> <kbd>-</kbd> zoom ·{" "}
+                <kbd>0</kbd> reset
+              </div>
+              <div>
+                <kbd>Enter</kbd> finish line · open <b>Scene controller</b> for
+                single-click buttons
+              </div>
+            </>
+          ) : (
+            <>
+              <div>
+                <kbd>Del</kbd> delete selected · <kbd>Enter</kbd> finish line
+              </div>
+              <div>
+                <kbd>Arrows</kbd> / <kbd>PgUp</kbd> <kbd>PgDn</kbd> move (
+                <kbd>Shift</kbd> fine)
+              </div>
+              <div>
+                Open <b>Scene controller</b> for single-click buttons
+              </div>
+            </>
+          )}
           {ui.hint && <div className="m-sub lesson-panel__text">{ui.hint}</div>}
         </aside>
       </div>

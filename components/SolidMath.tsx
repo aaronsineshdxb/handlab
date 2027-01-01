@@ -1,6 +1,7 @@
 "use client";
 
 import { memo, useEffect, useId, useState, type CSSProperties } from "react";
+import dynamic from "next/dynamic";
 import { useReducedMotion } from "motion/react";
 import {
   SHAPE_DEFS,
@@ -8,9 +9,18 @@ import {
   type ShapeDims,
   type ShowcaseShapeId,
 } from "../lib/geometry/math";
+import { hasUnfoldableNet } from "../lib/geometry/netSupport";
 import type { ClipAxis, ShapeName, StudioMaterial } from "../lib/engine";
 import DrawerPanel from "./bits/DrawerPanel";
-import NetSvg, { hasUnfoldableNet } from "./NetSvg";
+
+const NetSvg = dynamic(() => import("./NetSvg"), {
+  ssr: false,
+  loading: () => (
+    <div className="net-empty" role="status" style={{ minHeight: 160 }}>
+      <span>Loading 2D net…</span>
+    </div>
+  ),
+});
 
 function sliderTrackStyle(
   value: number,
@@ -99,7 +109,7 @@ function SolidMath({
   const id = mathIdFor(shape);
   const netPanelId = useId();
   const [netOpen, setNetOpen] = useState(false);
-  const [unfold, setUnfold] = useState(0.7);
+  const [netSpacing, setNetSpacing] = useState(0);
   const [narrow, setNarrow] = useState(
     () => typeof window !== "undefined" && window.innerWidth <= 900,
   );
@@ -282,7 +292,7 @@ function SolidMath({
 
       {studio && (
         <>
-          <h3 className="solid-math__h">Unfold · 2D net</h3>
+          <h3 className="solid-math__h">2D net</h3>
           <div className="sc-chips">
             <button
               type="button"
@@ -298,25 +308,33 @@ function SolidMath({
             <div id={netPanelId}>
               {id !== "knot" ? (
                 <>
-                  <NetSvg shape={id} unfold={unfold} />
+                  <NetSvg shape={id} dims={dims} spacing={netSpacing} />
                   {unfoldable && (
-                    <label className="sc-slider">
-                      <span className="sc-slider__head">
-                        <span>Unfold</span>
-                        <b>{Math.round(unfold * 100)}%</b>
-                      </span>
-                      <input
-                        type="range"
-                        min={0}
-                        max={1}
-                        step={0.01}
-                        value={unfold}
-                        style={sliderTrackStyle(unfold, 0, 1)}
-                        onChange={(e) => setUnfold(Number(e.target.value))}
-                        aria-label="Unfold amount"
-                        aria-valuetext={`${Math.round(unfold * 100)}%`}
-                      />
-                    </label>
+                    <>
+                      <label className="sc-slider">
+                        <span className="sc-slider__head">
+                          <span>Face spacing</span>
+                          <b>{Math.round(netSpacing * 100)}%</b>
+                        </span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={1}
+                          step={0.01}
+                          value={netSpacing}
+                          style={sliderTrackStyle(netSpacing, 0, 1)}
+                          onChange={(e) =>
+                            setNetSpacing(Number(e.target.value))
+                          }
+                          aria-label="Face spacing"
+                          aria-valuetext={`${Math.round(netSpacing * 100)}%`}
+                        />
+                      </label>
+                      <p className="sc-note">
+                        Joined along fold creases — slide right to separate
+                        faces.
+                      </p>
+                    </>
                   )}
                 </>
               ) : (
