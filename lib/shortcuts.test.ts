@@ -9,6 +9,8 @@ import {
 } from "./shortcuts";
 import { HandLabEngine, SHAPES, type ShapeName } from "./engine";
 import { HandLabFallbackEngine } from "./fallback2d";
+import { KEYBOARD_STEP, ORBIT_STEP, ZOOM_STEP } from "./sceneControl";
+import { VRHandLabEngine } from "./vr-engine";
 
 function makeKeyEvent(
   key: string,
@@ -93,6 +95,43 @@ describe("canFireSingleKeyShortcut", () => {
       canFireSingleKeyShortcut(
         makeKeyEvent("r", { repeat: true, target: canvas }),
         canvas,
+        true,
+      ),
+    ).toBe(false);
+  });
+
+  it("allows key repeat when allowRepeat is true and shortcuts are enabled", () => {
+    canvas.focus();
+    expect(
+      canFireSingleKeyShortcut(
+        makeKeyEvent("w", { repeat: true, target: canvas }),
+        canvas,
+        true,
+        true,
+      ),
+    ).toBe(true);
+    expect(
+      canFireSingleKeyShortcut(
+        makeKeyEvent("w", { repeat: true, target: canvas }),
+        canvas,
+        false,
+        true,
+      ),
+    ).toBe(false);
+    expect(
+      canFireSingleKeyShortcut(
+        makeKeyEvent("w", { repeat: true, ctrlKey: true, target: canvas }),
+        canvas,
+        true,
+        true,
+      ),
+    ).toBe(false);
+    canvas.blur();
+    expect(
+      canFireSingleKeyShortcut(
+        makeKeyEvent("w", { repeat: true, target: document.body }),
+        canvas,
+        true,
         true,
       ),
     ).toBe(false);
@@ -212,6 +251,19 @@ describe("engine keyboard guards", () => {
         calls.push(`line:${on}`);
       },
       placeCurrentShape: () => calls.push("place"),
+      dropLinePointAtCursor: () => calls.push("dropLinePoint"),
+      finishLine: () => calls.push("finishLine"),
+      nudgeSelectedOrCursor: (dx: number, dy: number, dz: number) =>
+        calls.push(`nudge:${dx},${dy},${dz}`),
+      orbitCameraBy: (da: number, dp: number) =>
+        calls.push(`orbit:${da},${dp}`),
+      zoomCameraBy: (d: number) => calls.push(`zoom:${d}`),
+      cycleSelection: (d: number) => calls.push(`cycle:${d}`),
+      resetCameraView: () => calls.push("resetView"),
+      deleteSelected: () => {
+        calls.push("delete");
+        return true;
+      },
       toast: (msg: string) => calls.push(`toast:${msg}`),
       emitMath: () => calls.push("emitMath"),
     };
@@ -227,9 +279,12 @@ describe("engine keyboard guards", () => {
     handleKeyDown.call(fake, makeKeyEvent("l", { target: button }));
     handleKeyDown.call(fake, makeKeyEvent("p", { target: button }));
     handleKeyDown.call(fake, makeKeyEvent("r", { target: button }));
+    handleKeyDown.call(fake, makeKeyEvent("w", { target: button }));
+    handleKeyDown.call(fake, makeKeyEvent("[", { target: button }));
+    handleKeyDown.call(fake, makeKeyEvent("0", { target: button }));
     expect(calls).toEqual([]);
 
-    // Focus on canvas: single-key shortcuts fire
+    // Focus on canvas: single-key shortcuts fire (including held camera keys)
     canvas.focus();
     handleKeyDown.call(fake, makeKeyEvent("2", { target: canvas }));
     handleKeyDown.call(
@@ -239,27 +294,82 @@ describe("engine keyboard guards", () => {
     handleKeyDown.call(fake, makeKeyEvent("l", { target: canvas }));
     handleKeyDown.call(fake, makeKeyEvent("p", { target: canvas }));
     handleKeyDown.call(fake, makeKeyEvent("r", { target: canvas }));
+    handleKeyDown.call(
+      fake,
+      makeKeyEvent("w", { repeat: true, target: canvas }),
+    );
+    handleKeyDown.call(
+      fake,
+      makeKeyEvent("+", { repeat: true, target: canvas }),
+    );
+    handleKeyDown.call(fake, makeKeyEvent("[", { target: canvas }));
+    handleKeyDown.call(fake, makeKeyEvent("]", { target: canvas }));
+    handleKeyDown.call(fake, makeKeyEvent("0", { target: canvas }));
     expect(calls).toEqual([
       `shape:${SHAPES[1]}`,
       `shape:${SHAPES[10]}`,
       "line:true",
       "place",
       "recenter",
+      `orbit:0,${-ORBIT_STEP}`,
+      `zoom:${-ZOOM_STEP}`,
+      "cycle:-1",
+      "cycle:1",
+      "resetView",
     ]);
 
-    // Disable shortcuts: single-key shortcuts stop firing even on focused canvas
+    // Disable shortcuts: all single-key shortcuts stop firing even on focused canvas
     calls.length = 0;
     HandLabEngine.prototype.setShortcutsEnabled.call(fake, false);
-    handleKeyDown.call(fake, makeKeyEvent("1", { target: canvas }));
-    handleKeyDown.call(fake, makeKeyEvent("l", { target: canvas }));
-    handleKeyDown.call(fake, makeKeyEvent("p", { target: canvas }));
-    handleKeyDown.call(fake, makeKeyEvent("r", { target: canvas }));
+    for (const key of [
+      "1",
+      "l",
+      "p",
+      "r",
+      "w",
+      "W",
+      "a",
+      "A",
+      "s",
+      "S",
+      "d",
+      "D",
+      "+",
+      "=",
+      "-",
+      "_",
+      "[",
+      "]",
+      "0",
+    ]) {
+      handleKeyDown.call(fake, makeKeyEvent(key, { target: canvas }));
+    }
+    handleKeyDown.call(
+      fake,
+      makeKeyEvent("w", { repeat: true, target: canvas }),
+    );
     expect(calls).toEqual([]);
 
-    // Non-character keys (Escape) still work when shortcuts are disabled
+    // Non-character keys (Arrows, PageUp/PageDown, Space, Enter, Escape, Delete) still work
+    fake.lineMode = false;
+    handleKeyDown.call(fake, makeKeyEvent("ArrowRight", { target: canvas }));
+    handleKeyDown.call(fake, makeKeyEvent("PageUp", { target: canvas }));
+    handleKeyDown.call(
+      fake,
+      makeKeyEvent(" ", { code: "Space", target: canvas }),
+    );
+    handleKeyDown.call(fake, makeKeyEvent("Delete", { target: canvas }));
+    fake.lineMode = true;
     handleKeyDown.call(fake, makeKeyEvent("Escape", { target: canvas }));
     expect(fake.activeLine).toBeNull();
-    expect(calls).toContain("toast:chain done");
+    expect(calls).toEqual([
+      `nudge:${KEYBOARD_STEP},0,0`,
+      `nudge:0,0,${KEYBOARD_STEP}`,
+      "place",
+      "delete",
+      "toast:chain done",
+      "emitMath",
+    ]);
   });
 
   it("gates single-key shortcuts on HandLabFallbackEngine via canvas focus and setShortcutsEnabled(false)", () => {
@@ -280,6 +390,15 @@ describe("engine keyboard guards", () => {
         calls.push(`line:${on}`);
       },
       placeCurrentShape: () => calls.push("place"),
+      dropLinePointAtCursor: () => calls.push("dropLinePoint"),
+      finishLine: () => calls.push("finishLine"),
+      nudgeSelectedOrCursor: (dx: number, dy: number, dz: number) =>
+        calls.push(`nudge:${dx},${dy},${dz}`),
+      orbitCameraBy: (da: number, dp: number) =>
+        calls.push(`orbit:${da},${dp}`),
+      zoomCameraBy: (d: number) => calls.push(`zoom:${d}`),
+      cycleSelection: (d: number) => calls.push(`cycle:${d}`),
+      resetCameraView: () => calls.push("resetView"),
       setCount: () => calls.push("setCount"),
       deleteSelected: HandLabFallbackEngine.prototype.deleteSelected,
       toast: () => {},
@@ -296,9 +415,12 @@ describe("engine keyboard guards", () => {
     handleKeyDown.call(fake, makeKeyEvent("l", { target: button }));
     handleKeyDown.call(fake, makeKeyEvent("p", { target: button }));
     handleKeyDown.call(fake, makeKeyEvent("r", { target: button }));
+    handleKeyDown.call(fake, makeKeyEvent("w", { target: button }));
+    handleKeyDown.call(fake, makeKeyEvent("[", { target: button }));
+    handleKeyDown.call(fake, makeKeyEvent("0", { target: button }));
     expect(calls).toEqual([]);
 
-    // Focus on canvas: single-key shortcuts fire
+    // Focus on canvas: single-key shortcuts fire (including held camera keys)
     canvas.focus();
     handleKeyDown.call(fake, makeKeyEvent("9", { target: canvas }));
     handleKeyDown.call(
@@ -308,24 +430,70 @@ describe("engine keyboard guards", () => {
     handleKeyDown.call(fake, makeKeyEvent("l", { target: canvas }));
     handleKeyDown.call(fake, makeKeyEvent("p", { target: canvas }));
     handleKeyDown.call(fake, makeKeyEvent("r", { target: canvas }));
+    handleKeyDown.call(
+      fake,
+      makeKeyEvent("s", { repeat: true, target: canvas }),
+    );
+    handleKeyDown.call(
+      fake,
+      makeKeyEvent("-", { repeat: true, target: canvas }),
+    );
+    handleKeyDown.call(fake, makeKeyEvent("[", { target: canvas }));
+    handleKeyDown.call(fake, makeKeyEvent("]", { target: canvas }));
+    handleKeyDown.call(fake, makeKeyEvent("0", { target: canvas }));
     expect(calls).toEqual([
       `shape:${SHAPES[8]}`,
       `shape:${SHAPES[11]}`,
       "line:true",
       "place",
       "recenter",
+      `orbit:0,${ORBIT_STEP}`,
+      `zoom:${ZOOM_STEP}`,
+      "cycle:-1",
+      "cycle:1",
+      "resetView",
     ]);
 
-    // Disable shortcuts: single-key shortcuts stop firing even on focused canvas
+    // Disable shortcuts: all single-key shortcuts stop firing even on focused canvas
     calls.length = 0;
     HandLabFallbackEngine.prototype.setShortcutsEnabled.call(fake, false);
-    handleKeyDown.call(fake, makeKeyEvent("1", { target: canvas }));
-    handleKeyDown.call(fake, makeKeyEvent("l", { target: canvas }));
-    handleKeyDown.call(fake, makeKeyEvent("p", { target: canvas }));
-    handleKeyDown.call(fake, makeKeyEvent("r", { target: canvas }));
+    for (const key of [
+      "1",
+      "l",
+      "p",
+      "r",
+      "w",
+      "W",
+      "a",
+      "A",
+      "s",
+      "S",
+      "d",
+      "D",
+      "+",
+      "=",
+      "-",
+      "_",
+      "[",
+      "]",
+      "0",
+    ]) {
+      handleKeyDown.call(fake, makeKeyEvent(key, { target: canvas }));
+    }
+    handleKeyDown.call(
+      fake,
+      makeKeyEvent("d", { repeat: true, target: canvas }),
+    );
     expect(calls).toEqual([]);
 
-    // Non-character keys (Escape, Delete) still work when shortcuts are disabled
+    // Non-character keys (Arrows, PageDown, Space, Escape, Delete) still work
+    fake.lineMode = false;
+    handleKeyDown.call(fake, makeKeyEvent("ArrowLeft", { target: canvas }));
+    handleKeyDown.call(fake, makeKeyEvent("PageDown", { target: canvas }));
+    handleKeyDown.call(
+      fake,
+      makeKeyEvent(" ", { code: "Space", target: canvas }),
+    );
     handleKeyDown.call(fake, makeKeyEvent("Escape", { target: canvas }));
     expect(fake.activeLine).toBeNull();
     expect(fake.dragging).toBeNull();
@@ -333,6 +501,116 @@ describe("engine keyboard guards", () => {
     handleKeyDown.call(fake, makeKeyEvent("Delete", { target: canvas }));
     expect(fake.objs).toEqual([]);
     expect(fake.selected).toBeNull();
-    expect(calls).toEqual(["setCount"]);
+    expect(calls).toEqual([
+      `nudge:${-KEYBOARD_STEP},0,0`,
+      `nudge:0,0,${-KEYBOARD_STEP}`,
+      "place",
+      "setCount",
+    ]);
+  });
+
+  it("gates single-key shortcuts on VRHandLabEngine via canvas focus and setShortcutsEnabled(false)", () => {
+    const calls: string[] = [];
+    const fake = {
+      opts: { canvas },
+      presenting: false,
+      shortcutsEnabled: true,
+      lineMode: false,
+      nudgeSelectedOrCursor: (dx: number, dy: number, dz: number) =>
+        calls.push(`nudge:${dx},${dy},${dz}`),
+      orbitCameraBy: (da: number, dp: number) =>
+        calls.push(`orbit:${da},${dp}`),
+      zoomCameraBy: (d: number) => calls.push(`zoom:${d}`),
+      cycleSelection: (d: number) => calls.push(`cycle:${d}`),
+      resetCameraView: () => calls.push("resetView"),
+      placeCurrentShape: () => calls.push("place"),
+      dropLinePointAtCursor: () => calls.push("dropLinePoint"),
+      finishLine: () => calls.push("finishLine"),
+      deleteSelected: () => {
+        calls.push("delete");
+        return true;
+      },
+    };
+
+    const handleKeyDown = VRHandLabEngine.prototype["handleKeyDown"] as (
+      this: typeof fake,
+      e: KeyboardEvent,
+    ) => void;
+
+    // Focus on button: single-key shortcuts must not fire
+    button.focus();
+    handleKeyDown.call(fake, makeKeyEvent("w", { target: button }));
+    handleKeyDown.call(fake, makeKeyEvent("[", { target: button }));
+    handleKeyDown.call(fake, makeKeyEvent("0", { target: button }));
+    expect(calls).toEqual([]);
+
+    // Focus on canvas: single-key shortcuts fire (including held camera keys)
+    canvas.focus();
+    handleKeyDown.call(
+      fake,
+      makeKeyEvent("a", { repeat: true, target: canvas }),
+    );
+    handleKeyDown.call(
+      fake,
+      makeKeyEvent("=", { repeat: true, target: canvas }),
+    );
+    handleKeyDown.call(fake, makeKeyEvent("[", { target: canvas }));
+    handleKeyDown.call(fake, makeKeyEvent("]", { target: canvas }));
+    handleKeyDown.call(fake, makeKeyEvent("0", { target: canvas }));
+    expect(calls).toEqual([
+      `orbit:${ORBIT_STEP},0`,
+      `zoom:${-ZOOM_STEP}`,
+      "cycle:-1",
+      "cycle:1",
+      "resetView",
+    ]);
+
+    // Disable shortcuts: single-key shortcuts stop firing even on focused canvas
+    calls.length = 0;
+    VRHandLabEngine.prototype.setShortcutsEnabled.call(fake, false);
+    for (const key of [
+      "w",
+      "W",
+      "a",
+      "A",
+      "s",
+      "S",
+      "d",
+      "D",
+      "+",
+      "=",
+      "-",
+      "_",
+      "[",
+      "]",
+      "0",
+    ]) {
+      handleKeyDown.call(fake, makeKeyEvent(key, { target: canvas }));
+    }
+    handleKeyDown.call(
+      fake,
+      makeKeyEvent("w", { repeat: true, target: canvas }),
+    );
+    expect(calls).toEqual([]);
+
+    // Non-character navigation/action keys remain active when shortcuts are disabled
+    handleKeyDown.call(fake, makeKeyEvent("ArrowUp", { target: canvas }));
+    handleKeyDown.call(fake, makeKeyEvent("PageUp", { target: canvas }));
+    handleKeyDown.call(
+      fake,
+      makeKeyEvent(" ", { code: "Space", target: canvas }),
+    );
+    fake.lineMode = true;
+    handleKeyDown.call(fake, makeKeyEvent("Enter", { target: canvas }));
+    handleKeyDown.call(fake, makeKeyEvent("Escape", { target: canvas }));
+    handleKeyDown.call(fake, makeKeyEvent("Backspace", { target: canvas }));
+    expect(calls).toEqual([
+      `nudge:0,${KEYBOARD_STEP},0`,
+      `nudge:0,0,${KEYBOARD_STEP}`,
+      "place",
+      "finishLine",
+      "finishLine",
+      "delete",
+    ]);
   });
 });
