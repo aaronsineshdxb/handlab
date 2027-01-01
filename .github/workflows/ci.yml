@@ -8,11 +8,12 @@ on:
 permissions:
   contents: read
 
-# Cancel superseded runs on the same ref so a force-push doesn't queue
-# several full builds behind each other.
+# Cancel superseded pull request runs immediately so force-pushes don't queue
+# full builds, while letting main pushes finish to preserve commit statuses and
+# post-job cache writes.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   ci:
