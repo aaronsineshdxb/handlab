@@ -12,8 +12,11 @@ const STARTUP_SECRET_KEY = Symbol.for("handlab.hostSecret");
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX_REQUESTS = 10;
 const RATE_LIMIT_MAX_KEYS = 1000;
+const GLOBAL_FAILED_AUTH_MAX_ATTEMPTS = 30;
 
 const rateLimitHits = new Map<string, number[]>();
+let overflowRateLimitHits: number[] = [];
+let globalFailedAuthHits: number[] = [];
 
 function getOrCreateStartupSecret(): string {
   const g = globalThis as Record<symbol, string | undefined>;
@@ -76,15 +79,57 @@ function isSameOrigin(req: Request): boolean {
   return site === "same-origin";
 }
 
+function normalizeIp(raw: string): string {
+  const trimmed = raw.trim().toLowerCase();
+  const ipv4Mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(trimmed);
+  if (ipv4Mapped?.[1]) return ipv4Mapped[1];
+  return trimmed;
+}
+
+function getTrustedProxyHops(): number {
+  const raw = process.env.HANDLAB_TRUST_PROXY_HOPS?.trim();
+  if (!raw || !/^\d+$/.test(raw)) return 0;
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isSafeInteger(parsed) || parsed < 0) return 0;
+  return parsed;
+}
+
 function getClientIp(req: Request): string {
+  const hops = getTrustedProxyHops();
+  if (hops === 0) return "local";
+
   const forwarded = req.headers.get("x-forwarded-for");
   if (forwarded) {
-    const first = forwarded.split(",")[0]?.trim();
-    if (first) return first;
+    const entries = forwarded
+      .split(",")
+      .map((part) => part.trim())
+      .filter((part) => part.length > 0);
+    if (entries.length > 0) {
+      const index = Math.max(0, entries.length - hops);
+      return normalizeIp(entries[index]!);
+    }
   }
-  const realIp = req.headers.get("x-real-ip")?.trim();
-  if (realIp) return realIp;
   return "local";
+}
+
+function checkBucket(
+  timestamps: number[],
+  maxRequests: number,
+  now: number,
+):
+  | { allowed: true; recent: number[] }
+  | { allowed: false; recent: number[]; retryAfterSec: number } {
+  const cutoff = now - RATE_LIMIT_WINDOW_MS;
+  const recent = timestamps.filter((t) => t > cutoff);
+  if (recent.length >= maxRequests) {
+    const oldest = recent[0] ?? now;
+    const retryAfterSec = Math.max(
+      1,
+      Math.ceil((oldest + RATE_LIMIT_WINDOW_MS - now) / 1000),
+    );
+    return { allowed: false, recent, retryAfterSec };
+  }
+  return { allowed: true, recent };
 }
 
 function checkRateLimit(
@@ -99,27 +144,58 @@ function checkRateLimit(
       if (recent.length === 0) rateLimitHits.delete(key);
       else rateLimitHits.set(key, recent);
     }
-    // If still full after pruning expired entries, evict oldest key.
+    // If still full after pruning expired entries, do not evict actively
+    // throttled keys; route overflow traffic through a shared bucket.
     if (rateLimitHits.size >= RATE_LIMIT_MAX_KEYS) {
-      const oldestKey = rateLimitHits.keys().next().value;
-      if (oldestKey !== undefined) rateLimitHits.delete(oldestKey);
+      const overflow = checkBucket(
+        overflowRateLimitHits,
+        RATE_LIMIT_MAX_REQUESTS,
+        now,
+      );
+      if (!overflow.allowed) {
+        overflowRateLimitHits = overflow.recent;
+        return { allowed: false, retryAfterSec: overflow.retryAfterSec };
+      }
+      overflow.recent.push(now);
+      overflowRateLimitHits = overflow.recent;
+      return { allowed: true };
     }
   }
 
-  const recent = (rateLimitHits.get(ip) ?? []).filter((t) => t > cutoff);
-  if (recent.length >= RATE_LIMIT_MAX_REQUESTS) {
-    const oldest = recent[0] ?? now;
-    const retryAfterSec = Math.max(
-      1,
-      Math.ceil((oldest + RATE_LIMIT_WINDOW_MS - now) / 1000),
-    );
-    rateLimitHits.set(ip, recent);
-    return { allowed: false, retryAfterSec };
+  const bucket = checkBucket(
+    rateLimitHits.get(ip) ?? [],
+    RATE_LIMIT_MAX_REQUESTS,
+    now,
+  );
+  if (!bucket.allowed) {
+    rateLimitHits.set(ip, bucket.recent);
+    return { allowed: false, retryAfterSec: bucket.retryAfterSec };
   }
 
-  recent.push(now);
-  rateLimitHits.set(ip, recent);
+  bucket.recent.push(now);
+  rateLimitHits.set(ip, bucket.recent);
   return { allowed: true };
+}
+
+function checkGlobalFailedAuthLimit(
+  now: number = Date.now(),
+): { allowed: true } | { allowed: false; retryAfterSec: number } {
+  const bucket = checkBucket(
+    globalFailedAuthHits,
+    GLOBAL_FAILED_AUTH_MAX_ATTEMPTS,
+    now,
+  );
+  globalFailedAuthHits = bucket.recent;
+  if (!bucket.allowed) {
+    return { allowed: false, retryAfterSec: bucket.retryAfterSec };
+  }
+  return { allowed: true };
+}
+
+function recordGlobalFailedAuth(now: number = Date.now()): void {
+  const cutoff = now - RATE_LIMIT_WINDOW_MS;
+  globalFailedAuthHits = globalFailedAuthHits.filter((t) => t > cutoff);
+  globalFailedAuthHits.push(now);
 }
 
 /** Teacher hosts a class: POST { lesson } → { code, token }. Requires a
@@ -145,8 +221,20 @@ export async function POST(req: Request): Promise<NextResponse> {
     );
   }
 
+  const globalRate = checkGlobalFailedAuthLimit();
+  if (!globalRate.allowed) {
+    return NextResponse.json(
+      { error: "too many failed host passcode attempts — try again shortly" },
+      {
+        status: 429,
+        headers: { "retry-after": String(globalRate.retryAfterSec) },
+      },
+    );
+  }
+
   const providedSecret = req.headers.get("x-host-secret")?.trim() ?? "";
   if (!providedSecret) {
+    recordGlobalFailedAuth();
     return NextResponse.json(
       {
         error:
@@ -156,6 +244,7 @@ export async function POST(req: Request): Promise<NextResponse> {
     );
   }
   if (!secretMatches(providedSecret, getHostSecret())) {
+    recordGlobalFailedAuth();
     return NextResponse.json(
       {
         error:

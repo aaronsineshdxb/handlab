@@ -14,12 +14,14 @@ const unreachable = (): never => {
 
 const originalEnv = process.env.HANDLAB_CLASSROOM_DIR;
 const originalHostSecret = process.env.HANDLAB_HOST_SECRET;
+const originalTrustProxyHops = process.env.HANDLAB_TRUST_PROXY_HOPS;
 
 beforeEach(() => {
   process.env.HANDLAB_CLASSROOM_DIR = mkdtempSync(
     join(tmpdir(), "handlab-harden-"),
   );
   process.env.HANDLAB_HOST_SECRET = "test-teacher-secret";
+  delete process.env.HANDLAB_TRUST_PROXY_HOPS;
 });
 
 afterEach(() => {
@@ -27,6 +29,9 @@ afterEach(() => {
   else process.env.HANDLAB_CLASSROOM_DIR = originalEnv;
   if (originalHostSecret === undefined) delete process.env.HANDLAB_HOST_SECRET;
   else process.env.HANDLAB_HOST_SECRET = originalHostSecret;
+  if (originalTrustProxyHops === undefined)
+    delete process.env.HANDLAB_TRUST_PROXY_HOPS;
+  else process.env.HANDLAB_TRUST_PROXY_HOPS = originalTrustProxyHops;
 });
 
 describe("progress uploads are stored bounded", () => {
@@ -250,6 +255,9 @@ describe("POST /api/class/host hardening", () => {
   });
 
   it("rate-limits repeated host requests from the same client IP", async () => {
+    vi.resetModules();
+    const { POST: freshHostPost } =
+      await import("../../app/api/class/host/route");
     const ip = "203.0.113.77";
     for (let i = 0; i < 10; i++) {
       const req = new Request(hostUrl, {
@@ -263,7 +271,7 @@ describe("POST /api/class/host hardening", () => {
         },
         body: '{"lesson":null}',
       });
-      expect((await hostPost(req)).status).toBe(401);
+      expect((await freshHostPost(req)).status).toBe(401);
     }
 
     const throttled = new Request(hostUrl, {
@@ -277,9 +285,331 @@ describe("POST /api/class/host hardening", () => {
       },
       body: '{"lesson":null}',
     });
-    const res = await hostPost(throttled);
+    const res = await freshHostPost(throttled);
     expect(res.status).toBe(429);
     expect(Number(res.headers.get("retry-after"))).toBeGreaterThanOrEqual(1);
+    expect(sessionFileCount()).toBe(0);
+  });
+
+  it("ignores rotating x-forwarded-for headers by default (HANDLAB_TRUST_PROXY_HOPS=0)", async () => {
+    vi.resetModules();
+    const { POST: freshHostPost } =
+      await import("../../app/api/class/host/route");
+
+    for (let i = 0; i < 10; i++) {
+      const req = new Request(hostUrl, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          host: "127.0.0.1:3000",
+          origin: "http://127.0.0.1:3000",
+          "x-host-secret": "wrong",
+        },
+        body: '{"lesson":null}',
+      });
+      expect((await freshHostPost(req)).status).toBe(401);
+    }
+
+    for (let i = 1; i <= 12; i++) {
+      const req = new Request(hostUrl, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          host: "127.0.0.1:3000",
+          origin: "http://127.0.0.1:3000",
+          "x-forwarded-for": `198.51.100.${i}`,
+          "x-host-secret": "wrong",
+        },
+        body: '{"lesson":null}',
+      });
+      const res = await freshHostPost(req);
+      expect(res.status).toBe(429);
+      expect(Number(res.headers.get("retry-after"))).toBeGreaterThanOrEqual(1);
+    }
+    expect(sessionFileCount()).toBe(0);
+  });
+
+  it("ignores rotating leftmost x-forwarded-for entries and normalizes IPv4-mapped IPv6 behind a trusted proxy", async () => {
+    vi.resetModules();
+    const { POST: freshHostPost } =
+      await import("../../app/api/class/host/route");
+    process.env.HANDLAB_TRUST_PROXY_HOPS = "1";
+
+    for (let i = 0; i < 10; i++) {
+      const req = new Request(hostUrl, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          host: "127.0.0.1:3000",
+          origin: "http://127.0.0.1:3000",
+          "x-forwarded-for": `198.51.100.${i + 1}, ::ffff:203.0.113.88`,
+          "x-host-secret": "wrong",
+        },
+        body: '{"lesson":null}',
+      });
+      expect((await freshHostPost(req)).status).toBe(401);
+    }
+
+    for (let i = 1; i <= 12; i++) {
+      const rightmost = i % 2 === 0 ? "203.0.113.88" : "::ffff:203.0.113.88";
+      const req = new Request(hostUrl, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          host: "127.0.0.1:3000",
+          origin: "http://127.0.0.1:3000",
+          "x-forwarded-for": `198.51.100.${100 + i}, ${rightmost}`,
+          "x-host-secret": "wrong",
+        },
+        body: '{"lesson":null}',
+      });
+      const res = await freshHostPost(req);
+      expect(res.status).toBe(429);
+      expect(Number(res.headers.get("retry-after"))).toBeGreaterThanOrEqual(1);
+    }
+    expect(sessionFileCount()).toBe(0);
+  });
+
+  it("ignores x-real-ip and falls back to local when x-forwarded-for is absent", async () => {
+    vi.resetModules();
+    const { POST: freshHostPost } =
+      await import("../../app/api/class/host/route");
+    process.env.HANDLAB_TRUST_PROXY_HOPS = "1";
+
+    for (let i = 0; i < 10; i++) {
+      const req = new Request(hostUrl, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          host: "127.0.0.1:3000",
+          origin: "http://127.0.0.1:3000",
+          "x-real-ip": `198.51.100.${i + 1}`,
+          "x-host-secret": "wrong",
+        },
+        body: '{"lesson":null}',
+      });
+      expect((await freshHostPost(req)).status).toBe(401);
+    }
+
+    const throttled = new Request(hostUrl, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        host: "127.0.0.1:3000",
+        origin: "http://127.0.0.1:3000",
+        "x-real-ip": "198.51.100.250",
+        "x-host-secret": "test-teacher-secret",
+      },
+      body: '{"lesson":null}',
+    });
+    const res = await freshHostPost(throttled);
+    expect(res.status).toBe(429);
+    expect(Number(res.headers.get("retry-after"))).toBeGreaterThanOrEqual(1);
+  });
+
+  it("peels off HANDLAB_TRUST_PROXY_HOPS from the right and clamps invalid values to 0", async () => {
+    vi.resetModules();
+    const { POST: freshHostPost } =
+      await import("../../app/api/class/host/route");
+
+    process.env.HANDLAB_TRUST_PROXY_HOPS = "2";
+    for (let i = 0; i < 10; i++) {
+      const req = new Request(hostUrl, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          host: "127.0.0.1:3000",
+          origin: "http://127.0.0.1:3000",
+          "x-forwarded-for": `198.51.100.${i + 1}, 203.0.113.99, 10.0.0.5`,
+          "x-host-secret": "wrong",
+        },
+        body: '{"lesson":null}',
+      });
+      expect((await freshHostPost(req)).status).toBe(401);
+    }
+
+    // Same client behind 2 trusted proxies is throttled.
+    const sameClient = new Request(hostUrl, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        host: "127.0.0.1:3000",
+        origin: "http://127.0.0.1:3000",
+        "x-forwarded-for": "198.51.100.200, 203.0.113.99, 10.0.0.5",
+        "x-host-secret": "test-teacher-secret",
+      },
+      body: '{"lesson":null}',
+    });
+    expect((await freshHostPost(sameClient)).status).toBe(429);
+
+    // Different client behind the same trusted proxies is allowed.
+    const otherClient = new Request(hostUrl, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        host: "127.0.0.1:3000",
+        origin: "http://127.0.0.1:3000",
+        "x-forwarded-for": "203.0.113.100, 10.0.0.5",
+        "x-host-secret": "test-teacher-secret",
+      },
+      body: '{"lesson":null}',
+    });
+    expect((await freshHostPost(otherClient)).status).toBe(201);
+
+    // Negative or non-numeric HANDLAB_TRUST_PROXY_HOPS clamps to 0 (ignores XFF).
+    process.env.HANDLAB_TRUST_PROXY_HOPS = "-2";
+    for (let i = 0; i < 10; i++) {
+      const req = new Request(hostUrl, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          host: "127.0.0.1:3000",
+          origin: "http://127.0.0.1:3000",
+          "x-forwarded-for": `203.0.113.${110 + i}`,
+          "x-host-secret": "wrong",
+        },
+        body: '{"lesson":null}',
+      });
+      expect((await freshHostPost(req)).status).toBe(401);
+    }
+
+    process.env.HANDLAB_TRUST_PROXY_HOPS = "invalid";
+    const clamped = new Request(hostUrl, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        host: "127.0.0.1:3000",
+        origin: "http://127.0.0.1:3000",
+        "x-forwarded-for": "203.0.113.222",
+        "x-host-secret": "test-teacher-secret",
+      },
+      body: '{"lesson":null}',
+    });
+    expect((await freshHostPost(clamped)).status).toBe(429);
+  });
+
+  it("caps failed passcode attempts globally across rotating client IPs", async () => {
+    vi.resetModules();
+    const { POST: freshHostPost } =
+      await import("../../app/api/class/host/route");
+    process.env.HANDLAB_TRUST_PROXY_HOPS = "1";
+
+    for (let i = 1; i <= 30; i++) {
+      const req = new Request(hostUrl, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          host: "127.0.0.1:3000",
+          origin: "http://127.0.0.1:3000",
+          "x-forwarded-for": `198.51.100.${i}`,
+          "x-host-secret": "wrong",
+        },
+        body: '{"lesson":null}',
+      });
+      expect((await freshHostPost(req)).status).toBe(401);
+    }
+
+    const blocked = new Request(hostUrl, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        host: "127.0.0.1:3000",
+        origin: "http://127.0.0.1:3000",
+        "x-forwarded-for": "198.51.100.254",
+        "x-host-secret": "test-teacher-secret",
+      },
+      body: '{"lesson":null}',
+    });
+    const res = await freshHostPost(blocked);
+    expect(res.status).toBe(429);
+    expect(Number(res.headers.get("retry-after"))).toBeGreaterThanOrEqual(1);
+    expect(sessionFileCount()).toBe(0);
+  });
+
+  it("uses a shared overflow bucket instead of evicting actively throttled keys at max capacity", async () => {
+    vi.resetModules();
+    const { POST: freshHostPost } =
+      await import("../../app/api/class/host/route");
+    process.env.HANDLAB_TRUST_PROXY_HOPS = "1";
+
+    // Fill the per-IP bucket for targetIp (valid secret + invalid JSON -> 400
+    // so neither global failed-auth nor filesystem is affected).
+    const targetIp = "203.0.113.200";
+    for (let i = 0; i < 10; i++) {
+      const req = new Request(hostUrl, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          host: "127.0.0.1:3000",
+          origin: "http://127.0.0.1:3000",
+          "x-forwarded-for": targetIp,
+          "x-host-secret": "test-teacher-secret",
+        },
+        body: "{",
+      });
+      expect((await freshHostPost(req)).status).toBe(400);
+    }
+
+    // Fill the remaining 999 slots in rateLimitHits.
+    for (let i = 0; i < 999; i++) {
+      const a = Math.floor(i / 250);
+      const b = i % 250;
+      const req = new Request(hostUrl, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          host: "127.0.0.1:3000",
+          origin: "http://127.0.0.1:3000",
+          "x-forwarded-for": `10.1.${a}.${b}`,
+          "x-host-secret": "test-teacher-secret",
+        },
+        body: "{",
+      });
+      expect((await freshHostPost(req)).status).toBe(400);
+    }
+
+    // Overflow requests from unseen IPs share the overflow bucket (max 10).
+    for (let i = 0; i < 10; i++) {
+      const req = new Request(hostUrl, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          host: "127.0.0.1:3000",
+          origin: "http://127.0.0.1:3000",
+          "x-forwarded-for": `10.2.0.${i}`,
+          "x-host-secret": "test-teacher-secret",
+        },
+        body: "{",
+      });
+      expect((await freshHostPost(req)).status).toBe(400);
+    }
+
+    const overflowBlocked = new Request(hostUrl, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        host: "127.0.0.1:3000",
+        origin: "http://127.0.0.1:3000",
+        "x-forwarded-for": "10.2.0.99",
+        "x-host-secret": "test-teacher-secret",
+      },
+      body: "{",
+    });
+    expect((await freshHostPost(overflowBlocked)).status).toBe(429);
+
+    // The originally throttled IP must still be throttled (never evicted).
+    const stillThrottled = new Request(hostUrl, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        host: "127.0.0.1:3000",
+        origin: "http://127.0.0.1:3000",
+        "x-forwarded-for": targetIp,
+        "x-host-secret": "test-teacher-secret",
+      },
+      body: '{"lesson":null}',
+    });
+    expect((await freshHostPost(stillThrottled)).status).toBe(429);
     expect(sessionFileCount()).toBe(0);
   });
 

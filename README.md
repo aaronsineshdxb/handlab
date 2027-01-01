@@ -121,8 +121,15 @@ Hosting requires a teacher host secret: set `HANDLAB_HOST_SECRET` on the server
 (required for multi-worker deployments so every worker shares the same secret) or
 copy the per-process startup secret printed in the server log when it is unset.
 The teacher desk sends it in the `x-host-secret` header, and the host endpoint is
-also same-origin only (`Sec-Fetch-Site` / `Origin` check) and rate-limited per
-client IP, so a page the teacher visits cannot create classes behind their back.
+also same-origin only (`Sec-Fetch-Site` / `Origin` check), rate-limited per
+client IP, and capped globally on failed passcode attempts, so a page the
+teacher visits cannot create classes behind their back. By default
+(`HANDLAB_TRUST_PROXY_HOPS=0`), forwarded IP headers (`x-forwarded-for` and
+`x-real-ip`) are ignored so clients connecting directly to `next start` cannot
+spoof them; when running behind `N` trusted reverse proxies that append the
+client IP to `x-forwarded-for`, set `HANDLAB_TRUST_PROXY_HOPS=N` to select the
+client IP `N` hops from the right (ignoring `x-real-ip` and any untrusted
+leftmost entries).
 The host token travels in the `x-host-token` header rather than the query string,
 so it never lands in server access logs, browser history or the `Referer` header.
 
