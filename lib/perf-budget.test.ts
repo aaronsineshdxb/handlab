@@ -76,6 +76,60 @@ if (hasBuild) {
         `three.js found in eager chunks: ${heavy.join(", ")}`,
       ).toHaveLength(0);
     });
+
+    it("keeps NetSvg, SceneController, LessonPanel, ClassCard, and sanitizeLesson out of ShowcaseLab initial chunks", () => {
+      const loadablePath = join(
+        process.cwd(),
+        ".next/react-loadable-manifest.json",
+      );
+      expect(
+        existsSync(loadablePath),
+        "react-loadable-manifest.json missing from .next build",
+      ).toBe(true);
+
+      const loadable = JSON.parse(readFileSync(loadablePath, "utf8")) as Record<
+        string,
+        { files?: string[] }
+      >;
+      const showcaseEntry = Object.entries(loadable).find(
+        ([key]) => key.includes("LabEntry") && key.includes("ShowcaseLab"),
+      );
+      expect(
+        showcaseEntry,
+        "ShowcaseLab dynamic chunk group missing from react-loadable-manifest.json",
+      ).toBeDefined();
+
+      const jsFiles = (showcaseEntry![1].files ?? []).filter((f) =>
+        f.endsWith(".js"),
+      );
+      expect(jsFiles.length).toBeGreaterThan(0);
+
+      const forbiddenMarkers: Array<{ name: string; marker: string }> = [
+        { name: "NetSvg", marker: "net-svg__accent" },
+        { name: "SceneController", marker: "scene-ctrl__section" },
+        { name: "LessonPanel", marker: "lesson-panel__blocked" },
+        {
+          name: "ClassCard",
+          marker: "class ended — ask your teacher for a new code",
+        },
+        { name: "sanitizeLesson", marker: "sanitizeLesson" },
+      ];
+
+      const violations: string[] = [];
+      for (const file of jsFiles) {
+        const src = readFileSync(join(process.cwd(), ".next", file), "utf8");
+        for (const { name, marker } of forbiddenMarkers) {
+          if (src.includes(marker)) {
+            violations.push(`${name} (${file})`);
+          }
+        }
+      }
+
+      expect(
+        violations,
+        `Lazy-only modules found in ShowcaseLab initial chunks: ${violations.join(", ")}`,
+      ).toHaveLength(0);
+    });
   });
 } else {
   describe.skip("bundle budget (requires a production build)", () => {

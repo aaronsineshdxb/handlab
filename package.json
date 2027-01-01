@@ -25,7 +25,7 @@
       "prettier --write",
       "eslint --no-warn-ignored --max-warnings=0"
     ],
-    "*.{json,css,md}": [
+    "*.{json,css,md,yml,yaml}": [
       "prettier --write"
     ]
   },
@@ -53,9 +53,9 @@
     "husky": "^9.1.7",
     "jsdom": "31.3.0",
     "lint-staged": "^17.7.1",
-    "playwright": "^1.65.1",
+    "playwright": "^1.66.1",
     "prettier": "^3.10.3",
     "typescript": "^5.9.3",
-    "vitest": "^5.0.1"
+    "vitest": "^5.1.2"
   }
 }

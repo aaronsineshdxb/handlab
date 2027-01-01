@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { CheckIcon, CloseXIcon } from "./icons";
 import { useStatusAnnouncer } from "./LiveAnnouncer";
+import StepFeedback from "./StepFeedback";
 
 export interface QuizCardProps {
   question: string;
@@ -103,15 +104,8 @@ export default function QuizCard({
           );
         })}
       </div>
-      {correct && (
-        <div className="quiz-card__feedback--good">Correct! Great job.</div>
-      )}
-      {!correct && selected !== null && (
-        <div className="quiz-card__feedback--bad">
-          Not quite. Try again.
-          {hint && <div className="quiz-card__hint">Hint: {hint}</div>}
-        </div>
-      )}
+      {correct && <StepFeedback status="correct" />}
+      {!correct && selected !== null && <StepFeedback status="wrong" />}
     </section>
   );
 }

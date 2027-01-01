@@ -125,6 +125,9 @@ describe("LessonPanel hint ladder accounting", () => {
     click(button(dom, "3")); // wrong
     expect(onHintUsed).toHaveBeenCalledTimes(1);
     expect(dom.textContent).toContain("Hint: Endpoints snap when close.");
+    expect(
+      dom.textContent?.match(/Hint: Endpoints snap when close\./g),
+    ).toHaveLength(1);
     click(button(dom, "3"));
     click(button(dom, "3"));
     expect(onHintUsed).toHaveBeenCalledTimes(1);
@@ -290,7 +293,7 @@ describe("LessonPanel LiveAnnouncer integration", () => {
     expect(numericCard.querySelector('[role="alert"]')).toBeNull();
     act(() => vi.advanceTimersByTime(40));
     expect(assertive.textContent).toBe(
-      `Not quite — try again. Hint: ${estimateLesson.steps[0]!.hint}`,
+      `Not quite. Try again. Hint: ${estimateLesson.steps[0]!.hint}`,
     );
   });
 });
