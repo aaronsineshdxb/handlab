@@ -118,6 +118,15 @@
   color: var(--color-bad);
 }
 
+.teacher-banner {
+  max-width: 100%;
+  width: 100%;
+}
+
+.teacher-table__status {
+  color: var(--color-muted);
+}
+
 .teacher-join {
   display: flex;
   flex-wrap: wrap;
