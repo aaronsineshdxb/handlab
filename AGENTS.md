@@ -72,7 +72,7 @@ After modifying `rust/sw3d`, regenerate `public/wasm/handlab_sw3d.wasm` and comm
 npm run build:wasm
 ```
 
-> Note: CI compares the raw `cargo build --target wasm32-unknown-unknown --release` output against `public/wasm/handlab_sw3d.wasm` without running `wasm-opt`. If `binaryen` (`wasm-opt`) is installed locally, `scripts/build-wasm.sh` will optimize the binary and its bytes will differ from CI's raw build — copy `rust/sw3d/target/wasm32-unknown-unknown/release/handlab_sw3d.wasm` directly or run without `wasm-opt` on `PATH` so CI parity passes.
+`npm run build:wasm` runs `cargo test --locked` and `cargo build --locked --target wasm32-unknown-unknown --release` and copies the raw Cargo release binary directly to `public/wasm/handlab_sw3d.wasm`, so its output always matches the `rust-wasm` CI parity check (even when `binaryen` / `wasm-opt` is installed locally).
 
 ### 3. Playwright E2E Smoke Suite (`e2e` job)
 

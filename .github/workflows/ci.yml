@@ -112,8 +112,8 @@ jobs:
         working-directory: rust/sw3d
         run: cargo build --locked --target wasm32-unknown-unknown --release
 
-      # Compare raw cargo release output without wasm-opt so parity matches
-      # scripts/build-wasm.sh when binaryen is not installed.
+      # Compare raw cargo release output so parity matches the default
+      # scripts/build-wasm.sh output.
       - name: Verify committed WASM binary parity
         run: |
           BUILT="rust/sw3d/target/wasm32-unknown-unknown/release/handlab_sw3d.wasm"
@@ -126,7 +126,7 @@ jobs:
             else
               echo "Committed SHA-256: missing"
             fi
-            echo "Run 'npm run build:wasm' locally (without wasm-opt) and commit the updated $COMMITTED."
+            echo "Run 'npm run build:wasm' locally and commit the updated $COMMITTED."
             exit 1
           fi
 
