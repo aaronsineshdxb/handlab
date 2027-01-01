@@ -21,12 +21,12 @@ Run the CI verification suite in order before opening or updating a pull request
 npm ci
 npm run audit
 npm run lint
-npm run typecheck
 NODE_ENV=production npm run build
+npm run typecheck
 npm test
 ```
 
-> **Note:** Always run `npm run build` before `npm test`. `lib/perf-budget.test.ts` checks `.next/app-build-manifest.json` and only asserts bundle budgets when a production build exists.
+> **Note:** Always run `npm run build` before `npm run typecheck` and `npm test`. Building first generates Next.js route types in `.next/types` for `npm run typecheck` and `.next/app-build-manifest.json` so `lib/perf-budget.test.ts` asserts bundle budgets when `npm test` runs.
 
 Additional local checks:
 
