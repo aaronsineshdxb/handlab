@@ -146,10 +146,14 @@ export default function TeacherPage() {
   const hostBtnRef = useRef<HTMLButtonElement>(null);
   const liveSectionRef = useRef<HTMLElement>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
+  const confirmCloseBtnRef = useRef<HTMLButtonElement>(null);
   const unbindBtnRef = useRef<HTMLButtonElement>(null);
   const requestFocus = useFocusTransition();
   const [copied, setCopied] = useState(false);
   const [ended, setEnded] = useState(false);
+  const [pendingAction, setPendingAction] = useState<"close" | "unbind" | null>(
+    null,
+  );
   const { announce } = useStatusAnnouncer();
   const prevAssignedRef = useRef<string | null>(null);
   const prevEndedRef = useRef(false);
@@ -180,6 +184,7 @@ export default function TeacherPage() {
     setState(null);
     setEnded(false);
     setPollStopped(false);
+    setPendingAction(null);
     setBannerError(null);
     setHostError(null);
   }, [importedLesson, requestFocus]);
@@ -264,7 +269,10 @@ export default function TeacherPage() {
         }
         if (res.state.closed) {
           shouldScheduleNext = false;
-          if (document.activeElement === closeBtnRef.current) {
+          if (
+            document.activeElement === closeBtnRef.current ||
+            document.activeElement === confirmCloseBtnRef.current
+          ) {
             requestFocus(unbindBtnRef);
           }
           setEnded(true);
@@ -383,21 +391,23 @@ export default function TeacherPage() {
 
   const close = useCallback(async (): Promise<void> => {
     if (!hosting) return;
-    const returnFocusToClose = document.activeElement === closeBtnRef.current;
+    const returnFocusToConfirm =
+      document.activeElement === confirmCloseBtnRef.current;
     setBusyAction("close");
     try {
       const { closeClass } = await import("../../lib/classroom/client");
       await closeClass(hosting.code, hosting.token);
       requestFocus(unbindBtnRef);
       setEnded(true);
+      setPendingAction(null);
     } catch (err) {
       applyClassroomError(err);
       if (
-        returnFocusToClose &&
+        returnFocusToConfirm &&
         (document.activeElement === document.body ||
-          document.activeElement === closeBtnRef.current)
+          document.activeElement === confirmCloseBtnRef.current)
       ) {
-        requestFocus(closeBtnRef);
+        requestFocus(confirmCloseBtnRef);
       }
     } finally {
       setBusyAction(null);
@@ -490,6 +500,10 @@ export default function TeacherPage() {
     }
     prevEndedRef.current = ended;
   }, [announce, ended]);
+
+  const live = !ended && !pollStopped;
+  const togglePending = (action: "close" | "unbind"): void =>
+    setPendingAction((cur) => (cur === action ? null : action));
 
   const errorBanner = bannerError ? (
     <StatusBanner
@@ -772,21 +786,90 @@ export default function TeacherPage() {
             >
               Export CSV
             </Button>
-            {!ended && !pollStopped && (
-              <Button
-                ref={closeBtnRef}
-                variant="secondary"
-                disabled={busy}
-                aria-busy={busyAction === "close"}
-                onClick={() => void close()}
+            <div className="teacher-actions__danger">
+              {live && (
+                <button
+                  ref={closeBtnRef}
+                  type="button"
+                  className="btn danger"
+                  disabled={busy}
+                  aria-expanded={pendingAction === "close"}
+                  onClick={() => togglePending("close")}
+                >
+                  Close class
+                </button>
+              )}
+              <button
+                ref={unbindBtnRef}
+                type="button"
+                className={live ? "btn danger" : "btn ghost"}
+                disabled={live && busy}
+                aria-expanded={live ? pendingAction === "unbind" : undefined}
+                onClick={live ? () => togglePending("unbind") : resetDesk}
               >
-                {busyAction === "close" ? "Closing class…" : "Close class"}
-              </Button>
-            )}
-            <Button ref={unbindBtnRef} variant="secondary" onClick={resetDesk}>
-              {ended || pollStopped ? "Start a new class" : "Unbind this desk"}
-            </Button>
+                {live ? "Unbind this desk" : "Start a new class"}
+              </button>
+            </div>
           </div>
+          {live && pendingAction && (
+            <div
+              className="teacher-confirm"
+              role="region"
+              aria-label={
+                pendingAction === "close"
+                  ? "Confirm close class"
+                  : "Confirm unbind desk"
+              }
+            >
+              {pendingAction === "close" ? (
+                <p className="teacher-confirm__text">
+                  <b>Close this live class?</b> Students will no longer be able
+                  to join or submit progress. You can still export the CSV
+                  afterward.
+                </p>
+              ) : (
+                <p className="teacher-confirm__text">
+                  <b>Unbind this desk from the live class?</b> Unbinding removes
+                  the local host token from this browser and cannot be
+                  recovered, which strands the live session unless you close the
+                  class first.
+                </p>
+              )}
+              <div className="teacher-confirm__actions">
+                {pendingAction === "close" ? (
+                  <button
+                    ref={confirmCloseBtnRef}
+                    type="button"
+                    className="btn danger-solid"
+                    disabled={busy}
+                    aria-busy={busyAction === "close"}
+                    onClick={() => void close()}
+                  >
+                    {busyAction === "close"
+                      ? "Closing class…"
+                      : "Confirm close"}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn danger-solid"
+                    disabled={busy}
+                    onClick={resetDesk}
+                  >
+                    Confirm unbind
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn ghost"
+                  disabled={busy}
+                  onClick={() => setPendingAction(null)}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
           {errorBanner}
         </section>
       )}

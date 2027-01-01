@@ -331,13 +331,20 @@ describe("TeacherPage lifecycle focus transitions", () => {
     expect(liveSection?.tabIndex).toBe(-1);
     expect(document.activeElement).toBe(liveSection);
 
-    // 3. Close class -> focus moves to Start a new class button
+    // 3. Close class -> confirm close -> focus moves to Start a new class button
     const closeBtn = findButton(dom, "Close class");
     closeBtn.focus();
     expect(document.activeElement).toBe(closeBtn);
 
-    await act(async () => {
+    act(() => {
       closeBtn.click();
+    });
+
+    const confirmCloseBtn = findButton(dom, "Confirm close");
+    confirmCloseBtn.focus();
+
+    await act(async () => {
+      confirmCloseBtn.click();
       await flushMicrotasks();
     });
 
@@ -384,6 +391,11 @@ describe("TeacherPage lifecycle focus transitions", () => {
     unbindBtn.focus();
     act(() => {
       unbindBtn.click();
+    });
+    const confirmUnbindBtn = findButton(dom, "Confirm unbind");
+    confirmUnbindBtn.focus();
+    act(() => {
+      confirmUnbindBtn.click();
     });
 
     const selectAfter = dom.querySelector<HTMLSelectElement>(
@@ -505,15 +517,22 @@ describe("TeacherPage lifecycle focus transitions", () => {
     const closeBtn = findButton(dom, "Close class");
     closeBtn.focus();
 
-    await act(async () => {
+    act(() => {
       closeBtn.click();
+    });
+
+    const confirmCloseBtn = findButton(dom, "Confirm close");
+    confirmCloseBtn.focus();
+
+    await act(async () => {
+      confirmCloseBtn.click();
       await flushMicrotasks();
     });
 
     expect(dom.querySelector('[role="alert"]')?.textContent).toContain(
       "Couldn't reach the classroom server.",
     );
-    expect(document.activeElement).toBe(closeBtn);
+    expect(document.activeElement).toBe(confirmCloseBtn);
   });
 });
 

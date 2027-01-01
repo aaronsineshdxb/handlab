@@ -420,6 +420,8 @@ describe("HandLabVR lazy scene summaries and SceneController memoization", () =>
       count: 500,
       hint: "",
       sceneVersion: 1,
+      canUndo: false,
+      canRedo: false,
     };
 
     const emitState = async (patch: Partial<VrUiState>) => {

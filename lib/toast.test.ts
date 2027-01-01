@@ -107,4 +107,43 @@ describe("toast helper", () => {
     vi.advanceTimersByTime(5000);
     expect(el.style.opacity).toBe("1");
   });
+
+  it("renders an inline action button when action is provided and cleans up after fade-out", () => {
+    const el = document.createElement("div");
+    const onUndo = vi.fn();
+
+    showToast(el, "Scene cleared · 2 solids removed", 5000, {
+      label: "Undo",
+      onAction: onUndo,
+    });
+
+    expect(el.classList.contains("toast--action")).toBe(true);
+    expect(el.querySelector(".toast__msg")?.textContent).toBe(
+      "Scene cleared · 2 solids removed",
+    );
+    const btn = el.querySelector(
+      "button.toast__action",
+    ) as HTMLButtonElement | null;
+    expect(btn).not.toBeNull();
+    expect(btn?.textContent).toBe("Undo");
+
+    btn?.click();
+    expect(onUndo).toHaveBeenCalledTimes(1);
+
+    vi.advanceTimersByTime(5000);
+    expect(el.style.opacity).toBe("0");
+    expect(el.classList.contains("toast--action")).toBe(false);
+    expect(el.querySelector("button.toast__action")).toBeNull();
+  });
+
+  it("clears action button state when replaced by a plain toast", () => {
+    const el = document.createElement("div");
+    showToast(el, "Scene cleared", 5000, { label: "Undo", onAction: vi.fn() });
+    expect(el.classList.contains("toast--action")).toBe(true);
+
+    showToast(el, "Undone", 1400);
+    expect(el.classList.contains("toast--action")).toBe(false);
+    expect(el.querySelector("button")).toBeNull();
+    expect(el.textContent).toBe("Undone");
+  });
 });
