@@ -306,7 +306,7 @@ describe("ShowcaseLab scene sync gating and callback stability", () => {
     expect(counts.exportCheckSnap).toBe(0);
 
     const lessonsBtn = container.querySelector(
-      'button[aria-label="Learn lessons"]',
+      'button[aria-label="Lessons"]',
     ) as HTMLButtonElement | null;
     expect(lessonsBtn).not.toBeNull();
 
@@ -378,7 +378,7 @@ describe("ShowcaseLab scene sync gating and callback stability", () => {
     const container = await mountLab();
 
     const lessonsBtn = container.querySelector(
-      'button[aria-label="Learn lessons"]',
+      'button[aria-label="Lessons"]',
     ) as HTMLButtonElement | null;
     expect(lessonsBtn).not.toBeNull();
 
