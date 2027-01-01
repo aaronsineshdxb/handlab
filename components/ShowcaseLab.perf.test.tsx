@@ -139,6 +139,7 @@ vi.mock("./SceneController", async (importOriginal) => {
   };
 });
 
+import { prefetchHandAssets } from "../lib/handAssets";
 import ShowcaseLab from "./ShowcaseLab";
 
 function setSliderValue(input: HTMLInputElement, value: number) {
@@ -163,6 +164,7 @@ describe("ShowcaseLab scene sync gating and callback stability", () => {
     counts.lessonPanelRenders = 0;
     counts.sceneControllerRenders = 0;
     counts.onScene = null;
+    vi.mocked(prefetchHandAssets).mockClear();
 
     Object.defineProperty(window, "innerWidth", {
       value: 1280,
@@ -365,5 +367,65 @@ describe("ShowcaseLab scene sync gating and callback stability", () => {
 
     expect(counts.getSceneObjects).toBe(objectsAfterOpen);
     expect(counts.exportCheckSnap).toBe(0);
+  });
+
+  it("makes zero calls to prefetchHandAssets on mount and triggers at most once on Enable hand tracking intent", async () => {
+    const container = await mountLab();
+    expect(prefetchHandAssets).not.toHaveBeenCalled();
+
+    const camBtn = Array.from(container.querySelectorAll("button")).find(
+      (btn) => btn.textContent?.includes("Enable hand tracking"),
+    ) as HTMLButtonElement | undefined;
+    expect(camBtn).toBeDefined();
+    expect(camBtn!.disabled).toBe(false);
+
+    // First intent event (focus) triggers prefetchHandAssets once.
+    act(() => {
+      camBtn!.focus();
+    });
+    expect(prefetchHandAssets).toHaveBeenCalledTimes(1);
+
+    // Subsequent intent events (pointerover for React onPointerEnter,
+    // touchstart, focus) must not invoke prefetchHandAssets again.
+    act(() => {
+      camBtn!.dispatchEvent(new Event("pointerover", { bubbles: true }));
+      camBtn!.dispatchEvent(new Event("touchstart", { bubbles: true }));
+      camBtn!.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    });
+    expect(prefetchHandAssets).toHaveBeenCalledTimes(1);
+  });
+
+  it("triggers prefetchHandAssets on pointerenter and touchstart individually when mounted fresh", async () => {
+    // 1. pointerenter (React 19 maps pointerover -> onPointerEnter)
+    const container1 = await mountLab();
+    const camBtn1 = Array.from(container1.querySelectorAll("button")).find(
+      (btn) => btn.textContent?.includes("Enable hand tracking"),
+    ) as HTMLButtonElement | undefined;
+    expect(camBtn1).toBeDefined();
+    expect(prefetchHandAssets).not.toHaveBeenCalled();
+
+    act(() => {
+      camBtn1!.dispatchEvent(new Event("pointerover", { bubbles: true }));
+    });
+    expect(prefetchHandAssets).toHaveBeenCalledTimes(1);
+
+    // Unmount and remount fresh to verify touchstart independently.
+    act(() => root!.unmount());
+    root = null;
+    host?.remove();
+    host = null;
+    vi.mocked(prefetchHandAssets).mockClear();
+
+    const container2 = await mountLab();
+    const camBtn2 = Array.from(container2.querySelectorAll("button")).find(
+      (btn) => btn.textContent?.includes("Enable hand tracking"),
+    ) as HTMLButtonElement | undefined;
+    expect(camBtn2).toBeDefined();
+    expect(prefetchHandAssets).not.toHaveBeenCalled();
+
+    act(() => {
+      camBtn2!.dispatchEvent(new Event("touchstart", { bubbles: true }));
+    });
+    expect(prefetchHandAssets).toHaveBeenCalledTimes(1);
   });
 });
