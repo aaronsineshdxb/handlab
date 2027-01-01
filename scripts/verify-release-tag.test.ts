@@ -153,12 +153,25 @@ describe(".github/workflows/release.yml", () => {
   });
 
   it("runs all CI checks, collects wasm artifact + SHA256SUMS.txt, attests provenance, and publishes release", () => {
-    expect(workflowText).toContain("npm ci");
-    expect(workflowText).toContain("npm run lint");
-    expect(workflowText).toContain("npm run typecheck");
-    expect(workflowText).toContain("npm run build");
+    expect(workflowText).toContain("- run: npm ci");
+    expect(workflowText).toContain("- run: npm run audit");
+    expect(workflowText).toContain("- run: npm run lint");
+    expect(workflowText).toContain("- run: npm run build");
     expect(workflowText).toContain("NODE_ENV: production");
-    expect(workflowText).toContain("npm test");
+    expect(workflowText).toContain('CI_SKIP_NEXT_CHECKS: "1"');
+    expect(workflowText).toContain("- run: npm run typecheck");
+    expect(workflowText).toContain("- run: npm test");
+
+    const auditIdx = workflowText.indexOf("- run: npm run audit");
+    const lintIdx = workflowText.indexOf("- run: npm run lint");
+    const buildIdx = workflowText.indexOf("- run: npm run build");
+    const typecheckIdx = workflowText.indexOf("- run: npm run typecheck");
+    const testIdx = workflowText.indexOf("- run: npm test");
+
+    expect(auditIdx).toBeLessThan(lintIdx);
+    expect(lintIdx).toBeLessThan(buildIdx);
+    expect(buildIdx).toBeLessThan(typecheckIdx);
+    expect(typecheckIdx).toBeLessThan(testIdx);
 
     expect(workflowText).toContain("public/wasm/handlab_sw3d.wasm");
     expect(workflowText).toContain("SHA256SUMS.txt");

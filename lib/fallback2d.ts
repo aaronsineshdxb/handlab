@@ -58,34 +58,13 @@ import {
   ORBIT_STEP,
   ZOOM_FINE_STEP,
   ZOOM_STEP,
+  cycleSelectionIndex,
   formatCoords,
   isEditableEventTarget,
   type SceneObjectSummary,
 } from "./sceneControl";
 
-const SOFTWARE_WEBGL_RE =
-  /swiftshader|llvmpipe|softpipe|software rasterizer|microsoft basic render|mesa offscreen|angle.*swiftshader/i;
-
-/** True when WebGL is backed by a slow CPU software rasterizer (SwiftShader,
- *  llvmpipe, WARP) where the Rust/WASM 3D engine is significantly faster. */
-export function isSoftwareWebGL(): boolean {
-  try {
-    const cv = document.createElement("canvas");
-    const gl =
-      (cv.getContext("webgl2") as WebGLRenderingContext | null) ??
-      (cv.getContext("webgl") as WebGLRenderingContext | null);
-    if (!gl) return false;
-    const dbg = gl.getExtension("WEBGL_debug_renderer_info");
-    const renderer = dbg
-      ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) ?? "")
-      : String(gl.getParameter(gl.RENDERER) ?? "");
-    const lose = gl.getExtension("WEBGL_lose_context");
-    lose?.loseContext();
-    return SOFTWARE_WEBGL_RE.test(renderer);
-  } catch {
-    return false;
-  }
-}
+export { isSoftwareWebGL } from "./softwareGl";
 
 interface Obj2D {
   id: number;
@@ -200,6 +179,7 @@ export class HandLabFallbackEngine {
   private orbitLastY = 0;
   private lastSw3dSig = 0;
   private rgbCache = new Map<string, number>();
+  private cachedAccentNum = SCENE_THEMES.light.cursor;
   private cachedSw3dColors = {
     line: 0xf59e0b,
     snap: 0x2e7d46,
@@ -292,9 +272,10 @@ export class HandLabFallbackEngine {
     this.skelRenderer = new HandSkeletonRenderer({
       canvas: opts.skel,
       video: opts.video,
-      observeResize: false,
-      hashSkip: false,
-      defer: false,
+      observeResize: true,
+      hashSkip: true,
+      defer: true,
+      getAccentColor: () => this.cachedAccentNum,
     });
     this.pipeline = new HandCameraPipeline({
       video: opts.video,
@@ -887,15 +868,13 @@ export class HandLabFallbackEngine {
   }
 
   cycleSelection(delta = 1): void {
-    const n = this.objs.length;
-    if (n === 0) {
-      this.toast("no placed solids to select");
-      return;
-    }
-    const cur = this.selected ? this.objs.indexOf(this.selected) : -1;
-    const step = delta >= 0 ? 1 : -1;
-    const next = cur === -1 ? (step > 0 ? 0 : n - 1) : (cur + step + n) % n;
-    this.selectObjectByIndex(next);
+    const next = cycleSelectionIndex(
+      this.objs.length,
+      this.selected ? this.objs.indexOf(this.selected) : -1,
+      delta,
+    );
+    if (next === null) this.toast("no placed solids to select");
+    else this.selectObjectByIndex(next);
   }
 
   nudgeSelectedOrCursor(dx: number, dy: number, dz: number): void {
@@ -1027,6 +1006,7 @@ export class HandLabFallbackEngine {
         ? ACCENTS[scheme].dark.scene
         : ACCENTS[scheme].light.scene;
     }
+    this.cachedAccentNum = accentNum;
     const accentCss = `#${accentNum.toString(16).padStart(6, "0")}`;
     const ar = (accentNum >> 16) & 255;
     const ag = (accentNum >> 8) & 255;
@@ -1502,7 +1482,7 @@ export class HandLabFallbackEngine {
 
   /** Shared tail of both detection paths (inline + worker), 2D flavor. */
   private processHands(hands: NormalizedLandmark[][]): void {
-    this.skelRenderer.draw(hands, this.pinchState || this.pinchState2);
+    this.skelRenderer.queue(hands, () => this.pinchState || this.pinchState2);
     if (!hands.length) {
       if (++this.lostFrames >= 4) this.resetHandInput();
       return;
