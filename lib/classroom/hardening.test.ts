@@ -4,9 +4,14 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as hostPost } from "../../app/api/class/host/route";
 import { POST as joinPost } from "../../app/api/class/join/route";
+import { POST as lessonPost } from "../../app/api/class/lesson/route";
 import { joinSession, hostSession, loadSession, recordProgress } from "./store";
 import { MAX_HINTS, MAX_PROGRESS_STEP, MAX_STUDENTS } from "./types";
-import { MAX_SMALL_BODY_BYTES, readSmallBody } from "./http";
+import {
+  MAX_LESSON_BODY_BYTES,
+  MAX_SMALL_BODY_BYTES,
+  readSmallBody,
+} from "./http";
 import { createSlidingWindowRateLimiter, getClientIp } from "./rateLimit";
 
 const unreachable = (): never => {
@@ -597,5 +602,78 @@ describe("sliding-window rate limiter helper", () => {
 
     process.env.HANDLAB_TRUST_PROXY = "false";
     expect(getClientIp(req)).toBe("local");
+  });
+});
+
+describe("POST /api/class/lesson hardening", () => {
+  const lessonUrl = "http://127.0.0.1:3000/api/class/lesson";
+
+  const validLesson = {
+    id: "switched-lesson",
+    title: "Switched Lesson",
+    level: "intro" as const,
+    objectives: ["Switch live"],
+    steps: [
+      {
+        id: "s1",
+        title: "Step 1",
+        prompt: "Place a cube.",
+        level: "intro" as const,
+        checks: [],
+      },
+    ],
+  };
+
+  it("enforces MAX_LESSON_BODY_BYTES, validates lesson payload, checks token, and updates atomically", async () => {
+    const hosted = await hostSession(null);
+    if ("error" in hosted) return unreachable();
+
+    const oversize = new Request(lessonUrl, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "content-length": String(MAX_LESSON_BODY_BYTES + 1),
+      },
+      body: "{}",
+    });
+    expect((await lessonPost(oversize)).status).toBe(413);
+
+    const invalidPayload = new Request(lessonUrl, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        code: hosted.code,
+        token: hosted.token,
+        lesson: { id: "bad-lesson", steps: [] },
+      }),
+    });
+    expect((await lessonPost(invalidPayload)).status).toBe(400);
+
+    const wrongToken = new Request(lessonUrl, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        code: hosted.code,
+        token: "wrong-token",
+        lesson: validLesson,
+      }),
+    });
+    expect((await lessonPost(wrongToken)).status).toBe(404);
+
+    const okReq = new Request(lessonUrl, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        code: hosted.code,
+        token: hosted.token,
+        lesson: validLesson,
+      }),
+    });
+    const okRes = await lessonPost(okReq);
+    expect(okRes.status).toBe(200);
+    expect(await okRes.json()).toEqual({
+      ok: true,
+      lesson: { id: "switched-lesson", title: "Switched Lesson" },
+    });
   });
 });

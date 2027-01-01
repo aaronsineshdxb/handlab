@@ -1,16 +1,28 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, memo } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { SceneObjectSummary } from "../lib/sceneControl";
+import type { VrEngineOpts, VrUiState } from "../lib/vr-engine";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
+const vrTestState = vi.hoisted(() => ({
+  emit: null as ((s: VrUiState) => void) | null,
+  objects: [] as SceneObjectSummary[],
+  getSceneObjectsCalls: 0,
+  sceneControllerRenders: 0,
+}));
+
 vi.mock("../lib/vr-engine", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../lib/vr-engine")>();
   class MockVRHandLabEngine {
+    constructor(opts?: VrEngineOpts) {
+      vrTestState.emit = opts?.emit ?? null;
+    }
     dispose = vi.fn();
     enterVR = vi.fn();
     exitVR = vi.fn();
@@ -23,6 +35,10 @@ vi.mock("../lib/vr-engine", async (importOriginal) => {
     placeCurrentShape = vi.fn();
     undo = vi.fn();
     clearAll = vi.fn();
+    getSceneObjects = vi.fn(() => {
+      vrTestState.getSceneObjectsCalls += 1;
+      return vrTestState.objects;
+    });
     selectObjectByIndex = vi.fn();
     cycleSelection = vi.fn();
     nudgeSelectedOrCursor = vi.fn();
@@ -35,10 +51,37 @@ vi.mock("../lib/vr-engine", async (importOriginal) => {
     exportScene = vi.fn(() => ({ objects: [], chains: [] }));
     importSceneJson = vi.fn(() => true);
     toggleGrid = vi.fn();
+    setShortcutsEnabled = vi.fn();
   }
   return {
     ...actual,
     VRHandLabEngine: MockVRHandLabEngine,
+  };
+});
+
+vi.mock("./SceneController", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./SceneController")>();
+  const ActualSceneController = actual.default;
+  const isMemo =
+    typeof ActualSceneController === "object" &&
+    ActualSceneController !== null &&
+    "$$typeof" in ActualSceneController &&
+    String((ActualSceneController as { $$typeof: symbol }).$$typeof).includes(
+      "react.memo",
+    );
+
+  function SpySceneControllerInner(
+    props: React.ComponentProps<typeof ActualSceneController>,
+  ) {
+    vrTestState.sceneControllerRenders += 1;
+    return <ActualSceneController {...props} />;
+  }
+  const Wrapped = isMemo
+    ? memo(SpySceneControllerInner)
+    : SpySceneControllerInner;
+  return {
+    ...actual,
+    default: Wrapped,
   };
 });
 
@@ -236,5 +279,148 @@ describe("HandLabVR mobile drawer focus and Escape handling", () => {
     });
 
     expect(document.activeElement).toBe(canvas);
+  });
+
+  it("toggles Single-key shortcuts in #vr-controls-hint, persists state, and hides gated keys when off", async () => {
+    localStorage.clear();
+    mockViewport(1280);
+    const container = await mountVr();
+
+    const hint = container.querySelector<HTMLElement>("#vr-controls-hint");
+    const toggle = container.querySelector<HTMLButtonElement>(
+      ".vr-shortcut-toggle",
+    );
+    expect(hint).not.toBeNull();
+    expect(toggle).not.toBeNull();
+    expect(toggle!.textContent).toBe("Single-key shortcuts: On");
+    expect(toggle!.getAttribute("aria-pressed")).toBe("true");
+    expect(hint!.textContent).toContain("orbit");
+
+    await act(async () => {
+      toggle!.click();
+      await Promise.resolve();
+    });
+
+    expect(toggle!.textContent).toBe("Single-key shortcuts: Off");
+    expect(toggle!.getAttribute("aria-pressed")).toBe("false");
+    expect(localStorage.getItem("handlab-single-key-shortcuts")).toBe("false");
+    expect(hint!.textContent).toContain(
+      "Single-key shortcuts are off. Use Scene controller or navigation keys.",
+    );
+    expect(hint!.textContent).not.toContain("orbit");
+    expect(hint!.textContent).toContain("Tab");
+    expect(hint!.textContent).toContain("Space");
+    expect(hint!.textContent).toContain("Arrows");
+    localStorage.clear();
+  });
+});
+
+describe("HandLabVR lazy scene summaries and SceneController memoization", () => {
+  let host: HTMLDivElement | null = null;
+  let root: Root | null = null;
+
+  beforeEach(() => {
+    vrTestState.emit = null;
+    vrTestState.getSceneObjectsCalls = 0;
+    vrTestState.sceneControllerRenders = 0;
+    vrTestState.objects = Array.from({ length: 500 }, (_, index) => ({
+      index,
+      shape: index % 2 === 0 ? "cube" : "sphere",
+      color: "#2563eb",
+      position: [index * 0.1, 0.2, -1.5] as [number, number, number],
+      selected: index === 0,
+    }));
+  });
+
+  afterEach(() => {
+    if (root) {
+      act(() => root!.unmount());
+      root = null;
+    }
+    host?.remove();
+    host = null;
+    vrTestState.objects = [];
+  });
+
+  async function mountVr(): Promise<HTMLDivElement> {
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => {
+      root!.render(<HandLabVR />);
+      await Promise.resolve();
+    });
+    return host;
+  }
+
+  it("skips getSceneObjects() while SceneController is closed and preserves React.memo across unrelated updates when open", async () => {
+    const container = await mountVr();
+    expect(vrTestState.emit).not.toBeNull();
+
+    const baseState: VrUiState = {
+      shape: "cube",
+      color: "#2563eb",
+      lineMode: false,
+      grid: true,
+      xr: "ready",
+      count: 500,
+      hint: "",
+      sceneVersion: 1,
+    };
+
+    const emitState = async (patch: Partial<VrUiState>) => {
+      Object.assign(baseState, patch);
+      await act(async () => {
+        vrTestState.emit!({ ...baseState });
+        await Promise.resolve();
+      });
+    };
+
+    // Panel closed: unrelated UI updates and sceneVersion bumps must not call getSceneObjects().
+    await emitState({ sceneVersion: 1, count: 500 });
+    await emitState({ color: "#ef4444" });
+    await emitState({ grid: false });
+    await emitState({ shape: "sphere" });
+    await emitState({ xr: "presenting", hint: "VR live" });
+    await emitState({ xr: "ready", hint: "desktop preview" });
+
+    expect(vrTestState.getSceneObjectsCalls).toBe(0);
+    expect(vrTestState.sceneControllerRenders).toBe(0);
+
+    // Opening the Scene Controller panel reads current solids immediately.
+    const toggleBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-controls="vr-scene-controller"]',
+    );
+    expect(toggleBtn).not.toBeNull();
+
+    await act(async () => {
+      toggleBtn!.click();
+      await Promise.resolve();
+    });
+
+    expect(vrTestState.getSceneObjectsCalls).toBe(1);
+    expect(vrTestState.sceneControllerRenders).toBe(1);
+    expect(container.textContent).toContain("Placed solids (500)");
+
+    // Unrelated updates (color, grid, XR state, hint) must neither re-fetch nor re-render SceneController.
+    await emitState({ color: "#10b981" });
+    await emitState({ grid: true });
+    await emitState({ xr: "presenting", hint: "VR live" });
+    await emitState({ xr: "ready", hint: "desktop preview" });
+
+    expect(vrTestState.getSceneObjectsCalls).toBe(1);
+    expect(vrTestState.sceneControllerRenders).toBe(1);
+
+    // Changing shape updates shapeLabel prop without re-fetching scene summaries.
+    await emitState({ shape: "torus" });
+    expect(vrTestState.getSceneObjectsCalls).toBe(1);
+    expect(vrTestState.sceneControllerRenders).toBe(2);
+
+    // A sceneVersion increment refreshes summaries and updates SceneController.
+    vrTestState.objects = vrTestState.objects.slice(0, 499);
+    await emitState({ count: 499, sceneVersion: 2 });
+    expect(vrTestState.getSceneObjectsCalls).toBe(2);
+    expect(vrTestState.sceneControllerRenders).toBe(3);
+    expect(container.textContent).toContain("Placed solids (499)");
   });
 });

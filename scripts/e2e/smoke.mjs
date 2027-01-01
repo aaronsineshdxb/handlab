@@ -12,7 +12,7 @@
  *
  * Usage:
  *   node scripts/e2e/smoke.mjs [part] [--url http://127.0.0.1:3100] [--out <dir>]
- *     part             camera | lessons | webgl | touch | all (default: all)
+ *     part             camera | lessons | teacher | webgl | touch | layout | all (default: all)
  *     --url            where the app is served
  *     --out            where screenshots + results.json go (default: a new
  *                      directory under the OS temp dir, printed at the end)
@@ -162,22 +162,63 @@ if (part === "all" || part === "camera") {
   );
 
   // Restart: fps must not double (a second hand loop used to stack per restart).
+  // Wait for the video element to swap to a new MediaStream so we don't
+  // resolve on the pre-click "Restart camera" label before the restart runs.
+  await page.evaluate(() => {
+    window.__prevCamStream = document.querySelector("video")?.srcObject ?? null;
+  });
   await camButton(page).click({ force: true });
   await page.waitForFunction(
-    () =>
-      document
-        .querySelector("header.sc-header button.sc-btn")
-        ?.textContent?.trim() === "Restart camera",
+    () => {
+      const stream = document.querySelector("video")?.srcObject ?? null;
+      return (
+        stream !== null &&
+        stream !== window.__prevCamStream &&
+        document
+          .querySelector("header.sc-header button.sc-btn")
+          ?.textContent?.trim() === "Restart camera"
+      );
+    },
     null,
     { timeout: 90000 },
   );
-  await sleep(2500);
-  const fps2 = await hud(page, "t-fps");
+  // Compare the HUD readout against the actual browser rAF rate over the same
+  // post-restart window. Comparing raw fps1 vs fps2 across separate sleeps
+  // flakes when cold-start warmup depresses fps1 (e.g. 19 -> 28 fps), whereas
+  // a stacked handLoop increments the HUD counter ~2x per rAF regardless of load.
+  const fpsCheck = await page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const el = document.getElementById("t-fps");
+        if (!el) {
+          resolve({ hudText: null, rafFps: 0 });
+          return;
+        }
+        let rafTicks = 0;
+        const t0 = performance.now();
+        const tick = (now) => {
+          rafTicks++;
+          const elapsed = now - t0;
+          if (elapsed >= 2200) {
+            resolve({
+              hudText: el.textContent,
+              rafFps: (rafTicks * 1000) / elapsed,
+            });
+            return;
+          }
+          requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      }),
+  );
+  const fps2 = fpsCheck.hudText;
   const num = (s) => Number((s ?? "").match(/([\d.]+)/)?.[1] ?? NaN);
   check(
     "HUD frame rate is unchanged after a restart",
-    Math.abs(num(fps1) - num(fps2)) <= Math.max(3, 0.25 * num(fps1)),
-    `${fps1} -> ${fps2}`,
+    fpsCheck.rafFps > 0 &&
+      Math.abs(num(fps2) - fpsCheck.rafFps) <=
+        Math.max(3, 0.25 * fpsCheck.rafFps),
+    `${fps1} -> ${fps2} (actual rAF: ${fpsCheck.rafFps.toFixed(1)} fps)`,
   );
 
   // A failed restart must keep the working stream (deny the camera first).
@@ -368,7 +409,7 @@ if (part === "all" || part === "lessons") {
     const { context, page, pageErrors } = await openPage({
       viewport: { width: 1280, height: 720 },
     });
-    const rail = 'nav.sc-rail button[aria-label="Learn lessons"]';
+    const rail = 'nav.sc-rail button[aria-label="Lessons"]';
     const joined = () =>
       page.waitForFunction(
         () =>
@@ -525,6 +566,159 @@ if (part === "all" || part === "lessons") {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ code: hosted.code, token: hosted.token }),
     });
+  }
+}
+
+/* ---------------- teacher desk: keyboard focus transitions ---------------- */
+if (part === "all" || part === "teacher") {
+  const context = await browser.newContext({
+    viewport: { width: 1280, height: 720 },
+  });
+  const page = await context.newPage();
+  const pageErrors = [];
+  page.on("pageerror", (e) => pageErrors.push(String(e)));
+
+  const activeInfo = () =>
+    page.evaluate(() => {
+      const el = document.activeElement;
+      return {
+        tag: el?.tagName ?? null,
+        ariaLabel: el?.getAttribute("aria-label") ?? null,
+        text: el?.textContent?.trim() ?? null,
+        tabIndex: el instanceof HTMLElement ? el.tabIndex : null,
+      };
+    });
+
+  let openHosted = null;
+  try {
+    await page.goto(ORIGIN + "/teacher");
+    await page.waitForSelector('section[aria-label="Host a class"]', {
+      timeout: 30000,
+    });
+
+    // 1. Import a lesson JSON, then activate "Use built-in" with Enter.
+    const customLesson = {
+      id: "teacher-focus-smoke",
+      title: "Teacher Focus Smoke",
+      level: "intro",
+      objectives: ["o"],
+      steps: [
+        {
+          id: "s1",
+          title: "Step one",
+          prompt: "p1",
+          level: "intro",
+          checks: [],
+        },
+      ],
+    };
+    await page.locator('input[type="file"]').setInputFiles({
+      name: "teacher-focus-smoke.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(customLesson)),
+    });
+    const useBuiltInBtn = page.locator('button:has-text("Use built-in")');
+    await useBuiltInBtn.waitFor({ state: "visible", timeout: 10000 });
+    await useBuiltInBtn.focus();
+    await page.keyboard.press("Enter");
+    await useBuiltInBtn.waitFor({ state: "detached", timeout: 10000 });
+    const afterUseBuiltIn = await activeInfo();
+    check(
+      "teacher desk: Use built-in keeps focus on Lesson to assign select",
+      afterUseBuiltIn.tag === "SELECT" &&
+        afterUseBuiltIn.ariaLabel === "Lesson to assign",
+      JSON.stringify(afterUseBuiltIn),
+    );
+
+    // 2. Host a class with Enter -> focus lands on Live class section.
+    await page.fill(
+      'input[type="password"]',
+      process.env.HANDLAB_HOST_SECRET ?? "",
+    );
+    const hostBtn = page.locator('button:has-text("Host a class")');
+    await hostBtn.focus();
+    await page.keyboard.press("Enter");
+    await page.waitForSelector('section[aria-label="Live class"]', {
+      timeout: 15000,
+    });
+    const afterHost = await activeInfo();
+    check(
+      "teacher desk: Host a class moves focus to Live class section",
+      afterHost.tag === "SECTION" &&
+        afterHost.ariaLabel === "Live class" &&
+        afterHost.tabIndex === -1,
+      JSON.stringify(afterHost),
+    );
+    await page.screenshot({ path: OUT + "e2e-teacher-live-focus.png" });
+
+    // 3. Close class with Enter -> focus moves to Start another button.
+    const closeBtn = page.locator('button:has-text("Close class")');
+    await closeBtn.focus();
+    await page.keyboard.press("Enter");
+    const startAnotherBtn = page.locator('button:has-text("Start another")');
+    await startAnotherBtn.waitFor({ state: "visible", timeout: 15000 });
+    const afterClose = await activeInfo();
+    check(
+      "teacher desk: Close class moves focus to Start another button",
+      afterClose.tag === "BUTTON" && afterClose.text === "Start another",
+      JSON.stringify(afterClose),
+    );
+    await page.screenshot({ path: OUT + "e2e-teacher-closed-focus.png" });
+
+    // 4. Start another with Enter -> focus returns to Lesson to assign select.
+    await page.keyboard.press("Enter");
+    await page.waitForSelector('section[aria-label="Host a class"]', {
+      timeout: 10000,
+    });
+    const afterStartAnother = await activeInfo();
+    check(
+      "teacher desk: Start another returns focus to Lesson to assign select",
+      afterStartAnother.tag === "SELECT" &&
+        afterStartAnother.ariaLabel === "Lesson to assign",
+      JSON.stringify(afterStartAnother),
+    );
+
+    // 5. Host again and activate Unbind this desk with Enter -> focus returns to select.
+    await hostBtn.focus();
+    await page.keyboard.press("Enter");
+    await page.waitForSelector('section[aria-label="Live class"]', {
+      timeout: 15000,
+    });
+    openHosted = await page.evaluate(() => {
+      const raw = localStorage.getItem("handlab.teacher.v1");
+      return raw ? JSON.parse(raw) : null;
+    });
+    const unbindBtn = page.locator('button:has-text("Unbind this desk")');
+    await unbindBtn.focus();
+    await page.keyboard.press("Enter");
+    await page.waitForSelector('section[aria-label="Host a class"]', {
+      timeout: 10000,
+    });
+    const afterUnbind = await activeInfo();
+    check(
+      "teacher desk: Unbind this desk returns focus to Lesson to assign select",
+      afterUnbind.tag === "SELECT" &&
+        afterUnbind.ariaLabel === "Lesson to assign",
+      JSON.stringify(afterUnbind),
+    );
+
+    check(
+      "no uncaught page errors (teacher run)",
+      pageErrors.length === 0,
+      pageErrors.join(" | "),
+    );
+  } finally {
+    if (openHosted?.code && openHosted?.token) {
+      await fetch(ORIGIN + "/api/class/close", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          code: openHosted.code,
+          token: openHosted.token,
+        }),
+      }).catch(() => {});
+    }
+    await context.close();
   }
 }
 
@@ -685,6 +879,224 @@ if (part === "all" || part === "touch") {
   );
   await page.screenshot({ path: OUT + "e2e-touch.png" });
   await context.close();
+}
+
+/* ---------------- layout geometry: showcase rail + VR palette ---------------- */
+if (part === "all" || part === "layout") {
+  // 1. Desktop / (1440x900): all 8 rail pills fit on one row with zero label overflow.
+  {
+    const { context, page, pageErrors } = await openPage({
+      viewport: { width: 1440, height: 900 },
+    });
+    await page.waitForSelector("nav.sc-rail .sc-fab", { timeout: 15000 });
+    await sleep(300);
+    const desktopRail = await page.evaluate(() => {
+      const buttons = [...document.querySelectorAll("nav.sc-rail .sc-fab")];
+      const rows = new Set(
+        buttons.map((b) => Math.round(b.getBoundingClientRect().top / 4)),
+      );
+      const overflows = [];
+      for (const b of buttons) {
+        const label = b.querySelector("i");
+        if (!label) continue;
+        const br = b.getBoundingClientRect();
+        const lr = label.getBoundingClientRect();
+        if (
+          lr.left < br.left + 1 ||
+          lr.right > br.right - 1 ||
+          label.scrollWidth > label.clientWidth + 1
+        ) {
+          overflows.push({
+            text: label.textContent?.trim(),
+            btn: [Math.round(br.left), Math.round(br.right)],
+            lbl: [Math.round(lr.left), Math.round(lr.right)],
+          });
+        }
+      }
+      return { count: buttons.length, rows: rows.size, overflows };
+    });
+    check(
+      "desktop showcase rail: 8 pills fit on a single row with zero label overflow",
+      desktopRail.count === 8 &&
+        desktopRail.rows === 1 &&
+        desktopRail.overflows.length === 0,
+      JSON.stringify(desktopRail),
+    );
+    await page.screenshot({ path: OUT + "e2e-desktop-rail.png" });
+    check(
+      "no uncaught page errors (desktop layout run)",
+      pageErrors.length === 0,
+      pageErrors.join(" | "),
+    );
+    await context.close();
+  }
+
+  // 2. Mobile / (390x844): 8 rail pills form two balanced rows of 4 with >= 44px touch targets.
+  {
+    const { context, page, pageErrors } = await openPage({
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+      deviceScaleFactor: 2,
+    });
+    await page.waitForSelector("nav.sc-rail .sc-fab", { timeout: 15000 });
+    await sleep(300);
+    const mobileRail = await page.evaluate(() => {
+      const buttons = [...document.querySelectorAll("nav.sc-rail .sc-fab")];
+      const byRow = new Map();
+      const overflows = [];
+      const tooSmall = [];
+      for (const b of buttons) {
+        const br = b.getBoundingClientRect();
+        const rowKey = Math.round(br.top / 6);
+        byRow.set(rowKey, (byRow.get(rowKey) ?? 0) + 1);
+        if (br.width < 44 || br.height < 44) {
+          tooSmall.push({
+            text: b.textContent?.trim(),
+            w: Math.round(br.width),
+            h: Math.round(br.height),
+          });
+        }
+        const label = b.querySelector("i");
+        if (label) {
+          const lr = label.getBoundingClientRect();
+          if (
+            lr.left < br.left + 1 ||
+            lr.right > br.right - 1 ||
+            label.scrollWidth > label.clientWidth + 1
+          ) {
+            overflows.push({
+              text: label.textContent?.trim(),
+              btn: [Math.round(br.left), Math.round(br.right)],
+              lbl: [Math.round(lr.left), Math.round(lr.right)],
+            });
+          }
+        }
+      }
+      return {
+        count: buttons.length,
+        rowCounts: [...byRow.values()],
+        overflows,
+        tooSmall,
+      };
+    });
+    check(
+      "mobile showcase rail: 8 pills form two balanced rows of 4 with zero overflow and >= 44px targets",
+      mobileRail.count === 8 &&
+        mobileRail.rowCounts.length === 2 &&
+        mobileRail.rowCounts[0] === 4 &&
+        mobileRail.rowCounts[1] === 4 &&
+        mobileRail.overflows.length === 0 &&
+        mobileRail.tooSmall.length === 0,
+      JSON.stringify(mobileRail),
+    );
+    await page.screenshot({ path: OUT + "e2e-mobile-rail.png" });
+    check(
+      "no uncaught page errors (mobile layout run)",
+      pageErrors.length === 0,
+      pageErrors.join(" | "),
+    );
+    await context.close();
+  }
+
+  // 3. Desktop /vr (1440x900): widened palette, zero shape label overflow, unclipped Place Cube, scroll cue.
+  {
+    const context = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+    });
+    const page = await context.newPage();
+    const pageErrors = [];
+    page.on("pageerror", (e) => pageErrors.push(String(e)));
+    await page.goto(ORIGIN + "/vr");
+    await page.waitForSelector("#vr-toolbar .shape-grid .shape-btn", {
+      timeout: 30000,
+    });
+    await sleep(400);
+    const vrLayout = await page.evaluate(() => {
+      const toolbar = document.getElementById("vr-toolbar");
+      const tr = toolbar.getBoundingClientRect();
+      const shapeOverflows = [];
+      for (const btn of toolbar.querySelectorAll(".shape-grid .shape-btn")) {
+        const br = btn.getBoundingClientRect();
+        const label = btn.querySelector("span:last-child");
+        if (!label) continue;
+        const lr = label.getBoundingClientRect();
+        if (
+          lr.left < br.left + 1 ||
+          lr.right > br.right - 1 ||
+          label.scrollWidth > label.clientWidth + 1
+        ) {
+          shapeOverflows.push({
+            text: label.textContent?.trim(),
+            btn: [Math.round(br.left), Math.round(br.right)],
+            lbl: [Math.round(lr.left), Math.round(lr.right)],
+          });
+        }
+      }
+      const placeBtn = [...toolbar.querySelectorAll("button")].find((b) =>
+        /^Place\s/i.test(b.textContent?.trim() ?? ""),
+      );
+      const pr = placeBtn?.getBoundingClientRect() ?? null;
+      const placeVisible =
+        !!pr &&
+        pr.top >= tr.top &&
+        pr.bottom <= tr.bottom &&
+        pr.bottom <= window.innerHeight;
+      const hasOverflow = toolbar.scrollHeight > toolbar.clientHeight + 2;
+      const scrollCueActive =
+        toolbar.getAttribute("data-scroll-more") === "true";
+      return {
+        toolbarWidth: Math.round(tr.width),
+        shapeOverflows,
+        placeVisible,
+        placeRect: pr ? [Math.round(pr.top), Math.round(pr.bottom)] : null,
+        toolbarRect: [Math.round(tr.top), Math.round(tr.bottom)],
+        hasOverflow,
+        scrollCueActive,
+      };
+    });
+    check(
+      "VR palette: widened toolbar with zero shape label overflow",
+      vrLayout.toolbarWidth >= 218 && vrLayout.shapeOverflows.length === 0,
+      JSON.stringify({
+        width: vrLayout.toolbarWidth,
+        overflows: vrLayout.shapeOverflows,
+      }),
+    );
+    check(
+      "VR palette: Place Cube button is not clipped at the 900px fold",
+      vrLayout.placeVisible,
+      JSON.stringify({
+        placeRect: vrLayout.placeRect,
+        toolbarRect: vrLayout.toolbarRect,
+      }),
+    );
+    await page.screenshot({ path: OUT + "e2e-vr-palette.png" });
+    if (vrLayout.hasOverflow) {
+      await page.evaluate(() => {
+        const toolbar = document.getElementById("vr-toolbar");
+        toolbar.scrollTop = toolbar.scrollHeight;
+      });
+      await sleep(150);
+      const scrollCueAtBottom = await page.evaluate(
+        () =>
+          document
+            .getElementById("vr-toolbar")
+            ?.getAttribute("data-scroll-more") === "true",
+      );
+      check(
+        "VR palette: bottom scroll cue shows when overflowing and hides at bottom",
+        vrLayout.scrollCueActive && !scrollCueAtBottom,
+        `initial=${vrLayout.scrollCueActive}, atBottom=${scrollCueAtBottom}`,
+      );
+    }
+    check(
+      "no uncaught page errors (VR layout run)",
+      pageErrors.length === 0,
+      pageErrors.join(" | "),
+    );
+    await context.close();
+  }
 }
 
 await browser.close();

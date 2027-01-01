@@ -1,5 +1,6 @@
 import type { Lesson } from "../lessons/types";
 import type {
+  ClassLessonMeta,
   ClassProgressEntry,
   ClassState,
   HostResponse,
@@ -157,6 +158,7 @@ export async function fetchClassState(
   code: string,
   token: string,
   etag?: string | null,
+  signal?: AbortSignal,
 ): Promise<ClassStateFetchResult> {
   const headers: Record<string, string> = {
     // The token rides in a header: a query string would land in server
@@ -167,6 +169,7 @@ export async function fetchClassState(
   const res = await fetch(`/api/class/state?code=${encodeURIComponent(code)}`, {
     headers,
     cache: "no-store",
+    ...(signal ? { signal } : {}),
   });
   const responseEtag = res.headers.get("etag");
   if (res.status === 304) {
@@ -185,4 +188,21 @@ export async function fetchClassState(
 
 export async function closeClass(code: string, token: string): Promise<void> {
   await postJson("/api/class/close", { code, token });
+}
+
+export interface UpdateLessonResponse {
+  ok: true;
+  lesson: ClassLessonMeta | null;
+}
+
+export async function updateClassLesson(
+  code: string,
+  token: string,
+  lesson: Lesson | null,
+): Promise<UpdateLessonResponse> {
+  return postJson<UpdateLessonResponse>("/api/class/lesson", {
+    code,
+    token,
+    lesson,
+  });
 }

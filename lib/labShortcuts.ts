@@ -1,3 +1,5 @@
+import { isEditableEventTarget } from "./sceneControl";
+
 /* Shared keyboard shortcut helpers for HandLab engines.
  * Keeps WebGL and 2D fallback palette/mode shortcuts in lockstep without
  * importing engine modules (avoiding circular dependencies).
@@ -22,15 +24,9 @@ export interface SharedLabShortcutHandlers<TShape> {
   placeCurrentShape: () => void;
 }
 
-/** Returns true when keyboard focus is inside a text-entry control. */
+/** Returns true when keyboard focus is inside a text-entry or select control. */
 export function isEditableTarget(target: EventTarget | null): boolean {
-  const el = target as HTMLElement | null;
-  return Boolean(
-    el &&
-    (el.tagName === "INPUT" ||
-      el.tagName === "TEXTAREA" ||
-      el.isContentEditable),
-  );
+  return isEditableEventTarget(target);
 }
 
 /**
