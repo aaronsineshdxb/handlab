@@ -51,6 +51,7 @@ vi.mock("../lib/vr-engine", async (importOriginal) => {
     exportScene = vi.fn(() => ({ objects: [], chains: [] }));
     importSceneJson = vi.fn(() => true);
     toggleGrid = vi.fn();
+    setShortcutsEnabled = vi.fn();
   }
   return {
     ...actual,
@@ -278,6 +279,39 @@ describe("HandLabVR mobile drawer focus and Escape handling", () => {
     });
 
     expect(document.activeElement).toBe(canvas);
+  });
+
+  it("toggles Single-key shortcuts in #vr-controls-hint, persists state, and hides gated keys when off", async () => {
+    localStorage.clear();
+    mockViewport(1280);
+    const container = await mountVr();
+
+    const hint = container.querySelector<HTMLElement>("#vr-controls-hint");
+    const toggle = container.querySelector<HTMLButtonElement>(
+      ".vr-shortcut-toggle",
+    );
+    expect(hint).not.toBeNull();
+    expect(toggle).not.toBeNull();
+    expect(toggle!.textContent).toBe("Single-key shortcuts: On");
+    expect(toggle!.getAttribute("aria-pressed")).toBe("true");
+    expect(hint!.textContent).toContain("orbit");
+
+    await act(async () => {
+      toggle!.click();
+      await Promise.resolve();
+    });
+
+    expect(toggle!.textContent).toBe("Single-key shortcuts: Off");
+    expect(toggle!.getAttribute("aria-pressed")).toBe("false");
+    expect(localStorage.getItem("handlab-single-key-shortcuts")).toBe("false");
+    expect(hint!.textContent).toContain(
+      "Single-key shortcuts are off. Use Scene controller or navigation keys.",
+    );
+    expect(hint!.textContent).not.toContain("orbit");
+    expect(hint!.textContent).toContain("Tab");
+    expect(hint!.textContent).toContain("Space");
+    expect(hint!.textContent).toContain("Arrows");
+    localStorage.clear();
   });
 });
 
