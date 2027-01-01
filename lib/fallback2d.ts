@@ -62,29 +62,7 @@ import {
   type SceneObjectSummary,
 } from "./sceneControl";
 
-const SOFTWARE_WEBGL_RE =
-  /swiftshader|llvmpipe|softpipe|software rasterizer|microsoft basic render|mesa offscreen|angle.*swiftshader/i;
-
-/** True when WebGL is backed by a slow CPU software rasterizer (SwiftShader,
- *  llvmpipe, WARP) where the Rust/WASM 3D engine is significantly faster. */
-export function isSoftwareWebGL(): boolean {
-  try {
-    const cv = document.createElement("canvas");
-    const gl =
-      (cv.getContext("webgl2") as WebGLRenderingContext | null) ??
-      (cv.getContext("webgl") as WebGLRenderingContext | null);
-    if (!gl) return false;
-    const dbg = gl.getExtension("WEBGL_debug_renderer_info");
-    const renderer = dbg
-      ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) ?? "")
-      : String(gl.getParameter(gl.RENDERER) ?? "");
-    const lose = gl.getExtension("WEBGL_lose_context");
-    lose?.loseContext();
-    return SOFTWARE_WEBGL_RE.test(renderer);
-  } catch {
-    return false;
-  }
-}
+export { isSoftwareWebGL } from "./softwareGl";
 
 interface Obj2D {
   id: number;
