@@ -21,12 +21,12 @@ Run the CI verification suite in order before opening or updating a pull request
 npm ci
 npm run audit
 npm run lint
-npm run typecheck
 NODE_ENV=production npm run build
+npm run typecheck
 npm test
 ```
 
-> **Note:** Always run `npm run build` before `npm test`. `lib/perf-budget.test.ts` checks `.next/app-build-manifest.json` and only asserts bundle budgets when a production build exists.
+> **Note:** Always run `npm run build` before `npm run typecheck` and `npm test`. Building first generates Next.js route types in `.next/types` for `npm run typecheck` and `.next/app-build-manifest.json` so `lib/perf-budget.test.ts` asserts bundle budgets when `npm test` runs.
 
 Additional local checks:
 
@@ -45,9 +45,9 @@ Run formatting, Clippy, unit tests, and build the release WASM binary:
 ```bash
 cd rust/sw3d
 cargo fmt --check
-cargo clippy -- -D warnings
-cargo test
-cargo build --target wasm32-unknown-unknown --release
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo build --locked --target wasm32-unknown-unknown --release
 ```
 
 Verify byte-for-byte parity between the freshly built binary and the committed `public/wasm/handlab_sw3d.wasm` (from the repository root):
@@ -72,7 +72,7 @@ After modifying `rust/sw3d`, regenerate `public/wasm/handlab_sw3d.wasm` and comm
 npm run build:wasm
 ```
 
-> Note: CI compares the raw `cargo build --target wasm32-unknown-unknown --release` output against `public/wasm/handlab_sw3d.wasm` without running `wasm-opt`. If `binaryen` (`wasm-opt`) is installed locally, `scripts/build-wasm.sh` will optimize the binary and its bytes will differ from CI's raw build — copy `rust/sw3d/target/wasm32-unknown-unknown/release/handlab_sw3d.wasm` directly or run without `wasm-opt` on `PATH` so CI parity passes.
+`npm run build:wasm` runs `cargo test --locked` and `cargo build --locked --target wasm32-unknown-unknown --release` and copies the raw Cargo release binary directly to `public/wasm/handlab_sw3d.wasm`, so its output always matches the `rust-wasm` CI parity check (even when `binaryen` / `wasm-opt` is installed locally).
 
 ### 3. Playwright E2E Smoke Suite (`e2e` job)
 
@@ -127,7 +127,7 @@ When debugging a failed run, inspect `e2e-out/results.json`, `e2e-out/e2e-fallba
   - JSON/CSS/Markdown (`*.{json,css,md}`): `prettier --write`.
 - Whenever files under `rust/sw3d/` are staged, `.husky/pre-commit` also runs:
   - `cargo fmt --manifest-path rust/sw3d/Cargo.toml --check`
-  - `cargo clippy --manifest-path rust/sw3d/Cargo.toml -- -D warnings`
+  - `cargo clippy --manifest-path rust/sw3d/Cargo.toml --all-targets -- -D warnings`
 - Do not bypass hooks or silence ESLint/Clippy warnings.
 
 ## Guardrails

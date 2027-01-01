@@ -164,12 +164,25 @@ describe(".github/workflows/release.yml", () => {
     const verifyRustSection = workflowText.slice(verifyRustStart, publishStart);
     const publishSection = workflowText.slice(publishStart);
 
-    expect(verifySection).toContain("npm ci");
-    expect(verifySection).toContain("npm run lint");
-    expect(verifySection).toContain("npm run typecheck");
-    expect(verifySection).toContain("npm run build");
+    expect(verifySection).toContain("- run: npm ci");
+    expect(verifySection).toContain("- run: npm run audit");
+    expect(verifySection).toContain("- run: npm run lint");
+    expect(verifySection).toContain("- run: npm run build");
     expect(verifySection).toContain("NODE_ENV: production");
-    expect(verifySection).toContain("npm test");
+    expect(verifySection).toContain('CI_SKIP_NEXT_CHECKS: "1"');
+    expect(verifySection).toContain("- run: npm run typecheck");
+    expect(verifySection).toContain("- run: npm test");
+
+    const auditIdx = verifySection.indexOf("- run: npm run audit");
+    const lintIdx = verifySection.indexOf("- run: npm run lint");
+    const buildIdx = verifySection.indexOf("- run: npm run build");
+    const typecheckIdx = verifySection.indexOf("- run: npm run typecheck");
+    const testIdx = verifySection.indexOf("- run: npm test");
+
+    expect(auditIdx).toBeLessThan(lintIdx);
+    expect(lintIdx).toBeLessThan(buildIdx);
+    expect(buildIdx).toBeLessThan(typecheckIdx);
+    expect(typecheckIdx).toBeLessThan(testIdx);
     expect(verifySection).not.toContain("public/wasm/handlab_sw3d.wasm");
     expect(verifySection).not.toContain("release-artifacts");
     expect(verifySection).not.toContain("actions/upload-artifact");

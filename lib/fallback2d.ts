@@ -191,6 +191,7 @@ export class HandLabFallbackEngine {
   private orbitLastY = 0;
   private lastSw3dSig = 0;
   private rgbCache = new Map<string, number>();
+  private cachedAccentNum = SCENE_THEMES.light.cursor;
   private cachedSw3dColors = {
     line: 0xf59e0b,
     snap: 0x2e7d46,
@@ -283,9 +284,10 @@ export class HandLabFallbackEngine {
     this.skelRenderer = new HandSkeletonRenderer({
       canvas: opts.skel,
       video: opts.video,
-      observeResize: false,
-      hashSkip: false,
-      defer: false,
+      observeResize: true,
+      hashSkip: true,
+      defer: true,
+      getAccentColor: () => this.cachedAccentNum,
     });
     this.pipeline = new HandCameraPipeline({
       video: opts.video,
@@ -905,6 +907,7 @@ export class HandLabFallbackEngine {
         ? ACCENTS[scheme].dark.scene
         : ACCENTS[scheme].light.scene;
     }
+    this.cachedAccentNum = accentNum;
     const accentCss = `#${accentNum.toString(16).padStart(6, "0")}`;
     const ar = (accentNum >> 16) & 255;
     const ag = (accentNum >> 8) & 255;
@@ -1348,7 +1351,7 @@ export class HandLabFallbackEngine {
 
   /** Shared tail of both detection paths (inline + worker), 2D flavor. */
   private processHands(hands: NormalizedLandmark[][]): void {
-    this.skelRenderer.draw(hands, this.pinchState || this.pinchState2);
+    this.skelRenderer.queue(hands, () => this.pinchState || this.pinchState2);
     if (!hands.length) {
       if (++this.lostFrames >= 4) this.resetHandInput();
       return;

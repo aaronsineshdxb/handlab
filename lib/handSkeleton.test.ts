@@ -6,6 +6,15 @@ import {
   createMirroredCoverProjection,
   hashHandLandmarks,
 } from "./handSkeleton";
+import { sceneThemeNow } from "./theme";
+
+vi.mock("./theme", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./theme")>();
+  return {
+    ...actual,
+    sceneThemeNow: vi.fn(actual.sceneThemeNow),
+  };
+});
 
 function makeHand(offsetX = 0, offsetY = 0): NormalizedLandmark[] {
   return Array.from({ length: 21 }, (_, i) => ({
@@ -123,6 +132,7 @@ describe("HandSkeletonRenderer", () => {
   let cancelledRafs: number[];
 
   beforeEach(() => {
+    vi.mocked(sceneThemeNow).mockClear();
     rafQueue = new Map();
     nextRafId = 1;
     cancelledRafs = [];
@@ -241,5 +251,125 @@ describe("HandSkeletonRenderer", () => {
     expect(disconnect).toHaveBeenCalledTimes(1);
     flushRaf();
     expect(ctx.clearRect).toHaveBeenCalledTimes(2);
+  });
+
+  it("uses getAccentColor without calling sceneThemeNow and repaints on accent change", () => {
+    let accent = 0x112233;
+    const ctx = makeFakeContext();
+    const canvas = makeFakeCanvas(ctx, 248, 140);
+    const video = makeFakeVideo(640, 480);
+    const renderer = new HandSkeletonRenderer({
+      canvas,
+      video,
+      observeResize: true,
+      hashSkip: true,
+      defer: true,
+      getAccentColor: () => accent,
+    });
+
+    const hand = makeHand();
+    renderer.queue([hand], () => false);
+    flushRaf();
+    expect(ctx.clearRect).toHaveBeenCalledTimes(1);
+    expect(ctx.strokeStyle).toBe("rgba(17,34,51,.92)");
+    expect(sceneThemeNow).not.toHaveBeenCalled();
+
+    // Unchanged hand and accent -> skipped.
+    renderer.queue([hand], () => false);
+    flushRaf();
+    expect(ctx.clearRect).toHaveBeenCalledTimes(1);
+    expect(sceneThemeNow).not.toHaveBeenCalled();
+
+    // Theme accent changes while hand stays still -> repaints with new accent.
+    accent = 0x445566;
+    renderer.queue([hand], () => false);
+    flushRaf();
+    expect(ctx.clearRect).toHaveBeenCalledTimes(2);
+    expect(ctx.strokeStyle).toBe("rgba(68,85,102,.92)");
+    expect(sceneThemeNow).not.toHaveBeenCalled();
+
+    renderer.dispose();
+  });
+
+  it("eliminates per-frame layout reads, redundant repaints, and sceneThemeNow calls across a 30 Hz sequence", () => {
+    const makeTrackedCanvas = (ctx: ReturnType<typeof makeFakeContext>) => {
+      let widthReads = 0;
+      let heightReads = 0;
+      const canvas = {
+        width: 0,
+        height: 0,
+        get clientWidth() {
+          widthReads++;
+          return 248;
+        },
+        get clientHeight() {
+          heightReads++;
+          return 140;
+        },
+        getContext: vi.fn(() => ctx),
+      } as unknown as HTMLCanvasElement;
+      return {
+        canvas,
+        getLayoutReads: () => ({ widthReads, heightReads }),
+      };
+    };
+
+    // 30 frames at 30 Hz: 10 stationary, 5 moving, 15 stationary.
+    const frames: NormalizedLandmark[][][] = [];
+    for (let i = 0; i < 10; i++) frames.push([makeHand(0, 0)]);
+    for (let i = 1; i <= 5; i++) frames.push([makeHand(i * 0.05, 0)]);
+    for (let i = 0; i < 15; i++) frames.push([makeHand(0.25, 0)]);
+
+    // Before: uncached synchronous mode without getAccentColor.
+    const beforeCtx = makeFakeContext();
+    const beforeTracked = makeTrackedCanvas(beforeCtx);
+    const beforeRenderer = new HandSkeletonRenderer({
+      canvas: beforeTracked.canvas,
+      video: makeFakeVideo(),
+      observeResize: false,
+      hashSkip: false,
+      defer: false,
+    });
+    for (const hands of frames) {
+      beforeRenderer.draw(hands, false);
+    }
+    const beforeReads = beforeTracked.getLayoutReads();
+    const beforeThemeCalls = vi.mocked(sceneThemeNow).mock.calls.length;
+    const beforeRepaints = beforeCtx.clearRect.mock.calls.length;
+    beforeRenderer.dispose();
+
+    expect(beforeReads.widthReads).toBe(31);
+    expect(beforeReads.heightReads).toBe(31);
+    expect(beforeRepaints).toBe(30);
+    expect(beforeThemeCalls).toBe(30);
+
+    // After: cached ResizeObserver + hashSkip + deferred rAF + getAccentColor.
+    vi.mocked(sceneThemeNow).mockClear();
+    const afterCtx = makeFakeContext();
+    const afterTracked = makeTrackedCanvas(afterCtx);
+    const afterRenderer = new HandSkeletonRenderer({
+      canvas: afterTracked.canvas,
+      video: makeFakeVideo(),
+      observeResize: true,
+      hashSkip: true,
+      defer: true,
+      getAccentColor: () => 0x0ea5e9,
+    });
+    for (const hands of frames) {
+      afterRenderer.queue(hands, () => false);
+      flushRaf();
+    }
+    const afterReads = afterTracked.getLayoutReads();
+    const afterThemeCalls = vi.mocked(sceneThemeNow).mock.calls.length;
+    const afterRepaints = afterCtx.clearRect.mock.calls.length;
+    afterRenderer.dispose();
+
+    // Only initial constructor reads; zero per-frame layout reads.
+    expect(afterReads.widthReads).toBe(1);
+    expect(afterReads.heightReads).toBe(1);
+    // Only 6 unique poses drawn (1 initial + 5 moving); 24 unchanged frames skipped.
+    expect(afterRepaints).toBe(6);
+    // Zero sceneThemeNow() DOM/storage calls.
+    expect(afterThemeCalls).toBe(0);
   });
 });

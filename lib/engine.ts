@@ -880,6 +880,7 @@ export class HandLabEngine {
       observeResize: true,
       hashSkip: true,
       defer: true,
+      getAccentColor: () => this.cursorRest,
     });
     this.pipeline = new HandCameraPipeline({
       video: opts.video,
