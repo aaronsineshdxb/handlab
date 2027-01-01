@@ -389,9 +389,6 @@ function LessonsDrawerFeature({
           <UploadIcon size={13} />
           <span>Import lesson</span>
         </button>
-        <a className="sc-chip" href="/teacher">
-          Teacher desk
-        </a>
       </div>
       <input
         ref={lessonFileRef}

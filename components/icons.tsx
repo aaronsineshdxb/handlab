@@ -184,6 +184,15 @@ export function RotateCwIcon({ size = 14, ...props }: IconProps) {
   );
 }
 
+export function UndoIcon({ size = 14, ...props }: IconProps) {
+  return (
+    <svg {...base(size, props)}>
+      <path d="M7.5 11.5L3.5 7.5L7.5 3.5" />
+      <path d="M3.5 7.5H12A4.5 4.5 0 0 1 16.5 12A4.5 4.5 0 0 1 12 16.5H9.5" />
+    </svg>
+  );
+}
+
 export function GridIcon({ size = 14, ...props }: IconProps) {
   return (
     <svg {...base(size, props)}>
