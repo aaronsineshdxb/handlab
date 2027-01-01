@@ -34,19 +34,61 @@ function relativeTime(ts: number): string {
 // 304 polls without re-rendering TeacherPage or forcing server payloads.
 const tickListeners = new Set<() => void>();
 let tickTimer: ReturnType<typeof setInterval> | null = null;
+let tickVisibilityListener: (() => void) | null = null;
+
+function isDocumentHidden(): boolean {
+  return typeof document !== "undefined" && document.hidden;
+}
+
+function notifyTickListeners(): void {
+  for (const fn of tickListeners) fn();
+}
+
+function stopTickTimer(): void {
+  if (tickTimer !== null) {
+    clearInterval(tickTimer);
+    tickTimer = null;
+  }
+}
+
+function startTickTimer(): void {
+  if (tickTimer !== null || isDocumentHidden()) return;
+  tickTimer = setInterval(() => {
+    if (isDocumentHidden()) {
+      stopTickTimer();
+      return;
+    }
+    notifyTickListeners();
+  }, 5000);
+}
+
+function handleTickVisibilityChange(): void {
+  if (isDocumentHidden()) {
+    stopTickTimer();
+    return;
+  }
+  notifyTickListeners();
+  startTickTimer();
+}
 
 function subscribeTimeTick(listener: () => void): () => void {
   tickListeners.add(listener);
-  if (tickTimer === null) {
-    tickTimer = setInterval(() => {
-      for (const fn of tickListeners) fn();
-    }, 5000);
+  if (tickVisibilityListener === null && typeof document !== "undefined") {
+    tickVisibilityListener = handleTickVisibilityChange;
+    document.addEventListener("visibilitychange", tickVisibilityListener);
   }
+  startTickTimer();
   return () => {
     tickListeners.delete(listener);
-    if (tickListeners.size === 0 && tickTimer !== null) {
-      clearInterval(tickTimer);
-      tickTimer = null;
+    if (tickListeners.size === 0) {
+      stopTickTimer();
+      if (tickVisibilityListener !== null && typeof document !== "undefined") {
+        document.removeEventListener(
+          "visibilitychange",
+          tickVisibilityListener,
+        );
+        tickVisibilityListener = null;
+      }
     }
   };
 }
@@ -108,31 +150,102 @@ export default function TeacherPage() {
   useEffect(() => {
     if (!hosting || ended) return;
     let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let controller: AbortController | null = null;
     etagRef.current = null;
-    const poll = (): void => {
-      fetchClassState(hosting.code, hosting.token, etagRef.current)
-        .then((res) => {
-          if (cancelled) return;
-          if (res.etag) etagRef.current = res.etag;
-          // A poll that succeeds again clears an earlier failure: one Wi-Fi
-          // blip used to leave its error on screen for the rest of the class.
-          if (errorRef.current !== null) setError(null);
-          if (!res.modified) return;
-          setState(res.state);
-          if (res.state.closed) setEnded(true);
-        })
-        .catch((err: unknown) => {
-          if (cancelled) return;
-          setError(
-            err instanceof Error ? err.message : "roster refresh failed",
-          );
-        });
+
+    const clearTimer = (): void => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
     };
-    poll();
-    const timer = setInterval(poll, 3000);
+
+    const abortInFlight = (): void => {
+      if (controller !== null) {
+        controller.abort();
+        controller = null;
+      }
+    };
+
+    const scheduleNext = (): void => {
+      if (cancelled || isDocumentHidden()) return;
+      clearTimer();
+      timer = setTimeout(() => {
+        timer = null;
+        void poll();
+      }, 3000);
+    };
+
+    const poll = async (): Promise<void> => {
+      if (cancelled || isDocumentHidden() || controller !== null) return;
+      clearTimer();
+      const nextController = new AbortController();
+      controller = nextController;
+      const { signal } = nextController;
+      let shouldScheduleNext = true;
+
+      try {
+        const res = await fetchClassState(
+          hosting.code,
+          hosting.token,
+          etagRef.current,
+          signal,
+        );
+        if (cancelled || signal.aborted) return;
+        if (res.etag) etagRef.current = res.etag;
+        // A poll that succeeds again clears an earlier failure: one Wi-Fi
+        // blip used to leave its error on screen for the rest of the class.
+        if (errorRef.current !== null) setError(null);
+        if (!res.modified) return;
+        setState(res.state);
+        if (res.state.closed) {
+          shouldScheduleNext = false;
+          setEnded(true);
+        }
+      } catch (err: unknown) {
+        if (cancelled || signal.aborted) return;
+        setError(err instanceof Error ? err.message : "roster refresh failed");
+      } finally {
+        if (controller === nextController) {
+          controller = null;
+        }
+        if (
+          !cancelled &&
+          !signal.aborted &&
+          shouldScheduleNext &&
+          !isDocumentHidden()
+        ) {
+          scheduleNext();
+        }
+      }
+    };
+
+    const onVisibilityChange = (): void => {
+      if (cancelled) return;
+      if (isDocumentHidden()) {
+        clearTimer();
+        abortInFlight();
+        return;
+      }
+      void poll();
+    };
+
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
+
+    if (!isDocumentHidden()) {
+      void poll();
+    }
+
     return () => {
       cancelled = true;
-      clearInterval(timer);
+      clearTimer();
+      abortInFlight();
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
     };
   }, [hosting, ended]);
 
