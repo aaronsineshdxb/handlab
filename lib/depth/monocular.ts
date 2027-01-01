@@ -1,4 +1,11 @@
-import { MONO_GAIN, clampDepth, freshness, sampleTip, tipZ } from "./fusion";
+import {
+  MIN_CONFIDENCE,
+  MONO_GAIN,
+  clampDepth,
+  freshness,
+  sampleTip,
+  tipZ,
+} from "./fusion";
 import {
   DA_V2_MODEL_ID,
   DEPTH_BYTES,
@@ -229,6 +236,9 @@ export class DepthAnythingV2Provider implements DepthProvider {
 
   async start(video: HTMLVideoElement): Promise<void> {
     if (this.running) return;
+    if (isConstrainedDevice(readDeviceSignals())) {
+      return;
+    }
     this.running = true;
     this.video = video;
     const webgpu = await hasWebGPU();
@@ -412,23 +422,29 @@ export class DepthAnythingV2Provider implements DepthProvider {
     return false;
   }
 
-  resetAnchor(): void {
+  resetAnchor(clearMap = false): void {
     this.anchorZ = null;
     this.anchorSamples = 0;
     this.lastSampledMapT = 0;
+    if (clearMap) this.map = null;
   }
 
   sample(u: number, v: number): DepthSample | null {
     const map = this.map;
     if (!map || this.status !== "live") return null;
     if (!(map.std > 1e-9)) return null; // degenerate flat map
+    const conf = freshness(performance.now(), map.t);
+    if (conf < MIN_CONFIDENCE) {
+      this.map = null;
+      return null;
+    }
     const tip = sampleTip(map.data, map.w, map.h, u, v, map.median);
     const z = tipZ(tip, map.median, map.std);
     if (this.anchorZ === null) {
       this.anchorZ = z; // auto-anchor on first sample
       this.anchorSamples = 1;
       this.lastSampledMapT = map.t;
-      return { dzMeters: 0, confidence: 1, source: "monocular" };
+      return { dzMeters: 0, confidence: conf, source: "monocular" };
     }
     // Fast initial anchor stabilization over the first 3 depth maps,
     // followed by a very gentle drift so resting depth stays centered.
@@ -440,7 +456,7 @@ export class DepthAnythingV2Provider implements DepthProvider {
     }
     return {
       dzMeters: clampDepth((z - this.anchorZ) * MONO_GAIN),
-      confidence: freshness(performance.now(), map.t),
+      confidence: conf,
       source: "monocular",
     };
   }

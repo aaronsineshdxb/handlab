@@ -13,6 +13,7 @@ import type { ClassState } from "../../lib/classroom/types";
 import { useStatusAnnouncer } from "../../components/LiveAnnouncer";
 import PageShell from "../../components/bits/PageShell";
 import StatusBanner from "../../components/bits/StatusBanner";
+import FormField from "../../components/bits/FormField";
 import { mapClassroomError } from "../../lib/classroom/errorMessages";
 
 type BannerError = {
@@ -41,19 +42,61 @@ function relativeTime(ts: number): string {
 // 304 polls without re-rendering TeacherPage or forcing server payloads.
 const tickListeners = new Set<() => void>();
 let tickTimer: ReturnType<typeof setInterval> | null = null;
+let tickVisibilityListener: (() => void) | null = null;
+
+function isDocumentHidden(): boolean {
+  return typeof document !== "undefined" && document.hidden;
+}
+
+function notifyTickListeners(): void {
+  for (const fn of tickListeners) fn();
+}
+
+function stopTickTimer(): void {
+  if (tickTimer !== null) {
+    clearInterval(tickTimer);
+    tickTimer = null;
+  }
+}
+
+function startTickTimer(): void {
+  if (tickTimer !== null || isDocumentHidden()) return;
+  tickTimer = setInterval(() => {
+    if (isDocumentHidden()) {
+      stopTickTimer();
+      return;
+    }
+    notifyTickListeners();
+  }, 5000);
+}
+
+function handleTickVisibilityChange(): void {
+  if (isDocumentHidden()) {
+    stopTickTimer();
+    return;
+  }
+  notifyTickListeners();
+  startTickTimer();
+}
 
 function subscribeTimeTick(listener: () => void): () => void {
   tickListeners.add(listener);
-  if (tickTimer === null) {
-    tickTimer = setInterval(() => {
-      for (const fn of tickListeners) fn();
-    }, 5000);
+  if (tickVisibilityListener === null && typeof document !== "undefined") {
+    tickVisibilityListener = handleTickVisibilityChange;
+    document.addEventListener("visibilitychange", tickVisibilityListener);
   }
+  startTickTimer();
   return () => {
     tickListeners.delete(listener);
-    if (tickListeners.size === 0 && tickTimer !== null) {
-      clearInterval(tickTimer);
-      tickTimer = null;
+    if (tickListeners.size === 0) {
+      stopTickTimer();
+      if (tickVisibilityListener !== null && typeof document !== "undefined") {
+        document.removeEventListener(
+          "visibilitychange",
+          tickVisibilityListener,
+        );
+        tickVisibilityListener = null;
+      }
     }
   };
 }
@@ -77,6 +120,7 @@ export default function TeacherPage() {
   const [hosting, setHosting] = useState<Hosting | null>(() => readHosting());
   const [state, setState] = useState<ClassState | null>(null);
   const [bannerError, setBannerError] = useState<BannerError | null>(null);
+  const [hostError, setHostError] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<"host" | "close" | null>(null);
   const [pollStopped, setPollStopped] = useState(false);
   const busy = busyAction !== null;
@@ -109,6 +153,7 @@ export default function TeacherPage() {
     setEnded(false);
     setPollStopped(false);
     setBannerError(null);
+    setHostError(null);
   }, []);
 
   const code = hosting?.code ?? "";
@@ -131,62 +176,129 @@ export default function TeacherPage() {
   useEffect(() => {
     if (!hosting || ended || pollStopped) return;
     let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let controller: AbortController | null = null;
     etagRef.current = null;
-    let timer: ReturnType<typeof setInterval> | null = null;
-    const poll = (): void => {
-      fetchClassState(hosting.code, hosting.token, etagRef.current)
-        .then((res) => {
-          if (cancelled) return;
-          if (res.etag) etagRef.current = res.etag;
-          // A poll that succeeds again clears an earlier transient failure.
-          if (errorRef.current !== null) setBannerError(null);
-          if (!res.modified) return;
-          setState(res.state);
-          if (res.state.closed) setEnded(true);
-        })
-        .catch((err: unknown) => {
-          if (cancelled) return;
-          const mapped = mapClassroomError(err);
-          if (mapped.stopPolling) {
-            cancelled = true;
-            if (timer !== null) {
-              clearInterval(timer);
-              timer = null;
-            }
-            setPollStopped(true);
-            setBannerError({
-              message: mapped.message,
-              recovery: mapped.recovery,
-              fatal: true,
-            });
-            return;
-          }
+    const clearTimer = (): void => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    };
+
+    const abortInFlight = (): void => {
+      if (controller !== null) {
+        controller.abort();
+        controller = null;
+      }
+    };
+
+    const scheduleNext = (): void => {
+      if (cancelled || isDocumentHidden()) return;
+      clearTimer();
+      timer = setTimeout(() => {
+        timer = null;
+        void poll();
+      }, 3000);
+    };
+
+    const poll = async (): Promise<void> => {
+      if (cancelled || isDocumentHidden() || controller !== null) return;
+      clearTimer();
+      const nextController = new AbortController();
+      controller = nextController;
+      const { signal } = nextController;
+      let shouldScheduleNext = true;
+
+      try {
+        const res = await fetchClassState(
+          hosting.code,
+          hosting.token,
+          etagRef.current,
+          signal,
+        );
+        if (cancelled || signal.aborted) return;
+        if (res.etag) etagRef.current = res.etag;
+        // A poll that succeeds again clears an earlier failure: one Wi-Fi
+        // blip used to leave its error on screen for the rest of the class.
+        if (errorRef.current !== null) setBannerError(null);
+        if (!res.modified) return;
+        setState(res.state);
+        if (res.state.closed) {
+          shouldScheduleNext = false;
+          setEnded(true);
+        }
+      } catch (err: unknown) {
+        if (cancelled || signal.aborted) return;
+        const mapped = mapClassroomError(err);
+        if (mapped.stopPolling) {
+          shouldScheduleNext = false;
+          setPollStopped(true);
           setBannerError({
             message: mapped.message,
             recovery: mapped.recovery,
-            fatal: false,
+            fatal: true,
           });
+          return;
+        }
+        setBannerError({
+          message: mapped.message,
+          recovery: mapped.recovery,
+          fatal: false,
         });
+      } finally {
+        if (controller === nextController) {
+          controller = null;
+        }
+        if (
+          !cancelled &&
+          !signal.aborted &&
+          shouldScheduleNext &&
+          !isDocumentHidden()
+        ) {
+          scheduleNext();
+        }
+      }
     };
-    poll();
-    timer = setInterval(poll, 3000);
+
+    const onVisibilityChange = (): void => {
+      if (cancelled) return;
+      if (isDocumentHidden()) {
+        clearTimer();
+        abortInFlight();
+        return;
+      }
+      void poll();
+    };
+
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
+
+    if (!isDocumentHidden()) {
+      void poll();
+    }
+
     return () => {
       cancelled = true;
-      if (timer !== null) clearInterval(timer);
+      clearTimer();
+      abortInFlight();
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
     };
   }, [hosting, ended, pollStopped]);
 
   const host = useCallback(async (): Promise<void> => {
     const trimmedSecret = hostSecret.trim();
     if (!trimmedSecret) {
-      setBannerError({
-        message: "Host passcode is required.",
-        recovery:
-          "Enter the passcode from the server terminal or HANDLAB_HOST_SECRET.",
-      });
+      setHostError(
+        "Enter the host passcode from the server terminal or HANDLAB_HOST_SECRET.",
+      );
       return;
     }
     setBusyAction("host");
+    setHostError(null);
     setBannerError(null);
     setPollStopped(false);
     try {
@@ -201,14 +313,11 @@ export default function TeacherPage() {
       } catch {
         /* private mode — hosting just won't survive a reload */
       }
+      setBannerError(null);
       setHosting(res);
       setJoinUrl(window.location.origin);
     } catch (err) {
-      const mapped = mapClassroomError(err);
-      setBannerError({
-        message: mapped.message,
-        recovery: mapped.recovery,
-      });
+      setHostError(err instanceof Error ? err.message : "could not host");
     } finally {
       setBusyAction(null);
     }
@@ -408,27 +517,35 @@ export default function TeacherPage() {
           <h2 className="teacher-card__label">2 · Host</h2>
           <form
             className="teacher-host-form"
+            noValidate
             onSubmit={(e) => {
               e.preventDefault();
               void host();
             }}
           >
-            <label className="teacher-field">
-              <span className="teacher-card__label">Host passcode</span>
-              <input
-                type="password"
-                className="teacher-input"
-                value={hostSecret}
-                onChange={(e) => {
-                  const next = e.target.value;
-                  setHostSecret(next);
-                  saveHostSecret(next);
-                }}
-                placeholder="From server terminal or HANDLAB_HOST_SECRET"
-                autoComplete="off"
-                spellCheck={false}
-              />
-            </label>
+            <FormField
+              label="Host passcode"
+              hint="From the server terminal or HANDLAB_HOST_SECRET."
+              error={hostError}
+            >
+              {(controlProps) => (
+                <input
+                  {...controlProps}
+                  type="password"
+                  className="teacher-input"
+                  value={hostSecret}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setHostSecret(next);
+                    saveHostSecret(next);
+                    setHostError(null);
+                  }}
+                  aria-required="true"
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+              )}
+            </FormField>
             <button
               type="submit"
               className="btn teacher-host-btn"
