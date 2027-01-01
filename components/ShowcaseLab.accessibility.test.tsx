@@ -22,56 +22,63 @@ vi.mock("../lib/softwareGl", () => ({
   isSoftwareWebGL: () => true,
 }));
 
-vi.mock("../lib/fallback2d", () => {
-  class MockFallbackEngine {
-    private emit?: (updater: (prev: UiState) => UiState) => void;
-    constructor(opts?: {
-      emit?: (updater: (prev: UiState) => UiState) => void;
-    }) {
-      this.emit = opts?.emit;
-    }
-    setCameraDistance = vi.fn();
-    setShape = vi.fn();
-    exportScene = vi.fn(() => ({ objects: [], chains: [] }));
-    placeCenter = vi.fn();
-    setWireframe = vi.fn();
-    setMaterialMode = vi.fn();
-    setDetail = vi.fn();
-    setClip = vi.fn();
-    setShortcutsEnabled = vi.fn();
-    setSpawnScale = vi.fn();
-    setLineMode = vi.fn((on: boolean) => {
-      this.emit?.((prev) => ({ ...prev, lineMode: on }));
-    });
-    exportCheckSnap = vi.fn(
-      (quizAnswers: Record<string, number>): SceneSnap => ({
-        objects: [],
-        chains: [],
-        quizAnswers,
-      }),
-    );
-    getSceneObjects = vi.fn((): SceneObjectSummary[] => []);
-    selectObjectByIndex = vi.fn();
-    cycleSelection = vi.fn();
-    nudgeSelectedOrCursor = vi.fn();
-    deleteSelected = vi.fn();
-    placeCurrentShape = vi.fn();
-    dropLinePointAtCursor = vi.fn();
-    finishLine = vi.fn(() => {
-      this.emit?.((prev) => ({ ...prev, lineMode: false }));
-    });
-    orbitCameraBy = vi.fn();
-    zoomCameraBy = vi.fn();
-    resetCameraView = vi.fn();
-    dispose = vi.fn();
+let lastEngine: MockFallbackEngine | null = null;
+function setLastEngine(engine: MockFallbackEngine) {
+  lastEngine = engine;
+}
+
+class MockFallbackEngine {
+  private emit?: (updater: (prev: UiState) => UiState) => void;
+  setCameraDistance = vi.fn();
+  setShape = vi.fn();
+  exportScene = vi.fn(() => ({ objects: [], chains: [] }));
+  placeCenter = vi.fn();
+  setWireframe = vi.fn();
+  setMaterialMode = vi.fn();
+  setDetail = vi.fn();
+  setClip = vi.fn();
+  setShortcutsEnabled = vi.fn();
+  setSpawnScale = vi.fn();
+  setLineMode = vi.fn((on: boolean) => {
+    this.emit?.((prev) => ({ ...prev, lineMode: on }));
+  });
+  undo = vi.fn();
+  toggleSpin = vi.fn();
+  toggleGrid = vi.fn();
+  recenter = vi.fn();
+  clearAll = vi.fn();
+  clearLines = vi.fn();
+  exportCheckSnap = vi.fn((quizAnswers: Record<string, number>): SceneSnap => ({
+    objects: [],
+    chains: [],
+    quizAnswers,
+  }));
+  getSceneObjects = vi.fn((): SceneObjectSummary[] => []);
+  selectObjectByIndex = vi.fn();
+  cycleSelection = vi.fn();
+  nudgeSelectedOrCursor = vi.fn();
+  deleteSelected = vi.fn();
+  placeCurrentShape = vi.fn();
+  dropLinePointAtCursor = vi.fn();
+  finishLine = vi.fn(() => {
+    this.emit?.((prev) => ({ ...prev, lineMode: false }));
+  });
+  orbitCameraBy = vi.fn();
+  zoomCameraBy = vi.fn();
+  resetCameraView = vi.fn();
+  dispose = vi.fn();
+
+  constructor(opts?: { emit?: (updater: (prev: UiState) => UiState) => void }) {
+    this.emit = opts?.emit;
+    setLastEngine(this);
   }
-  return {
-    isSoftwareWebGL: () => true,
-    HandLabFallbackEngine: MockFallbackEngine as unknown as new (
-      opts: unknown,
-    ) => LabEngine,
-  };
-});
+}
+
+vi.mock("../lib/fallback2d", () => ({
+  HandLabFallbackEngine: MockFallbackEngine as unknown as new (
+    opts: unknown,
+  ) => LabEngine,
+}));
 
 import DomainSwitcher from "./DomainSwitcher";
 import SceneController from "./SceneController";
@@ -171,7 +178,7 @@ describe("DomainSwitcher accessible names", () => {
       return accessible;
     });
 
-    expect(names).toEqual(["GEO Geometry", "VR Immersive"]);
+    expect(names).toEqual(["VR Immersive", "Teacher desk"]);
   });
 });
 
@@ -197,13 +204,14 @@ describe("ShowcaseLab rail accessible names", () => {
       byVisible.set(visible.toLowerCase(), accessible);
     }
 
+    expect(byVisible.has("learn")).toBe(false);
     expect(byVisible.get("shapes")).toBe("Shapes");
-    expect(byVisible.get("lines")).toBe("Lines and measure tools");
+    expect(byVisible.get("measure")).toBe("Measure and line tools");
     expect(byVisible.get("control")).toBe("Control scene");
     expect(byVisible.get("camera")).toBe("Camera preview");
     expect(byVisible.get("math")).toBe("Math panel");
-    expect(byVisible.get("learn")).toBe("Learn lessons");
-    expect(byVisible.get("scene")).toBe("Scene and settings");
+    expect(byVisible.get("lessons")).toBe("Lessons");
+    expect(byVisible.get("settings")).toBe("Settings and scene");
     expect(byVisible.get("help")).toBe("Help and gesture map");
   });
 });
@@ -391,10 +399,199 @@ describe("ShowcaseLab SolidMath focus restoration", () => {
     expect(document.activeElement).toBe(mathBtn);
   });
 
+  it("displays Basic and Studio mode options, auto-opens SolidMath on Studio, and preserves Studio state across Basic toggles", async () => {
+    // Start on a narrow viewport so SolidMath begins closed.
+    Object.defineProperty(window, "innerWidth", {
+      value: 760,
+      configurable: true,
+    });
+    const container = await mountLab();
+
+    const modeButtons = Array.from(
+      container.querySelectorAll<HTMLButtonElement>(".sc-mode button"),
+    );
+    expect(modeButtons.map((b) => normalizeText(b.textContent))).toEqual([
+      "Basic",
+      "Studio",
+    ]);
+
+    const [basicBtn, studioBtn] = modeButtons;
+    expect(container.querySelector("#solid-math-panel")).toBeNull();
+
+    // Switching to Studio opens SolidMath and reveals Studio sections.
+    await act(async () => {
+      studioBtn.click();
+      await Promise.resolve();
+    });
+    const panel = container.querySelector("#solid-math-panel");
+    expect(panel).not.toBeNull();
+    expect(panel!.textContent).toContain("Mesh & material");
+    expect(panel!.textContent).toContain("Cross-section slice");
+    expect(panel!.textContent).toContain("2D net");
+
+    // Enable Wireframe and Y-axis cross-section slice.
+    const findChip = (label: string) =>
+      Array.from(
+        container.querySelectorAll<HTMLButtonElement>(
+          "#solid-math-panel button.sc-chip",
+        ),
+      ).find((b) => normalizeText(b.textContent) === label);
+
+    const wireBtn = findChip("Wireframe");
+    const yBtn = findChip("Y");
+    expect(wireBtn).toBeDefined();
+    expect(yBtn).toBeDefined();
+
+    await act(async () => {
+      wireBtn!.click();
+      yBtn!.click();
+      await Promise.resolve();
+    });
+    expect(wireBtn!.getAttribute("aria-pressed")).toBe("true");
+    expect(yBtn!.getAttribute("aria-pressed")).toBe("true");
+    expect(lastEngine?.setWireframe).toHaveBeenLastCalledWith(true);
+    expect(lastEngine?.setClip).toHaveBeenLastCalledWith("y", 0);
+
+    // Switching to Basic resets the 3D engine to DEFAULT_STUDIO without wiping studioState.
+    await act(async () => {
+      basicBtn.click();
+      await Promise.resolve();
+    });
+    expect(lastEngine?.setWireframe).toHaveBeenLastCalledWith(false);
+    expect(lastEngine?.setClip).toHaveBeenLastCalledWith(null, 0);
+
+    // Returning to Studio restores Wireframe and Y-axis slice in both UI and engine.
+    await act(async () => {
+      studioBtn.click();
+      await Promise.resolve();
+    });
+    expect(findChip("Wireframe")?.getAttribute("aria-pressed")).toBe("true");
+    expect(findChip("Y")?.getAttribute("aria-pressed")).toBe("true");
+    expect(lastEngine?.setWireframe).toHaveBeenLastCalledWith(true);
+    expect(lastEngine?.setClip).toHaveBeenLastCalledWith("y", 0);
+  });
+
+  it("exposes Undo, Spin, Grid, and Recenter in the floating canvas action bar and omits them from Shapes", async () => {
+    const container = await mountLab();
+
+    const actionButtons = Array.from(
+      container.querySelectorAll<HTMLButtonElement>(
+        ".sc-canvas-actions button.sc-canvas-btn",
+      ),
+    );
+    expect(actionButtons.map((b) => normalizeText(b.textContent))).toEqual([
+      "Undo",
+      "Spin",
+      "Grid",
+      "Recenter",
+    ]);
+
+    await act(async () => {
+      actionButtons[0].click();
+      actionButtons[1].click();
+      actionButtons[2].click();
+      actionButtons[3].click();
+      await Promise.resolve();
+    });
+    expect(lastEngine?.undo).toHaveBeenCalledTimes(1);
+    expect(lastEngine?.toggleSpin).toHaveBeenCalledTimes(1);
+    expect(lastEngine?.toggleGrid).toHaveBeenCalledTimes(1);
+    expect(lastEngine?.recenter).toHaveBeenCalledTimes(1);
+
+    const shapesBtn = container.querySelector<HTMLButtonElement>(
+      'nav.sc-rail button[aria-label="Shapes"]',
+    );
+    expect(shapesBtn).not.toBeNull();
+    await act(async () => {
+      shapesBtn!.click();
+      await Promise.resolve();
+    });
+    const shapesDrawer = container.querySelector("#sc-drawer-shapes");
+    expect(shapesDrawer).not.toBeNull();
+    const shapesText = shapesDrawer!.textContent ?? "";
+    expect(shapesText).not.toContain("Spin");
+    expect(shapesText).not.toContain("Grid");
+    expect(shapesText).not.toContain("Recenter");
+  });
+
+  it("omits Undo and Clear solids from Measure while keeping Clear lines", async () => {
+    const container = await mountLab();
+    const measureBtn = container.querySelector<HTMLButtonElement>(
+      'nav.sc-rail button[aria-label="Measure and line tools"]',
+    );
+    expect(measureBtn).not.toBeNull();
+    await act(async () => {
+      measureBtn!.click();
+      await Promise.resolve();
+    });
+    const measureDrawer = container.querySelector("#sc-drawer-line");
+    expect(measureDrawer).not.toBeNull();
+    const measureText = measureDrawer!.textContent ?? "";
+    expect(measureText).toContain("Clear lines");
+    expect(measureText).not.toContain("Undo");
+    expect(measureText).not.toContain("Clear solids");
+  });
+
+  it("houses Display, Scene (with Clear solids), and Ghost overlay in Settings", async () => {
+    const container = await mountLab();
+    const settingsBtn = container.querySelector<HTMLButtonElement>(
+      'nav.sc-rail button[aria-label="Settings and scene"]',
+    );
+    expect(settingsBtn).not.toBeNull();
+    await act(async () => {
+      settingsBtn!.click();
+      await Promise.resolve();
+    });
+    const settingsDrawer = container.querySelector("#sc-drawer-settings");
+    expect(settingsDrawer).not.toBeNull();
+    const settingsText = settingsDrawer!.textContent ?? "";
+    expect(settingsText).toContain("Display");
+    expect(settingsText).toContain("Scene");
+    expect(settingsText).toContain("Save");
+    expect(settingsText).toContain("Load");
+    expect(settingsText).toContain("Export JSON");
+    expect(settingsText).toContain("Import JSON");
+    expect(settingsText).toContain("Clear solids");
+    expect(settingsText).toContain("Ghost overlay");
+
+    const clearSolidsBtn = Array.from(
+      settingsDrawer!.querySelectorAll<HTMLButtonElement>("button"),
+    ).find((b) => normalizeText(b.textContent) === "Clear solids");
+    expect(clearSolidsBtn).toBeDefined();
+    await act(async () => {
+      clearSolidsBtn!.click();
+      await Promise.resolve();
+    });
+    expect(lastEngine?.clearAll).toHaveBeenCalledTimes(1);
+  });
+
+  it("omits Teacher desk from the Lessons drawer", async () => {
+    const container = await mountLab();
+    const lessonsBtn = container.querySelector<HTMLButtonElement>(
+      'nav.sc-rail button[aria-label="Lessons"]',
+    );
+    expect(lessonsBtn).not.toBeNull();
+    await act(async () => {
+      lessonsBtn!.click();
+      await Promise.resolve();
+    });
+    const lessonsDrawer = container.querySelector("#sc-drawer-lessons");
+    expect(lessonsDrawer).not.toBeNull();
+    for (let i = 0; i < 60; i++) {
+      if ((lessonsDrawer!.textContent ?? "").includes("Export lesson")) break;
+      await act(async () => {
+        await new Promise<void>((resolve) => setTimeout(resolve, 10));
+      });
+    }
+    expect(lessonsDrawer!.textContent ?? "").toContain("Export lesson");
+    expect(lessonsDrawer!.textContent ?? "").not.toContain("Teacher desk");
+    expect(lessonsDrawer!.querySelector('a[href="/teacher"]')).toBeNull();
+  });
+
   it("moves focus from Lines drawer Finish to Place shape chip when line mode exits", async () => {
     const container = await mountLab();
     const linesBtn = container.querySelector<HTMLButtonElement>(
-      'nav.sc-rail button[aria-label="Lines and measure tools"]',
+      'nav.sc-rail button[aria-label="Measure and line tools"]',
     );
     expect(linesBtn).not.toBeNull();
 
