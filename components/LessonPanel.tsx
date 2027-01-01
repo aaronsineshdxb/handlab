@@ -62,6 +62,49 @@ export function getVisibleStepIndexes(
   }, []);
 }
 
+interface NextLessonCandidate {
+  lesson: Lesson;
+  unlocked: boolean;
+}
+
+function getNextLessonCandidate(
+  lesson: Lesson,
+  lessons: readonly Lesson[],
+  playlists: readonly Playlist[] | undefined,
+  progressAll: Record<string, Progress> | undefined,
+  view: LessonPanelView,
+): NextLessonCandidate | null {
+  const activePlaylist = playlists?.find((pl) =>
+    pl.lessonIds.includes(lesson.id),
+  );
+  if (activePlaylist) {
+    const unlockedUpTo = firstLockedIndex(
+      activePlaylist,
+      lessons,
+      progressAll ?? {},
+    );
+    const currentPlaylistIdx = activePlaylist.lessonIds.indexOf(lesson.id);
+    for (
+      let i = currentPlaylistIdx + 1;
+      i < activePlaylist.lessonIds.length;
+      i++
+    ) {
+      const candidateId = activePlaylist.lessonIds[i]!;
+      const candidate = lessons.find(({ id }) => id === candidateId);
+      if (candidate) {
+        return { lesson: candidate, unlocked: i < unlockedUpTo };
+      }
+    }
+    if (view === "courses") return null;
+  }
+
+  const currentIdx = lessons.findIndex(({ id }) => id === lesson.id);
+  if (currentIdx >= 0 && currentIdx + 1 < lessons.length) {
+    return { lesson: lessons[currentIdx + 1]!, unlocked: true };
+  }
+  return null;
+}
+
 export interface LessonPanelProps {
   lessons: Lesson[];
   active: string | null;
@@ -136,7 +179,6 @@ function LessonPanel({
   const [ghostOn, setGhostOn] = useState(false);
   const ghostRef = useRef(false);
   const hintTextRef = useRef<HTMLParagraphElement>(null);
-  const ghostStatusRef = useRef<HTMLParagraphElement>(null);
   const stepHeadingRef = useRef<HTMLHeadingElement>(null);
   const backBtnRef = useRef<HTMLButtonElement>(null);
   const nextBtnRef = useRef<HTMLButtonElement>(null);
@@ -200,14 +242,20 @@ function LessonPanel({
     setGhostOn(false);
   }, [active, stepIdx, step?.id, quizCheck?.question, quizRun]);
 
+  useEffect(() => {
+    ghostRef.current = ghostOn;
+  }, [ghostOn]);
+
   // Ghost overlay cleanup: leaving a step (or the lesson) that had the
   // solution ghost showing clears it in the engine.
   useEffect(() => {
-    ghostRef.current = ghostOn;
     return () => {
-      if (ghostRef.current) onShowSolution?.(null);
+      if (ghostRef.current) {
+        ghostRef.current = false;
+        onShowSolution?.(null);
+      }
     };
-  }, [active, stepIdx, step?.id, ghostOn, onShowSolution]);
+  }, [active, stepIdx, step?.id, onShowSolution]);
 
   // A wrong attempt reveals the hint, so it is a hint used exactly as if
   // "Show hint" was pressed — and like it, counted once per step. Only when
@@ -273,6 +321,25 @@ function LessonPanel({
   }));
   const sceneIncomplete = checkStatus.some((c) => !c.passed);
   const stepBlocked = quizIncomplete || numericIncomplete || sceneIncomplete;
+  const isFinalStepComplete = Boolean(
+    lesson && step && nextStepIdx === undefined && !stepBlocked,
+  );
+  const nextLessonCandidate =
+    lesson && isFinalStepComplete
+      ? getNextLessonCandidate(lesson, lessons, playlists, progressAll, view)
+      : null;
+  const totalVisibleSteps = Math.max(
+    visibleStepIndexes.length,
+    lesson?.steps.length ?? 1,
+  );
+  const activeStepNumber =
+    activeStepPosition >= 0 ? activeStepPosition + 1 : stepIdx + 1;
+  const progressLabel = progress?.done
+    ? "Completed"
+    : resumeStepIdx !== stepIdx
+      ? `Resume · Step ${resumeStepIdx + 1}`
+      : `Step ${activeStepNumber} of ${totalVisibleSteps}`;
+  const completionScorePercent = progress ? scorePercent : 100;
 
   const resetQuiz = () => {
     setCompletedQuizKey(null);
@@ -329,7 +396,15 @@ function LessonPanel({
       )}
       {lesson && progress && (
         <div className="lesson-panel__progress">
-          <span className="m-sub">Resume · Step {resumeStepIdx + 1}</span>
+          <span className="m-sub">
+            {progress.done ? (
+              <>
+                Completed · <strong>{lesson.title}</strong>
+              </>
+            ) : (
+              progressLabel
+            )}
+          </span>
           <span
             role="progressbar"
             aria-label="Lesson score"
@@ -457,7 +532,7 @@ function LessonPanel({
                   tabIndex={-1}
                   className="solid-math__h lesson-panel__h"
                 >
-                  Step {activeStepPosition + 1}
+                  Step {activeStepPosition + 1} of {visibleStepIndexes.length}
                 </h3>
                 <p>{step.title}</p>
               </div>
@@ -487,33 +562,31 @@ function LessonPanel({
                   Hint: {step.hint}
                 </p>
               )}
-              {step.solution && ghostAvailable && !ghostOn && (
+              {step.solution && ghostAvailable && (
                 <button
                   type="button"
                   className="btn ghost lesson-panel__ladder-btn"
+                  aria-pressed={ghostOn}
                   onClick={() => {
+                    if (ghostOn) {
+                      ghostRef.current = false;
+                      onShowSolution?.(null);
+                      setGhostOn(false);
+                      announce("Solution guide hidden.", "polite");
+                      return;
+                    }
                     const accepted = onShowSolution?.(
                       JSON.stringify(step.solution),
                     );
                     if (accepted === false) return;
-                    requestFocus(ghostStatusRef);
+                    ghostRef.current = true;
                     setGhostOn(true);
                     onHintUsed?.();
+                    announce("Solution guide showing.", "polite");
                   }}
                 >
-                  Show me
+                  {ghostOn ? "Hide guide" : "Show me"}
                 </button>
-              )}
-              {ghostOn && (
-                <p
-                  ref={ghostStatusRef}
-                  tabIndex={-1}
-                  className="m-sub lesson-panel__text"
-                  role="status"
-                >
-                  Solution ghost showing — match it, then hide it by going back
-                  or forward.
-                </p>
               )}
               {checkStatus.length > 0 && (
                 <ul
@@ -546,7 +619,7 @@ function LessonPanel({
                   question={quizCheck.question}
                   options={quizCheck.options}
                   answerIndex={quizCheck.answer}
-                  hint={step.hint ?? step.prompt ?? step.title}
+                  hint={step.hint}
                   onAnswer={handleQuizAnswer}
                 />
               )}
@@ -563,41 +636,108 @@ function LessonPanel({
             </>
           )}
 
-          <div className="tool-row lesson-panel__nav">
-            <button
-              ref={backBtnRef}
-              type="button"
-              className="btn ghost"
-              disabled={previousStepIdx === undefined}
-              onClick={() => {
-                if (previousStepIdx === undefined) return;
-                requestFocus([nextBtnRef, stepHeadingRef]);
-                resetQuiz();
-                onBack(previousStepIdx);
-              }}
+          {(!isFinalStepComplete || previousStepIdx !== undefined) && (
+            <div className="tool-row lesson-panel__nav">
+              <button
+                ref={backBtnRef}
+                type="button"
+                className="btn ghost"
+                disabled={previousStepIdx === undefined}
+                onClick={() => {
+                  if (previousStepIdx === undefined) return;
+                  requestFocus([nextBtnRef, stepHeadingRef]);
+                  resetQuiz();
+                  onBack(previousStepIdx);
+                }}
+              >
+                Back
+              </button>
+              {!isFinalStepComplete && (
+                <button
+                  ref={nextBtnRef}
+                  type="button"
+                  className="btn"
+                  disabled={nextStepIdx === undefined || stepBlocked}
+                  aria-describedby={
+                    nextStepIdx !== undefined && stepBlocked
+                      ? "next-blocked"
+                      : undefined
+                  }
+                  onClick={() => {
+                    if (nextStepIdx === undefined) return;
+                    requestFocus([stepHeadingRef, backBtnRef]);
+                    resetQuiz();
+                    onNext(nextStepIdx);
+                  }}
+                >
+                  Next
+                </button>
+              )}
+            </div>
+          )}
+          {isFinalStepComplete && lesson && (
+            <section
+              className="lesson-complete"
+              aria-label={`${lesson.title} complete`}
             >
-              Back
-            </button>
-            <button
-              ref={nextBtnRef}
-              type="button"
-              className="btn"
-              disabled={nextStepIdx === undefined || stepBlocked}
-              aria-describedby={
-                nextStepIdx !== undefined && stepBlocked
-                  ? "next-blocked"
-                  : undefined
-              }
-              onClick={() => {
-                if (nextStepIdx === undefined) return;
-                requestFocus([stepHeadingRef, backBtnRef]);
-                resetQuiz();
-                onNext(nextStepIdx);
-              }}
-            >
-              Next
-            </button>
-          </div>
+              <div className="lesson-complete__head">
+                <div className="lesson-complete__title-wrap">
+                  <span className="lesson-complete__badge" aria-hidden="true">
+                    <CheckIcon size={13} aria-hidden="true" />
+                  </span>
+                  <p className="lesson-complete__title">
+                    {lesson.title} complete
+                  </p>
+                </div>
+                <span
+                  role="progressbar"
+                  aria-label="Lesson completion score"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={completionScorePercent}
+                  className="lesson-panel__ring"
+                  style={{
+                    background: `conic-gradient(var(--color-good) ${completionScorePercent}%, var(--color-rule) 0)`,
+                  }}
+                >
+                  <span className="lesson-panel__ring-inner">
+                    {completionScorePercent}%
+                  </span>
+                </span>
+              </div>
+              <div className="lesson-complete__actions">
+                {nextLessonCandidate && (
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={!nextLessonCandidate.unlocked}
+                    title={
+                      nextLessonCandidate.unlocked
+                        ? undefined
+                        : "Finish the previous lesson to unlock"
+                    }
+                    onClick={() => {
+                      if (!nextLessonCandidate.unlocked) return;
+                      resetQuiz();
+                      onSelect(nextLessonCandidate.lesson.id);
+                    }}
+                  >
+                    Next lesson: {nextLessonCandidate.lesson.title}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn ghost"
+                  onClick={() => {
+                    resetQuiz();
+                    onSelect(lesson.id);
+                  }}
+                >
+                  Back to lessons
+                </button>
+              </div>
+            </section>
+          )}
           {nextStepIdx !== undefined && stepBlocked && (
             <p
               id="next-blocked"
