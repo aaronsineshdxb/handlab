@@ -57,6 +57,7 @@ import {
   ORBIT_STEP,
   ZOOM_FINE_STEP,
   ZOOM_STEP,
+  cycleSelectionIndex,
   formatCoords,
   isEditableEventTarget,
   type SceneObjectSummary,
@@ -770,15 +771,13 @@ export class HandLabFallbackEngine {
   }
 
   cycleSelection(delta = 1): void {
-    const n = this.objs.length;
-    if (n === 0) {
-      this.toast("no placed solids to select");
-      return;
-    }
-    const cur = this.selected ? this.objs.indexOf(this.selected) : -1;
-    const step = delta >= 0 ? 1 : -1;
-    const next = cur === -1 ? (step > 0 ? 0 : n - 1) : (cur + step + n) % n;
-    this.selectObjectByIndex(next);
+    const next = cycleSelectionIndex(
+      this.objs.length,
+      this.selected ? this.objs.indexOf(this.selected) : -1,
+      delta,
+    );
+    if (next === null) this.toast("no placed solids to select");
+    else this.selectObjectByIndex(next);
   }
 
   nudgeSelectedOrCursor(dx: number, dy: number, dz: number): void {

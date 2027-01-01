@@ -60,12 +60,21 @@ import {
   type SceneChrome,
 } from "./three/sceneChrome";
 import {
+  buildSceneObjectSummaries,
+  findNearestMesh,
+  orbitThreeCamera,
+  selectMeshByIndex,
+  serializeSceneMeshes,
+  zoomThreeCamera,
+} from "./three/sceneHelpers";
+import {
   KEYBOARD_FINE_STEP,
   KEYBOARD_STEP,
   ORBIT_FINE_STEP,
   ORBIT_STEP,
   ZOOM_FINE_STEP,
   ZOOM_STEP,
+  cycleSelectionIndex,
   formatCoords,
   isEditableEventTarget,
   type SceneControlApi,
@@ -1125,43 +1134,30 @@ export class HandLabEngine {
   }
 
   getSceneObjects(): SceneObjectSummary[] {
-    return this.spawnables.map((m, index) => {
-      const mat = m.material as THREE.MeshStandardMaterial | undefined;
-      const color = mat?.color ? `#${mat.color.getHexString()}` : this.color;
-      return {
-        index,
-        shape: this.shapeOf(m),
-        color,
-        position: [m.position.x, m.position.y, m.position.z],
-        selected: m === this.selected,
-      };
-    });
+    return buildSceneObjectSummaries(
+      this.spawnables,
+      this.selected,
+      (m) => this.shapeOf(m),
+      this.color,
+    );
   }
 
   selectObjectByIndex(index: number | null): void {
-    if (index === null) {
-      this.setSelected(null);
-      this.toast("selection cleared");
-      return;
-    }
-    const target = this.spawnables[index];
-    if (!target) return;
-    this.setSelected(target);
-    const s = this.shapeOf(target);
-    const p = target.position;
-    this.toast(`selected #${index + 1} ${s} at ${formatCoords(p.x, p.y, p.z)}`);
+    selectMeshByIndex(this.spawnables, index, {
+      setSelected: (m) => this.setSelected(m),
+      shapeOf: (m) => this.shapeOf(m),
+      toast: (msg) => this.toast(msg),
+    });
   }
 
   cycleSelection(delta = 1): void {
-    const n = this.spawnables.length;
-    if (n === 0) {
-      this.toast("no placed solids to select");
-      return;
-    }
-    const cur = this.selected ? this.spawnables.indexOf(this.selected) : -1;
-    const step = delta >= 0 ? 1 : -1;
-    const next = cur === -1 ? (step > 0 ? 0 : n - 1) : (cur + step + n) % n;
-    this.selectObjectByIndex(next);
+    const next = cycleSelectionIndex(
+      this.spawnables.length,
+      this.selected ? this.spawnables.indexOf(this.selected) : -1,
+      delta,
+    );
+    if (next === null) this.toast("no placed solids to select");
+    else this.selectObjectByIndex(next);
   }
 
   nudgeSelectedOrCursor(dx: number, dy: number, dz: number): void {
@@ -1218,28 +1214,27 @@ export class HandLabEngine {
   }
 
   orbitCameraBy(dAzimuth: number, dPolar: number): void {
-    this._v1.copy(this.camera.position).sub(this.controls.target);
-    if (this._v1.lengthSq() < 1e-6) this._v1.set(0, 0.3, this.defaultCamDist);
-    this._sph.setFromVector3(this._v1);
-    this._sph.theta += dAzimuth;
-    this._sph.phi = Math.max(
-      0.15,
-      Math.min(Math.PI - 0.15, this._sph.phi + dPolar),
+    orbitThreeCamera(
+      this.camera,
+      this.controls,
+      this._v1,
+      this._sph,
+      dAzimuth,
+      dPolar,
+      [0, 0.3, this.defaultCamDist],
     );
-    this._v1.setFromSpherical(this._sph);
-    this.camera.position.copy(this.controls.target).add(this._v1);
-    this.controls.update();
   }
 
   zoomCameraBy(delta: number): void {
-    this._v1.copy(this.camera.position).sub(this.controls.target);
-    if (this._v1.lengthSq() < 1e-6) this._v1.set(0, 0.3, this.defaultCamDist);
-    const minD = this.controls.minDistance || 3;
-    const maxD = this.controls.maxDistance || 16;
-    const nextDist = Math.max(minD, Math.min(maxD, this._v1.length() + delta));
-    this._v1.setLength(nextDist);
-    this.camera.position.copy(this.controls.target).add(this._v1);
-    this.controls.update();
+    zoomThreeCamera(
+      this.camera,
+      this.controls,
+      this._v1,
+      delta,
+      [0, 0.3, this.defaultCamDist],
+      3,
+      16,
+    );
   }
 
   resetCameraView(): void {
@@ -1384,13 +1379,7 @@ export class HandLabEngine {
   exportScene(): SceneData {
     return {
       version: 1,
-      objects: this.spawnables.map((m) => ({
-        s: this.shapeOf(m),
-        c: `#${(m.material as THREE.MeshStandardMaterial).color.getHexString()}`,
-        p: [m.position.x, m.position.y, m.position.z],
-        r: [m.rotation.x, m.rotation.y, m.rotation.z],
-        k: [m.scale.x, m.scale.y, m.scale.z],
-      })),
+      objects: serializeSceneMeshes(this.spawnables, (m) => this.shapeOf(m)),
       chains: this.polylines.map((L) =>
         L.pts.map((p) => [p.x, p.y, p.z] as [number, number, number]),
       ),
@@ -1869,18 +1858,7 @@ export class HandLabEngine {
   }
 
   private nearestTo(p: THREE.Vector3, r = 1.0): THREE.Mesh | null {
-    let best: THREE.Mesh | null = null;
-    // Squared comparison: distanceTo does a sqrt per object, and this runs on
-    // the frame path. r <= 1 so r*r is exact for the radii we use.
-    let bd2 = r * r;
-    for (const m of this.spawnables) {
-      const d2 = m.position.distanceToSquared(p);
-      if (d2 < bd2) {
-        bd2 = d2;
-        best = m;
-      }
-    }
-    return best;
+    return findNearestMesh(this.spawnables, p, r);
   }
 
   private setHover(m: THREE.Mesh | null): void {
