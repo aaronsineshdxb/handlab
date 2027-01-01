@@ -162,22 +162,63 @@ if (part === "all" || part === "camera") {
   );
 
   // Restart: fps must not double (a second hand loop used to stack per restart).
+  // Wait for the video element to swap to a new MediaStream so we don't
+  // resolve on the pre-click "Restart camera" label before the restart runs.
+  await page.evaluate(() => {
+    window.__prevCamStream = document.querySelector("video")?.srcObject ?? null;
+  });
   await camButton(page).click({ force: true });
   await page.waitForFunction(
-    () =>
-      document
-        .querySelector("header.sc-header button.sc-btn")
-        ?.textContent?.trim() === "Restart camera",
+    () => {
+      const stream = document.querySelector("video")?.srcObject ?? null;
+      return (
+        stream !== null &&
+        stream !== window.__prevCamStream &&
+        document
+          .querySelector("header.sc-header button.sc-btn")
+          ?.textContent?.trim() === "Restart camera"
+      );
+    },
     null,
     { timeout: 90000 },
   );
-  await sleep(2500);
-  const fps2 = await hud(page, "t-fps");
+  // Compare the HUD readout against the actual browser rAF rate over the same
+  // post-restart window. Comparing raw fps1 vs fps2 across separate sleeps
+  // flakes when cold-start warmup depresses fps1 (e.g. 19 -> 28 fps), whereas
+  // a stacked handLoop increments the HUD counter ~2x per rAF regardless of load.
+  const fpsCheck = await page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const el = document.getElementById("t-fps");
+        if (!el) {
+          resolve({ hudText: null, rafFps: 0 });
+          return;
+        }
+        let rafTicks = 0;
+        const t0 = performance.now();
+        const tick = (now) => {
+          rafTicks++;
+          const elapsed = now - t0;
+          if (elapsed >= 2200) {
+            resolve({
+              hudText: el.textContent,
+              rafFps: (rafTicks * 1000) / elapsed,
+            });
+            return;
+          }
+          requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      }),
+  );
+  const fps2 = fpsCheck.hudText;
   const num = (s) => Number((s ?? "").match(/([\d.]+)/)?.[1] ?? NaN);
   check(
     "HUD frame rate is unchanged after a restart",
-    Math.abs(num(fps1) - num(fps2)) <= Math.max(3, 0.25 * num(fps1)),
-    `${fps1} -> ${fps2}`,
+    fpsCheck.rafFps > 0 &&
+      Math.abs(num(fps2) - fpsCheck.rafFps) <=
+        Math.max(3, 0.25 * fpsCheck.rafFps),
+    `${fps1} -> ${fps2} (actual rAF: ${fpsCheck.rafFps.toFixed(1)} fps)`,
   );
 
   // A failed restart must keep the working stream (deny the camera first).
