@@ -322,6 +322,30 @@ describe("Event-driven on-demand rendering across all three engines", () => {
     expect(setTextSpy).toHaveBeenCalledTimes(0);
   });
 
+  it("HandLabEngine keeps the depth meter and drop line on the cursor", () => {
+    const ctx = makeWebGLEngine();
+    cleanups.push(ctx.cleanup);
+    const { dropLine } = ctx.engine as unknown as {
+      dropLine: {
+        geometry: { attributes: { position: { getZ: (i: number) => number } } };
+      };
+    };
+
+    for (const [dz, text, width] of [
+      [2, "2.0", 75],
+      [-4, "-2.0", 25],
+    ] as const) {
+      ctx.engine.nudgeSelectedOrCursor(0, 0, dz);
+      raf.advanceMs(3000, 16);
+      expect(ctx.hud["t-z"].textContent).toBe(text);
+      expect(parseFloat(ctx.hud.depthi.style.width)).toBe(width);
+      expect(dropLine.geometry.attributes.position.getZ(0)).toBeCloseTo(
+        Number(text),
+        3,
+      );
+    }
+  });
+
   it("HandLabEngine in reducedMotion renders a single frame per input event and stops scheduling rAF", () => {
     const ctx = makeWebGLEngine();
     cleanups.push(ctx.cleanup);
