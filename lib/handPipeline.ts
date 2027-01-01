@@ -30,6 +30,11 @@ import { perf } from "./perf/recorder";
 
 export type CamState = "idle" | "loading" | "live";
 
+export type CamStage =
+  "idle" | "requesting-camera" | "loading-model" | "starting-video" | "live";
+
+export type CamErrorContext = "start" | "restart" | "disconnected";
+
 /**
  * Unpack a worker landmark buffer (21 x,y,z triplets) back into the
  * NormalizedLandmark shape the gesture math (drive) and skeleton preview
@@ -70,6 +75,8 @@ export interface HandCameraPipelineOpts {
   fpsSuffix: string;
   setHudText: (id: "t-model" | "t-fps" | "t-detect", text: string) => void;
   emitCam: (state: CamState) => void;
+  onCamStage?: (stage: CamStage) => void;
+  onCamError?: (err: unknown, context: CamErrorContext) => void;
   toast: (msg: string) => void;
   onHands: (
     hands: NormalizedLandmark[][],
@@ -153,9 +160,8 @@ export class HandCameraPipeline {
     // The pipeline being replaced. Nothing touches it until the swap below,
     // so a restart that fails before then keeps tracking on it.
     const prevStream = this.stream;
-    if (!prevStream) {
-      this.opts.setHudText("t-model", "hand model: loading…");
-    }
+    this.opts.setHudText("t-model", "requesting camera & loading hand model…");
+    this.opts.onCamStage?.("requesting-camera");
     this.opts.emitCam("loading");
     const timeoutMs = this.opts.timeoutMs ?? 30000;
     const acquire = this.opts.acquireCameraFn ?? acquireCamera;
@@ -163,6 +169,7 @@ export class HandCameraPipeline {
     const loadInline =
       this.opts.loadInlineLandmarker ?? this.defaultLoadInlineLandmarker;
     try {
+      let modelSettled = false;
       // Start webcam permission/hardware warm-up in parallel with MediaPipe WASM/model load.
       // acquireCamera stops a stream that arrives after this request was
       // cancelled, disposed or timed out — one nobody would consume.
@@ -176,6 +183,15 @@ export class HandCameraPipeline {
           },
         },
         () => !stale() && !this.disposed,
+      );
+      void streamPromise.then(
+        () => {
+          if (!stale() && !this.disposed && !modelSettled) {
+            this.opts.setHudText("t-model", "loading hand model…");
+            this.opts.onCamStage?.("loading-model");
+          }
+        },
+        () => undefined,
       );
       // Preferred path: the detector worker owns MediaPipe entirely, so
       // inference never blocks the render loop. Created synchronously here so
@@ -191,28 +207,32 @@ export class HandCameraPipeline {
       const wasmUrl = gz ? WASM_GZ_URL : WASM_URL;
       const modelUrl = gz ? MODEL_GZ_URL : MODEL_URL;
       const modelPromise = (async () => {
-        if (nextTracker) {
-          try {
-            const started = await withTimeout(
-              nextTracker.start(wasmUrl, modelUrl),
-              timeoutMs,
-              "model load",
-            );
-            if (stale() || this.disposed) {
-              nextTracker.dispose();
-              nextTracker = null;
+        try {
+          if (nextTracker) {
+            try {
+              const started = await withTimeout(
+                nextTracker.start(wasmUrl, modelUrl),
+                timeoutMs,
+                "model load",
+              );
+              if (stale() || this.disposed) {
+                nextTracker.dispose();
+                nextTracker = null;
+                return null;
+              }
+              this.trackerUsedCpu = started.usedCpu;
               return null;
+            } catch {
+              // the stale branch above may already have disposed + nulled it
+              nextTracker?.dispose();
+              nextTracker = null;
+              // fall through to the inline path
             }
-            this.trackerUsedCpu = started.usedCpu;
-            return null;
-          } catch {
-            // the stale branch above may already have disposed + nulled it
-            nextTracker?.dispose();
-            nextTracker = null;
-            // fall through to the inline path
           }
+          return await loadInline(wasmUrl, modelUrl, stale);
+        } finally {
+          modelSettled = true;
         }
-        return loadInline(wasmUrl, modelUrl, stale);
       })();
       let nextLandmarker: HandLandmarker | null = null;
       let usedCpu = false;
@@ -278,6 +298,7 @@ export class HandCameraPipeline {
         ?.getVideoTracks?.()[0]
         ?.removeEventListener("ended", this.onTrackEnded);
       prevStream?.getTracks().forEach((t) => t.stop());
+      this.opts.onCamStage?.("starting-video");
       const video = this.opts.video;
       video.srcObject = stream;
       await video.play();
@@ -300,6 +321,7 @@ export class HandCameraPipeline {
         "t-model",
         this.opts.modelLiveLabel(this.landmarkerUsedCpu),
       );
+      this.opts.onCamStage?.("live");
       this.opts.emitCam("live");
       this.opts.toast(this.opts.liveToast);
       this.opts.onCamLive?.();
@@ -318,15 +340,24 @@ export class HandCameraPipeline {
       if (prevStream && this.stream === prevStream) {
         // Restart failed before the swap: the previous stream and model were
         // never touched, so tracking simply continues on them.
-        this.opts.toast(
-          "webcam restart failed, keeping previous stream: " + msg,
-        );
+        if (this.opts.onCamError) {
+          this.opts.onCamError(err, "restart");
+        } else {
+          this.opts.toast(
+            "webcam restart failed, keeping previous stream: " + msg,
+          );
+        }
+        this.opts.onCamStage?.("live");
         this.opts.emitCam("live");
         return;
       }
       // First start, or the swap already replaced the previous pipeline.
       this.cameraLost();
-      this.opts.toast("camera/model failed: " + msg);
+      if (this.opts.onCamError) {
+        this.opts.onCamError(err, "start");
+      } else {
+        this.opts.toast("camera/model failed: " + msg);
+      }
     } finally {
       if (req === this.camRequest) this.camStarting = false;
     }
@@ -338,9 +369,11 @@ export class HandCameraPipeline {
     this.camStarting = false;
     if (!this._camLive) {
       this.opts.setHudText("t-model", "camera unavailable — mouse fallback");
+      this.opts.onCamStage?.("idle");
       this.opts.emitCam("idle");
       this.opts.toast("model load cancelled");
     } else {
+      this.opts.onCamStage?.("live");
       this.opts.emitCam("live");
     }
   }
@@ -385,6 +418,7 @@ export class HandCameraPipeline {
     this.opts.onHandLost();
     this.opts.onCamLost?.();
     this.opts.setHudText("t-model", "camera unavailable — mouse fallback");
+    this.opts.onCamStage?.("idle");
     this.opts.setHudText("t-fps", "—" + this.opts.fpsSuffix);
     this.opts.setHudText("t-detect", "— ms");
     this.opts.emitCam("idle");
@@ -399,7 +433,11 @@ export class HandCameraPipeline {
   private onTrackEnded = (): void => {
     if (this.disposed || !this.stream) return;
     this.cameraLost();
-    this.opts.toast("camera disconnected — click to restart");
+    if (this.opts.onCamError) {
+      this.opts.onCamError(new Error("camera disconnected"), "disconnected");
+    } else {
+      this.opts.toast("camera disconnected — click to restart");
+    }
   };
 
   /**

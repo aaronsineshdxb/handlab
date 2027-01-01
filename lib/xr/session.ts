@@ -31,12 +31,18 @@ export async function isVRSupported(): Promise<boolean> {
   }
 }
 
-export function supportHint(): string {
-  if (typeof window === "undefined") return "checking…";
-  if (!xrApiPresent())
-    return "WebXR unavailable — use Quest Browser or Chrome + Immersive Web Emulator";
-  if (needsHTTPS()) return "VR needs HTTPS — open the deployed Vercel URL";
-  return "checking headset…";
+export function supportHint(supported?: boolean | null): string {
+  if (typeof window === "undefined") return "Checking headset…";
+  if (needsHTTPS()) {
+    return "VR needs HTTPS — open the deployed HTTPS URL. Desktop orbit preview is active.";
+  }
+  if (!xrApiPresent() || supported === false) {
+    return "No VR headset detected. Desktop orbit preview is active.";
+  }
+  if (supported === true) {
+    return "VR headset ready.";
+  }
+  return "Checking headset…";
 }
 
 export async function requestVRSession(): Promise<XRSession> {

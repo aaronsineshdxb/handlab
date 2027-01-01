@@ -234,7 +234,7 @@ describe("ShowcaseLab mouse-first cues and contextualized hand telemetry", () =>
   it("keeps lines rail button active and shows persistent Line mode · On pill with exit button after closing drawer", async () => {
     const container = await mountLab();
     const linesBtn = container.querySelector(
-      'button[aria-label="Lines and measure tools"]',
+      'button[aria-label="Measure and line tools"]',
     ) as HTMLButtonElement;
 
     expect(linesBtn.classList.contains("active")).toBe(false);
@@ -275,7 +275,7 @@ describe("ShowcaseLab mouse-first cues and contextualized hand telemetry", () =>
   it("hides Hand span slider and ruler note until Ruler is toggled on", async () => {
     const container = await mountLab();
     const linesBtn = container.querySelector(
-      'button[aria-label="Lines and measure tools"]',
+      'button[aria-label="Measure and line tools"]',
     ) as HTMLButtonElement;
 
     act(() => {
@@ -344,7 +344,7 @@ describe("ShowcaseLab mouse-first cues and contextualized hand telemetry", () =>
     expect(hint).not.toBeNull();
     expect(hint?.textContent).toContain("Click canvas to place");
     expect(hint?.textContent).toContain("Drag to move");
-    expect(hint?.textContent).toContain("Learn");
+    expect(hint?.textContent).toContain("Lessons");
 
     // Manual dismiss persists in localStorage.
     const closeBtn = hint?.querySelector(
@@ -399,7 +399,7 @@ describe("ShowcaseLab mouse-first cues and contextualized hand telemetry", () =>
     expect(webcamIdx).toBeGreaterThan(mouseIdx);
 
     for (const token of [
-      "1–0",
+      "1–9",
       "Shift+1–5",
       "P",
       "Shift+click",

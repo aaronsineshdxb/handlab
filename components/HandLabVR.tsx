@@ -5,11 +5,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { VR_SHAPES, VRHandLabEngine, type VrUiState } from "../lib/vr-engine";
 import type { SceneObjectSummary } from "../lib/sceneControl";
 import { isVRSupported, supportHint, xrApiPresent } from "../lib/xr/session";
+import { mapWebGLError } from "../lib/errorMessages";
 import { loadShortcutsEnabled, saveShortcutsEnabled } from "../lib/shortcuts";
 import { clearToast, showToast as showToastEl } from "../lib/toast";
 import { useFocusPanel } from "../lib/useFocusPanel";
 import Magnet from "./bits/Magnet";
 import ColorWell from "./bits/ColorWell";
+import StatusBanner from "./bits/StatusBanner";
 import ThemeToggle from "./bits/ThemeToggle";
 import { AccentSection } from "./bits/AccentPicker";
 import SceneController from "./SceneController";
@@ -49,7 +51,11 @@ export default function HandLabVR() {
   const [ui, setUi] = useState<VrUiState>(initial);
   const [fatal, setFatal] = useState<string | null>(null);
   const [supported, setSupported] = useState<boolean | null>(null);
+  const [checkingXr, setCheckingXr] = useState(false);
+  const [bannerDismissed, setBannerDismissed] = useState(false);
+  const [vrError, setVrError] = useState<string | null>(null);
   const [entering, setEntering] = useState(false);
+  const mountedRef = useRef(true);
   const [isMobileViewport, setIsMobileViewport] = useState(
     matchesMobileVrViewport,
   );
@@ -105,6 +111,21 @@ export default function HandLabVR() {
     returnFocusRef: hintToggleRef,
   });
 
+  const checkVrSupport = useCallback(async () => {
+    setBannerDismissed(false);
+    setVrError(null);
+    if (!xrApiPresent()) {
+      setSupported(false);
+      setCheckingXr(false);
+      return;
+    }
+    setCheckingXr(true);
+    const ok = await isVRSupported();
+    if (!mountedRef.current) return;
+    setSupported(ok);
+    setCheckingXr(false);
+  }, []);
+
   useEffect(() => {
     const el = toolbarRef.current;
     if (!el) return;
@@ -129,6 +150,7 @@ export default function HandLabVR() {
   }, [mobileToolsOpen, sceneControlsOpen, ui.lineMode, ui.xr, supported]);
 
   useEffect(() => {
+    mountedRef.current = true;
     if (!canvasRef.current || !toastRef.current) return;
     const toastEl = toastRef.current;
     let engine: VRHandLabEngine | null = null;
@@ -152,21 +174,14 @@ export default function HandLabVR() {
       return;
     }
     engineRef.current = engine;
-    let dead = false;
-    if (!xrApiPresent()) {
-      setSupported(false);
-    } else {
-      void isVRSupported().then((ok) => {
-        if (!dead) setSupported(ok);
-      });
-    }
+    void checkVrSupport();
     return () => {
-      dead = true;
+      mountedRef.current = false;
       clearToast(toastEl);
       engine?.dispose();
       engineRef.current = null;
     };
-  }, []);
+  }, [checkVrSupport]);
 
   const eng = () => engineRef.current;
 
@@ -228,11 +243,14 @@ export default function HandLabVR() {
     const e = eng();
     if (!e) return;
     setEntering(true);
+    setVrError(null);
     try {
       await e.enterVR();
     } catch (err) {
       console.error("Failed to enter VR", err);
-      showToast("Could not start VR session");
+      setVrError(
+        "Couldn't start the VR session. Check your headset connection and try again.",
+      );
     } finally {
       setEntering(false);
     }
@@ -320,22 +338,32 @@ export default function HandLabVR() {
     prevHintRef.current = ui.hint;
   }, [announce, ui.hint]);
 
-  if (fatal)
+  if (fatal) {
+    const mapped = mapWebGLError(fatal);
     return (
       <main id="main-content" tabIndex={-1} className="vr-fatal">
         <div role="alert">
           <h1>
             hand<span>lab</span> vr
           </h1>
-          <p>{fatal}</p>
-          <p>
-            <Link className="btn" href="/">
+          <p>{mapped.message}</p>
+          {mapped.recovery && <p>{mapped.recovery}</p>}
+          <div className="vr-fatal__actions">
+            <button
+              type="button"
+              className="btn"
+              onClick={() => window.location.reload()}
+            >
+              Retry
+            </button>
+            <Link className="btn ghost" href="/">
               Back to desktop lab
             </Link>
-          </p>
+          </div>
         </div>
       </main>
     );
+  }
 
   return (
     <div className="vr-root">
@@ -377,6 +405,41 @@ export default function HandLabVR() {
           </div>
           <p>WebXR workspace · scenes sync with desktop lab</p>
         </div>
+        <div className="vr-banner-slot">
+          {vrError ? (
+            <StatusBanner
+              id="vr-status-banner"
+              tone="error"
+              message={vrError}
+              action={{
+                label: "Retry",
+                onClick: () => void onEnterVR(),
+                disabled: entering,
+              }}
+              onDismiss={() => setVrError(null)}
+              dismissLabel="Dismiss VR error"
+            />
+          ) : supported === null || checkingXr ? (
+            <StatusBanner
+              id="vr-status-banner"
+              tone="loading"
+              message="Checking for a VR headset…"
+            />
+          ) : supported === false && !bannerDismissed ? (
+            <StatusBanner
+              id="vr-status-banner"
+              tone="info"
+              message={supportHint(false)}
+              action={{
+                label: "Check again",
+                onClick: () => void checkVrSupport(),
+                disabled: checkingXr,
+              }}
+              onDismiss={() => setBannerDismissed(true)}
+              dismissLabel="Dismiss status banner"
+            />
+          ) : null}
+        </div>
         <div className="status-cards">
           <div className="stat">
             <span className="stat__label">XR</span>
@@ -409,7 +472,7 @@ export default function HandLabVR() {
             disabled={supported !== true || entering}
             title={
               supported === false
-                ? supportHint()
+                ? supportHint(false)
                 : "Request immersive-vr session"
             }
             onClick={() => void onEnterVR()}
@@ -422,14 +485,11 @@ export default function HandLabVR() {
               : entering
                 ? "Entering…"
                 : supported === false
-                  ? "Not supported"
-                  : "Enter VR"}
+                  ? "VR unavailable"
+                  : supported === null
+                    ? "Checking VR…"
+                    : "Enter VR"}
           </button>
-          {supported === false && (
-            <div className="m-sub">
-              {supportHint()} — desktop orbit preview still works.
-            </div>
-          )}
           {ui.xr === "presenting" && (
             <button
               type="button"

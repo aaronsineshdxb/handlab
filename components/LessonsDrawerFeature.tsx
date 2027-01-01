@@ -46,6 +46,9 @@ export interface LessonsDrawerFeatureProps {
   showToast: (msg: string) => void;
   onActiveLessonChange: (active: boolean) => void;
   onReady: () => void;
+  initialClassCode?: string;
+  autoFocusJoinName?: boolean;
+  onClassJoined?: () => void;
 }
 
 function downloadFile(name: string, url: string) {
@@ -66,6 +69,9 @@ function LessonsDrawerFeature({
   showToast,
   onActiveLessonChange,
   onReady,
+  initialClassCode,
+  autoFocusJoinName,
+  onClassJoined,
 }: LessonsDrawerFeatureProps) {
   // ---- lessons: seed data, active lesson/step, persisted progress ----
   const [lessons, setLessons] = useState<Lesson[]>(LESSONS);
@@ -185,6 +191,7 @@ function LessonsDrawerFeature({
     (state: JoinState, lesson: Lesson | null) => {
       const seq = ++joinSeqRef.current;
       setClassState(state);
+      onClassJoined?.();
       if (!lesson) {
         appliedClassRef.current = null;
         return;
@@ -214,7 +221,7 @@ function LessonsDrawerFeature({
         setLessonStep(0);
       })();
     },
-    [onActiveLessonChange],
+    [onActiveLessonChange, onClassJoined],
   );
 
   const handleClassLeft = useCallback(() => {
@@ -345,6 +352,13 @@ function LessonsDrawerFeature({
 
   return createPortal(
     <>
+      <ClassCard
+        classState={classState}
+        initialCode={initialClassCode}
+        autoFocusName={autoFocusJoinName}
+        onJoined={handleClassJoined}
+        onLeft={handleClassLeft}
+      />
       <LessonPanel
         embedded
         lessons={rolledLessons}
@@ -366,11 +380,6 @@ function LessonsDrawerFeature({
         view={lessonView}
         onViewChange={setLessonView}
       />
-      <ClassCard
-        classState={classState}
-        onJoined={handleClassJoined}
-        onLeft={handleClassLeft}
-      />
       <div className="sc-chips sc-chips--lessons">
         <button
           type="button"
@@ -389,9 +398,6 @@ function LessonsDrawerFeature({
           <UploadIcon size={13} />
           <span>Import lesson</span>
         </button>
-        <a className="sc-chip" href="/teacher">
-          Teacher desk
-        </a>
       </div>
       <input
         ref={lessonFileRef}

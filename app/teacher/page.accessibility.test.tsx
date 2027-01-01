@@ -21,6 +21,7 @@ const clientMocks = vi.hoisted(() => ({
       ) => Promise<ClassStateFetchResult>
     >(),
   hostClass: vi.fn(),
+  updateClassLesson: vi.fn(),
 }));
 
 vi.mock("../../lib/classroom/client", () => clientMocks);
@@ -65,6 +66,7 @@ beforeEach(() => {
   clientMocks.closeClass.mockReset();
   clientMocks.fetchClassState.mockReset();
   clientMocks.hostClass.mockReset();
+  clientMocks.updateClassLesson.mockReset();
 });
 
 afterEach(() => {
@@ -277,7 +279,7 @@ describe("TeacherPage lifecycle focus transitions", () => {
     expect(css).not.toMatch(/\.teacher-card:focus\s*\{/);
   });
 
-  it("moves focus across Use built-in, Host a class, Close class, and Start another", async () => {
+  it("moves focus across Use built-in, Host a class, Close class, and Start a new class", async () => {
     clientMocks.hostClass.mockResolvedValue({ code: "4G4XD", token: "tok-1" });
     clientMocks.fetchClassState.mockResolvedValue({
       modified: true,
@@ -329,7 +331,7 @@ describe("TeacherPage lifecycle focus transitions", () => {
     expect(liveSection?.tabIndex).toBe(-1);
     expect(document.activeElement).toBe(liveSection);
 
-    // 3. Close class -> focus moves to Start another button
+    // 3. Close class -> focus moves to Start a new class button
     const closeBtn = findButton(dom, "Close class");
     closeBtn.focus();
     expect(document.activeElement).toBe(closeBtn);
@@ -339,12 +341,12 @@ describe("TeacherPage lifecycle focus transitions", () => {
       await flushMicrotasks();
     });
 
-    const startAnotherBtn = findButton(dom, "Start another");
-    expect(document.activeElement).toBe(startAnotherBtn);
+    const startNewClassBtn = findButton(dom, "Start a new class");
+    expect(document.activeElement).toBe(startNewClassBtn);
 
-    // 4. Start another -> focus returns to lesson select
+    // 4. Start a new class -> focus returns to lesson select
     act(() => {
-      startAnotherBtn.click();
+      startNewClassBtn.click();
     });
 
     const restoredSelect = dom.querySelector<HTMLSelectElement>(
@@ -392,7 +394,7 @@ describe("TeacherPage lifecycle focus transitions", () => {
     expect(document.activeElement).toBe(importBtn);
   });
 
-  it("moves focus to Start another on background poll close only when Close class is focused", async () => {
+  it("moves focus to Start a new class on background poll close only when Close class is focused", async () => {
     localStorage.setItem(
       HOSTING_KEY,
       JSON.stringify({ code: "4G4XD", token: "tok-123" }),
@@ -426,8 +428,8 @@ describe("TeacherPage lifecycle focus transitions", () => {
       await flushMicrotasks();
     });
 
-    const startAnotherBtn = findButton(dom, "Start another");
-    expect(document.activeElement).toBe(startAnotherBtn);
+    const startNewClassBtn = findButton(dom, "Start a new class");
+    expect(document.activeElement).toBe(startNewClassBtn);
   });
 
   it("does not steal focus on background poll close when focus is on another control", async () => {
@@ -457,7 +459,7 @@ describe("TeacherPage lifecycle focus transitions", () => {
       await flushMicrotasks();
     });
 
-    expect(findButton(dom, "Start another")).toBeDefined();
+    expect(findButton(dom, "Start a new class")).toBeDefined();
     expect(document.activeElement).toBe(backLink);
   });
 
@@ -508,8 +510,8 @@ describe("TeacherPage lifecycle focus transitions", () => {
       await flushMicrotasks();
     });
 
-    expect(dom.querySelector('[role="alert"]')?.textContent).toBe(
-      "network down",
+    expect(dom.querySelector('[role="alert"]')?.textContent).toContain(
+      "Couldn't reach the classroom server.",
     );
     expect(document.activeElement).toBe(closeBtn);
   });
@@ -658,10 +660,10 @@ describe("TeacherPage host passcode FormField accessibility", () => {
       await flushMicrotasks();
     });
 
-    const pageError = el.querySelector<HTMLParagraphElement>("p.teacher-error");
+    const pageError = el.querySelector<HTMLElement>(".teacher-banner");
     expect(pageError).not.toBeNull();
     expect(pageError?.getAttribute("role")).toBe("alert");
-    expect(pageError?.textContent).toBe("not valid JSON");
+    expect(pageError?.textContent).toContain("That file isn't valid JSON.");
 
     expect(el.querySelector("p.form-field__error")).toBeNull();
     expect(passcodeInput.hasAttribute("aria-invalid")).toBe(false);

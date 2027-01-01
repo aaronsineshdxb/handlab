@@ -101,6 +101,14 @@ h3,
 .brand {
   pointer-events: auto;
 }
+.vr-banner-slot {
+  flex: 1 1 260px;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  pointer-events: none;
+  min-width: 0;
+}
 .brand__row {
   display: flex;
   align-items: center;
@@ -1252,6 +1260,14 @@ h3,
 }
 .vr-fatal p:last-child {
   margin-top: 22px;
+}
+.vr-fatal__actions {
+  margin-top: 22px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
 /* ---------- domain switcher ---------- */
