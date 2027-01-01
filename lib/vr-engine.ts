@@ -8,7 +8,6 @@ import { clearToast, showToast } from "./toast";
  */
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { XRHandModelFactory } from "three/addons/webxr/XRHandModelFactory.js";
 import { requestVRSession } from "./xr/session";
 import {
   currentCustomHex,
@@ -182,6 +181,8 @@ export class VRHandLabEngine implements SceneControlApi {
   private controllers: THREE.Group[] = [];
   private lasers: THREE.Line[] = [];
   private hands: THREE.Group[] = [];
+  private handModelsAttached = false;
+  private handModelsPromise: Promise<void> | null = null;
   private handPinched = [false, false];
   /** Per slot: its input source is a hand right now, and how long its joints
    *  have gone unposed. three reuses a slot for whichever source is active. */
@@ -403,18 +404,6 @@ export class VRHandLabEngine implements SceneControlApi {
         ): void;
       };
       const hand = this.renderer.xr.getHand(i) as HandGroup;
-      try {
-        const factory = new XRHandModelFactory();
-        // three's default hand profile path is a jsdelivr CDN URL, which this
-        // app's CSP (connect-src 'self') blocks — and the load happens on the
-        // controller's "connected" event, long after this try/catch, so a
-        // blocked fetch fails silently. The generic hand meshes are vendored
-        // under /models/hand/ instead.
-        factory.setPath("/models/hand/");
-        hand.add(factory.createHandModel(hand, "mesh"));
-      } catch {
-        /* hand mesh optional — joints still tracked */
-      }
       this.rig.add(hand);
       this.hands.push(hand);
       // A hand group keeps its last joint transforms when its slot stops
@@ -434,10 +423,54 @@ export class VRHandLabEngine implements SceneControlApi {
     }
   }
 
+  private loadXRHandModelFactory() {
+    return import("three/addons/webxr/XRHandModelFactory.js");
+  }
+
+  private ensureXRHandModels(): Promise<void> {
+    if (this.handModelsAttached || this.disposed) {
+      return Promise.resolve();
+    }
+    if (!this.handModelsPromise) {
+      this.handModelsPromise = (async () => {
+        try {
+          const { XRHandModelFactory } = await this.loadXRHandModelFactory();
+          if (this.disposed || this.handModelsAttached) return;
+          const factory = new XRHandModelFactory();
+          // three's default hand profile path is a jsdelivr CDN URL, which this
+          // app's CSP (connect-src 'self') blocks — and the load happens on the
+          // controller's "connected" event, long after this try/catch, so a
+          // blocked fetch fails silently. The generic hand meshes are vendored
+          // under /models/hand/ instead.
+          factory.setPath("/models/hand/");
+          for (const hand of this.hands) {
+            hand.add(
+              factory.createHandModel(hand as THREE.XRHandSpace, "mesh"),
+            );
+          }
+          this.handModelsAttached = true;
+        } catch {
+          /* hand mesh optional — joints still tracked */
+          this.handModelsPromise = null;
+        }
+      })();
+    }
+    return this.handModelsPromise;
+  }
+
   async enterVR(): Promise<boolean> {
     let session: XRSession | null = null;
     try {
       session = await requestVRSession();
+      if (this.disposed) {
+        await session.end().catch(() => undefined);
+        return false;
+      }
+      await this.ensureXRHandModels();
+      if (this.disposed) {
+        await session.end().catch(() => undefined);
+        return false;
+      }
       // "local-floor" is requested as an OPTIONAL feature, so the session can
       // start without it — and three asks for the reference space by type,
       // so a UA that cannot grant it rejects *after* the session exists.
