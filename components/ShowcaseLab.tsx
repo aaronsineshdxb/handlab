@@ -25,6 +25,7 @@ import SceneController from "./SceneController";
 import SolidMath, { mathIdFor, type StudioState } from "./SolidMath";
 import { prefetchHandAssets } from "../lib/handAssets";
 import { createWorkerTracker } from "../lib/handTracker";
+import { isSoftwareWebGL } from "../lib/softwareGl";
 import { clearToast, showToast as showToastEl } from "../lib/toast";
 import {
   SHAPE_DEFS,
@@ -307,43 +308,56 @@ function UnifiedLab() {
       trackerFactory: () => createWorkerTracker(),
       shortcutsEnabled: loadShortcutsEnabled(),
     };
-    void (async () => {
-      try {
-        const fb = await import("../lib/fallback2d");
-        if (disposed) return;
-        if (fb.isSoftwareWebGL()) {
-          engine = new fb.HandLabFallbackEngine(opts);
-          setIs2D(true);
-        } else {
-          engine = new HandLabEngine(opts);
-        }
-      } catch (webglErr) {
-        if (disposed) return;
-        try {
-          const { HandLabFallbackEngine: Fallback } =
-            await import("../lib/fallback2d");
-          if (disposed) return;
-          engine = new Fallback(opts);
-          setIs2D(true);
-        } catch (err2) {
-          if (disposed) return;
-          console.error(webglErr);
-          setFatal(err2 instanceof Error ? err2.message : String(err2));
-          return;
-        }
-      }
+    const finishInit = (readyEngine: LabEngine): void => {
       if (disposed) {
-        engine?.dispose();
-        engine = null;
+        readyEngine.dispose();
         return;
       }
-      engineRef.current = engine;
+      engine = readyEngine;
+      engineRef.current = readyEngine;
       setEngineRev((r) => r + 1);
       // Showcase first paint: closer camera + hero solid at the centre.
-      engine.setCameraDistance?.(5.8);
-      engine.setShape("cylinder");
-      if (engine.exportScene().objects.length === 0) engine.placeCenter();
-    })();
+      readyEngine.setCameraDistance?.(5.8);
+      readyEngine.setShape("cylinder");
+      if (readyEngine.exportScene().objects.length === 0) {
+        readyEngine.placeCenter();
+      }
+    };
+
+    const loadFallback = async (webglErr?: unknown): Promise<void> => {
+      let fallbackEngine: LabEngine | null = null;
+      try {
+        const { HandLabFallbackEngine: Fallback } =
+          await import("../lib/fallback2d");
+        if (disposed) return;
+        fallbackEngine = new Fallback(opts);
+        if (disposed) {
+          fallbackEngine.dispose();
+          return;
+        }
+        setIs2D(true);
+      } catch (err2) {
+        if (disposed) return;
+        if (webglErr !== undefined) console.error(webglErr);
+        setFatal(err2 instanceof Error ? err2.message : String(err2));
+        return;
+      }
+      finishInit(fallbackEngine);
+    };
+
+    if (isSoftwareWebGL()) {
+      void loadFallback();
+    } else {
+      let webglEngine: LabEngine | null = null;
+      try {
+        webglEngine = new HandLabEngine(opts);
+      } catch (webglErr) {
+        void loadFallback(webglErr);
+      }
+      if (webglEngine) {
+        finishInit(webglEngine);
+      }
+    }
     return () => {
       disposed = true;
       clearToast(toastEl);
@@ -394,11 +408,13 @@ function UnifiedLab() {
   // Lessons progress (handlab.progress.v1) — persisted in this browser only.
   useEffect(() => setProgressMap(loadProgress()), []);
 
-  // Warm the ~19.5MB hand-tracking cache while the student reads onboarding,
-  // instead of on the camera click (see lib/handAssets.ts).
-  useEffect(() => {
+  const camPrefetchStartedRef = useRef(false);
+  const prefetchOnCamIntent = useCallback(() => {
+    if (camPrefetchStartedRef.current) return;
+    if (ui.cam !== "idle" || engineRev <= 0) return;
+    camPrefetchStartedRef.current = true;
     prefetchHandAssets();
-  }, []);
+  }, [ui.cam, engineRev]);
 
   const setDim = useCallback((key: keyof ShapeDims, value: number) => {
     setDims((d) => ({ ...d, [key]: value }));
@@ -935,6 +951,9 @@ function UnifiedLab() {
                 // Every handler below is a no-op until the engine exists (it is
                 // built after a dynamic import), so an early click was dropped.
                 disabled={engineRev === 0}
+                onPointerEnter={prefetchOnCamIntent}
+                onFocus={prefetchOnCamIntent}
+                onTouchStart={prefetchOnCamIntent}
                 onClick={() => {
                   if (ui.cam === "loading") {
                     // The label flips to "Cancel" the moment a start begins, so

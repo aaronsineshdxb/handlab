@@ -118,7 +118,7 @@ describe("Engine discrete status announcements and 2D fallback depth meter", () 
         onMath: vi.fn(),
       },
       hudCache: {} as Record<string, string>,
-      skelRenderer: { draw: vi.fn() },
+      skelRenderer: { queue: vi.fn() },
       lostFrames: 0,
       handActive: false,
       lastHandOn: false,
