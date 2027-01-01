@@ -701,9 +701,11 @@ export class HandLabEngine {
   private lastHandCount = -1;
   private lastCount = 0;
   private lastCursorHex = -1;
-  private lastDropX = NaN;
-  private lastDropY = NaN;
-  private lastDropZ = NaN;
+  // Infinity, not NaN: `Math.abs(x - NaN) > eps` is never true, so a NaN start
+  // would block the first update, and every one after it.
+  private lastDropX = Infinity;
+  private lastDropY = Infinity;
+  private lastDropZ = Infinity;
   private onVisibility: (() => void) | null = null;
   private wasHidden = false;
   /** OS reduced-motion: skip decorative loop motion, snap the cursor. */
@@ -730,17 +732,17 @@ export class HandLabEngine {
   // frame / HUD
   private hudCache: Record<string, string> = {};
   private hudTick = 0;
-  private lastHudX = NaN;
-  private lastHudY = NaN;
-  private lastHudZ = NaN;
+  private lastHudX = Infinity;
+  private lastHudY = Infinity;
+  private lastHudZ = Infinity;
   // Hover + snap scans walk every object/vertex. At 60fps that is a full
   // scene traversal per frame for a ring that humans read at ~20Hz, so
   // recompute every 3rd frame and reuse the cached result in between.
   private hoverTick = 0;
   private snapDirty = true;
-  private lastSnapX = NaN;
-  private lastSnapY = NaN;
-  private lastSnapZ = NaN;
+  private lastSnapX = Infinity;
+  private lastSnapY = Infinity;
+  private lastSnapZ = Infinity;
   private cachedSnap: SnapTarget | null = null;
   private lastCur2dBorder = "";
   private prNow: number;
