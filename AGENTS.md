@@ -45,9 +45,9 @@ Run formatting, Clippy, unit tests, and build the release WASM binary:
 ```bash
 cd rust/sw3d
 cargo fmt --check
-cargo clippy -- -D warnings
-cargo test
-cargo build --target wasm32-unknown-unknown --release
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo build --locked --target wasm32-unknown-unknown --release
 ```
 
 Verify byte-for-byte parity between the freshly built binary and the committed `public/wasm/handlab_sw3d.wasm` (from the repository root):
@@ -127,7 +127,7 @@ When debugging a failed run, inspect `e2e-out/results.json`, `e2e-out/e2e-fallba
   - JSON/CSS/Markdown (`*.{json,css,md}`): `prettier --write`.
 - Whenever files under `rust/sw3d/` are staged, `.husky/pre-commit` also runs:
   - `cargo fmt --manifest-path rust/sw3d/Cargo.toml --check`
-  - `cargo clippy --manifest-path rust/sw3d/Cargo.toml -- -D warnings`
+  - `cargo clippy --manifest-path rust/sw3d/Cargo.toml --all-targets -- -D warnings`
 - Do not bypass hooks or silence ESLint/Clippy warnings.
 
 ## Guardrails
