@@ -95,6 +95,13 @@ const nextConfig: NextConfig = {
   // otherwise infer the workspace root as ~ and run output file tracing from
   // there. Pin the root to this file's directory instead.
   outputFileTracingRoot: __dirname,
+  webpack(config) {
+    config.module.rules.push({
+      test: /lib[/\\]classroom[/\\]client\.ts$/,
+      sideEffects: false,
+    });
+    return config;
+  },
   async headers() {
     return [
       // Order matters: these specific rules must precede the /(.*) catch-all.
