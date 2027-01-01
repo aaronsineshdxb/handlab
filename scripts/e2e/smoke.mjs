@@ -239,13 +239,14 @@ if (part === "all" || part === "camera") {
   await camButton(page).click({ force: true });
   await page.waitForFunction(
     () =>
-      /keeping previous stream/.test(
-        document.getElementById("toast")?.textContent ?? "",
+      /keeping your previous stream/i.test(
+        document.querySelector('#sc-async-banner[role="alert"]')?.textContent ??
+          "",
       ),
     null,
     { timeout: 60000 },
   );
-  const toast = await hud(page, "toast");
+  const bannerText = await hud(page, "sc-async-banner");
   await sleep(600);
   // The old code said "keeping previous stream" after stopping it: verify the
   // stream itself is still live and its frames still advance.
@@ -269,7 +270,7 @@ if (part === "all" || part === "camera") {
     live.track === "live" &&
       live.advanced &&
       (await camLabel(page)) === "Restart camera",
-    JSON.stringify(live) + " " + toast,
+    JSON.stringify(live) + " " + bannerText,
   );
   await page.evaluate(() => {
     window.__denyCamera = false;
@@ -651,34 +652,40 @@ if (part === "all" || part === "teacher") {
     );
     await page.screenshot({ path: OUT + "e2e-teacher-live-focus.png" });
 
-    // 3. Close class with Enter -> focus moves to Start another button.
+    // 3. Close class with Enter -> confirm inline -> focus moves to Start a new class button.
     const closeBtn = page.locator('button:has-text("Close class")');
     await closeBtn.focus();
     await page.keyboard.press("Enter");
-    const startAnotherBtn = page.locator('button:has-text("Start another")');
-    await startAnotherBtn.waitFor({ state: "visible", timeout: 15000 });
+    const confirmCloseBtn = page.locator('button:has-text("Confirm close")');
+    await confirmCloseBtn.waitFor({ state: "visible", timeout: 10000 });
+    await confirmCloseBtn.focus();
+    await page.keyboard.press("Enter");
+    const startNewClassBtn = page.locator(
+      'button:has-text("Start a new class")',
+    );
+    await startNewClassBtn.waitFor({ state: "visible", timeout: 15000 });
     const afterClose = await activeInfo();
     check(
-      "teacher desk: Close class moves focus to Start another button",
-      afterClose.tag === "BUTTON" && afterClose.text === "Start another",
+      "teacher desk: Close class moves focus to Start a new class button",
+      afterClose.tag === "BUTTON" && afterClose.text === "Start a new class",
       JSON.stringify(afterClose),
     );
     await page.screenshot({ path: OUT + "e2e-teacher-closed-focus.png" });
 
-    // 4. Start another with Enter -> focus returns to Lesson to assign select.
+    // 4. Start a new class with Enter -> focus returns to Lesson to assign select.
     await page.keyboard.press("Enter");
     await page.waitForSelector('section[aria-label="Host a class"]', {
       timeout: 10000,
     });
     const afterStartAnother = await activeInfo();
     check(
-      "teacher desk: Start another returns focus to Lesson to assign select",
+      "teacher desk: Start a new class returns focus to Lesson to assign select",
       afterStartAnother.tag === "SELECT" &&
         afterStartAnother.ariaLabel === "Lesson to assign",
       JSON.stringify(afterStartAnother),
     );
 
-    // 5. Host again and activate Unbind this desk with Enter -> focus returns to select.
+    // 5. Host again and activate Unbind this desk with Enter -> confirm inline -> focus returns to select.
     await hostBtn.focus();
     await page.keyboard.press("Enter");
     await page.waitForSelector('section[aria-label="Live class"]', {
@@ -690,6 +697,10 @@ if (part === "all" || part === "teacher") {
     });
     const unbindBtn = page.locator('button:has-text("Unbind this desk")');
     await unbindBtn.focus();
+    await page.keyboard.press("Enter");
+    const confirmUnbindBtn = page.locator('button:has-text("Confirm unbind")');
+    await confirmUnbindBtn.waitFor({ state: "visible", timeout: 10000 });
+    await confirmUnbindBtn.focus();
     await page.keyboard.press("Enter");
     await page.waitForSelector('section[aria-label="Host a class"]', {
       timeout: 10000,

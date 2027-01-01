@@ -100,6 +100,14 @@ h3,
 .brand {
   pointer-events: auto;
 }
+.vr-banner-slot {
+  flex: 1 1 260px;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  pointer-events: none;
+  min-width: 0;
+}
 .brand__row {
   display: flex;
   align-items: center;
@@ -612,11 +620,43 @@ h3,
   border: 1px solid var(--color-control-border);
   font-weight: 500;
 }
+.btn.danger {
+  background: var(--color-paper-2);
+  color: var(--color-bad);
+  border: 1px solid
+    color-mix(in oklch, var(--color-bad) 55%, var(--color-control-border));
+  font-weight: 600;
+}
+.btn.danger-solid {
+  background: var(--color-bad);
+  color: var(--color-paper);
+  border: 1px solid var(--color-bad);
+  font-weight: 600;
+}
+.mini--danger {
+  color: var(--color-bad);
+  border-color: color-mix(
+    in oklch,
+    var(--color-bad) 50%,
+    var(--color-control-border)
+  );
+}
 @media (hover: hover) and (pointer: fine) {
   .btn.ghost:hover {
     border-color: var(--color-ink);
   }
-  .btn:not(.ghost):hover {
+  .btn.danger:hover {
+    border-color: var(--color-bad);
+    background: color-mix(in oklch, var(--color-bad) 10%, var(--color-paper-2));
+  }
+  .btn.danger-solid:hover {
+    filter: brightness(0.92);
+  }
+  .mini--danger:not(:disabled):hover {
+    border-color: var(--color-bad);
+    background: color-mix(in oklch, var(--color-bad) 10%, var(--color-paper-2));
+  }
+  .btn:not(.ghost):not(.danger):not(.danger-solid):hover {
     background: var(--color-ink-2);
     border-color: var(--color-ink-2);
   }
@@ -704,6 +744,50 @@ h3,
   transition: opacity var(--dur-short) var(--ease-out);
   pointer-events: none;
   box-shadow: var(--shadow-card);
+  max-width: calc(100vw - 32px);
+}
+#toast.toast--action {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px 8px 18px;
+  pointer-events: auto;
+}
+.toast__msg {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.toast__action {
+  flex: 0 0 auto;
+  border: 1px solid color-mix(in oklch, var(--color-paper) 35%, transparent);
+  background: color-mix(in oklch, var(--color-paper) 16%, transparent);
+  color: var(--color-paper);
+  border-radius: var(--radius-pill);
+  padding: 5px 12px;
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color var(--dur-micro) var(--ease-out),
+    border-color var(--dur-micro) var(--ease-out),
+    transform 100ms var(--ease-out);
+}
+@media (hover: hover) and (pointer: fine) {
+  .toast__action:hover {
+    background: color-mix(in oklch, var(--color-paper) 26%, transparent);
+    border-color: var(--color-paper);
+  }
+}
+.toast__action:active {
+  transform: translateY(1px);
+}
+.toast__action:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
 }
 
 /* ---------- Lesson, Quiz, and Numeric cards ---------- */
@@ -1220,6 +1304,14 @@ h3,
 }
 .vr-fatal p:last-child {
   margin-top: 22px;
+}
+.vr-fatal__actions {
+  margin-top: 22px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
 /* ---------- domain switcher ---------- */

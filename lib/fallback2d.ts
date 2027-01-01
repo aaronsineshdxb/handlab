@@ -32,7 +32,7 @@ import {
 import { perf } from "./perf/recorder";
 import { PalmDepthProvider } from "./depth/palm";
 import { DEPTH_RANGE } from "./depth/fusion";
-import { HandCameraPipeline } from "./handPipeline";
+import { HandCameraPipeline, type CamStage } from "./handPipeline";
 import { HandSkeletonRenderer } from "./handSkeleton";
 import {
   importSceneJsonText,
@@ -46,6 +46,7 @@ import {
   TwoHandScaleController,
   clampedUniformScale,
 } from "./twoHandScale";
+import { DEFAULT_HISTORY_LIMIT, SceneHistory } from "./sceneHistory";
 import {
   ACCENTS,
   SCENE_THEMES,
@@ -150,6 +151,7 @@ export class HandLabFallbackEngine {
   private spin = false;
   private grid = true;
   private _cam: CamState = "idle";
+  private _camStage: CamStage = "idle";
 
   private objs: Obj2D[] = [];
   private chains: Chain2D[] = [];
@@ -162,6 +164,14 @@ export class HandLabFallbackEngine {
   private dragging: Obj2D | null = null;
   private downPos = { x: 0, y: 0 };
   private pinchHeld = false;
+  private history = new SceneHistory<{
+    scene: SceneData;
+    activeLineIdx: number | null;
+  }>(DEFAULT_HISTORY_LIMIT);
+  private pendingDragSnapshot: {
+    scene: SceneData;
+    activeLineIdx: number | null;
+  } | null = null;
 
   private hudCache: Record<string, string> = {};
   // Perf: canvas is position:fixed inset:0 with style w/h synced to the
@@ -313,6 +323,13 @@ export class HandLabFallbackEngine {
       fpsSuffix: " fps (2D)",
       setHudText: (id, text) => this.setText(id, text),
       emitCam: (state) => this.emitCam(state),
+      onCamStage: (stage) => {
+        this._camStage = stage;
+        this.emit();
+      },
+      onCamError: (error, context) => {
+        this.opts.onError?.({ source: "camera", error, context });
+      },
       toast: (msg) => this.toast(msg),
       onHands: (hands) => this.processHands(hands),
       onHandLost: () => this.resetHandInput(),
@@ -447,26 +464,127 @@ export class HandLabFallbackEngine {
     this.requestRender?.(true);
     this.emit();
   }
-  clearLines(): void {
+  private clearObjectsSilent(): void {
+    this.objs.length = 0;
+    if (this.setSelected) this.setSelected(null);
+    else this.selected = null;
+    this.dragging = null;
+    this.hovered = null;
+  }
+
+  private clearLinesSilent(): void {
     this.chains.length = 0;
     this.activeLine = null;
+  }
+
+  private captureSnapshot(): {
+    scene: SceneData;
+    activeLineIdx: number | null;
+  } {
+    const activeLineIdx = this.activeLine
+      ? this.chains.indexOf(this.activeLine)
+      : -1;
+    return {
+      scene: this.exportScene(),
+      activeLineIdx: activeLineIdx >= 0 ? activeLineIdx : null,
+    };
+  }
+
+  private pushHistory(snapshot?: {
+    scene: SceneData;
+    activeLineIdx: number | null;
+  }): void {
+    if (!this.history) return;
+    this.history.push(snapshot ?? this.captureSnapshot());
+    if (this.opts) this.emit();
+  }
+
+  private applySceneSnapshot(snap: {
+    scene: SceneData;
+    activeLineIdx: number | null;
+  }): void {
+    this.clearObjectsSilent();
+    this.clearLinesSilent();
+    for (const o of snap.scene.objects) {
+      const cl = (v: unknown, fb = 1): number =>
+        typeof v === "number" && Number.isFinite(v)
+          ? Math.min(SCALE_MAX, Math.max(SCALE_MIN, v))
+          : fb;
+      const sx = cl(o.k?.[0], 1);
+      const sy = cl(o.k?.[1], sx);
+      const sz = cl(o.k?.[2], sx);
+      this.objs.push({
+        id: this.idSeq++,
+        s: o.s,
+        c: o.c,
+        x: o.p[0],
+        y: o.p[1],
+        z: Math.max(-4, Math.min(4, o.p[2] ?? 0)),
+        rot: o.r[2] ?? 0,
+        sx,
+        sy,
+        sz,
+      });
+    }
+    for (const ch of snap.scene.chains) {
+      if (ch.length === 0) continue;
+      this.chains.push({
+        id: this.idSeq++,
+        pts: ch.map((p) => ({ x: p[0], y: p[1] })),
+        closed: ch.length >= 3,
+      });
+    }
+    this.activeLine =
+      snap.activeLineIdx !== null
+        ? (this.chains[snap.activeLineIdx] ?? null)
+        : null;
     this.requestRender?.(true);
-    this.toast("lines cleared");
+    this.setCount();
+    this.emitMath();
+    if (this.opts) this.emit();
+  }
+
+  clearLines(): void {
+    if (this.chains.length === 0) {
+      this.toast("no lines to clear");
+      return;
+    }
+    const removed = this.chains.length;
+    this.pushHistory();
+    this.clearLinesSilent();
+    this.requestRender?.(true);
+    this.toastWithUndo(
+      `Lines cleared · ${removed} ${removed === 1 ? "chain" : "chains"} removed`,
+    );
     this.emitMath();
   }
   undo(): void {
-    const m = this.objs.pop();
-    if (m) {
-      if (this.selected === m) this.setSelected(null);
-      this.requestRender?.(true);
-      this.setCount();
-    }
+    if (!this.history) return;
+    const prev = this.history.undo(this.captureSnapshot());
+    if (!prev) return;
+    this.applySceneSnapshot(prev);
+    this.toast("Undone");
+  }
+  redo(): void {
+    if (!this.history) return;
+    const next = this.history.redo(this.captureSnapshot());
+    if (!next) return;
+    this.applySceneSnapshot(next);
+    this.toast("Redone");
   }
   clearAll(): void {
-    this.objs.length = 0;
-    this.setSelected(null);
+    if (this.objs.length === 0) {
+      this.toast("no solids to clear");
+      return;
+    }
+    const removed = this.objs.length;
+    this.pushHistory();
+    this.clearObjectsSilent();
     this.requestRender?.(true);
     this.setCount();
+    this.toastWithUndo(
+      `Scene cleared · ${removed} ${removed === 1 ? "solid" : "solids"} removed`,
+    );
   }
   recenter(): void {
     this.anchor = null;
@@ -482,7 +600,7 @@ export class HandLabFallbackEngine {
   /** Showcase first paint: hero solid at the world centre (API parity with
    *  the WebGL engine's placeCenter, so the landing stage isn't empty). */
   placeCenter(): void {
-    this.placeShapeAt({ x: 0, y: 0 });
+    this.placeShapeAt({ x: 0, y: 0 }, false);
   }
   toggleSpin(): void {
     this.spin = !this.spin;
@@ -542,8 +660,9 @@ export class HandLabFallbackEngine {
       this.toast("scene data invalid — nothing loaded");
       return false;
     }
-    this.clearAll();
-    this.clearLines();
+    this.pushHistory();
+    this.clearObjectsSilent();
+    this.clearLinesSilent();
     for (const o of data.objects) {
       const cl = (v: unknown, fb = 1): number =>
         typeof v === "number" && Number.isFinite(v)
@@ -576,8 +695,8 @@ export class HandLabFallbackEngine {
     this.setCount();
     this.emitMath();
     this.requestRender?.(true);
-    this.toast(
-      `scene loaded — ${data.objects.length} objects, ${data.chains.length} chains`,
+    this.toastWithUndo(
+      `Scene loaded — ${data.objects.length} objects, ${data.chains.length} chains`,
     );
     return true;
   }
@@ -683,6 +802,10 @@ export class HandLabFallbackEngine {
       grid: this.grid,
       cam: this._cam,
       selected: this.selectedState(),
+      canUndo: this.history?.canUndo ?? false,
+      canRedo: this.history?.canRedo ?? false,
+      camStage: this._camStage,
+      depth: { enabled: false, status: "off" },
     });
   }
 
@@ -693,6 +816,17 @@ export class HandLabFallbackEngine {
 
   private toast(s: string): void {
     showToast(this.opts.toast, s, 1400);
+  }
+
+  private toastWithUndo(s: string): void {
+    if (this.opts?.toast) {
+      showToast(this.opts.toast, s, 5000, {
+        label: "Undo",
+        onAction: () => this.undo(),
+      });
+    } else {
+      this.toast(s);
+    }
   }
 
   private setText(id: keyof HudNodes, txt: string): void {
@@ -875,6 +1009,7 @@ export class HandLabFallbackEngine {
       Math.max(-WORLD_H / 2, Math.min(WORLD_H / 2, v));
     const clampZ = (v: number) => Math.max(-3.9, Math.min(3.9, v));
     if (this.selected && this.objs.includes(this.selected)) {
+      this.pushHistory?.();
       this.selected.x = clampX(this.selected.x + dx);
       this.selected.y = clampY(this.selected.y + dy);
       this.selected.z = clampZ(this.selected.z + dz);
@@ -898,6 +1033,7 @@ export class HandLabFallbackEngine {
   deleteSelected(): boolean {
     const target = this.selected || this.dragging || this.hovered;
     if (!target) return false;
+    this.pushHistory?.();
     const idx = this.objs.indexOf(target);
     if (idx !== -1) this.objs.splice(idx, 1);
     if (this.selected === target) {
@@ -908,7 +1044,9 @@ export class HandLabFallbackEngine {
     if (this.hovered === target) this.hovered = null;
     this.requestRender?.(true);
     this.setCount();
-    this.toast(`deleted ${target.s} (${this.objs.length} remaining)`);
+    const msg = `deleted ${target.s} (${this.objs.length} remaining)`;
+    if (this.toastWithUndo) this.toastWithUndo(msg);
+    else this.toast(msg);
     return true;
   }
 
@@ -921,6 +1059,7 @@ export class HandLabFallbackEngine {
 
   finishLine(): void {
     if (this.activeLine) {
+      this.pushHistory?.();
       this.activeLine = null;
       this.requestRender?.(true);
       this.toast("chain done");
@@ -1227,6 +1366,7 @@ export class HandLabFallbackEngine {
         // Shift+click forces shape creation (see below).
         this.setSelected(hit);
         this.dragging = hit;
+        this.pendingDragSnapshot = this.captureSnapshot();
         this.requestRender(true);
         return;
       }
@@ -1245,6 +1385,7 @@ export class HandLabFallbackEngine {
     if (hit) {
       this.setSelected(hit);
       this.dragging = hit;
+      this.pendingDragSnapshot = this.captureSnapshot();
       this.requestRender(true);
     } else if (e.shiftKey) {
       this.placeShapeAt(p);
@@ -1268,6 +1409,15 @@ export class HandLabFallbackEngine {
   };
 
   private onPointerUp = (): void => {
+    if (this.dragging && this.pendingDragSnapshot) {
+      const moved =
+        Math.hypot(
+          this.dragging.x - this.downPos.x,
+          this.dragging.y - this.downPos.y,
+        ) > 0.01;
+      if (moved) this.pushHistory(this.pendingDragSnapshot);
+    }
+    this.pendingDragSnapshot = null;
     const hadInteraction =
       this.pendingOrbit ||
       this.orbiting ||
@@ -1295,7 +1445,11 @@ export class HandLabFallbackEngine {
 
   /** Shared shape spawn (mouse Shift+click, keyboard P, toolbar place).
    *  z defaults to the live cursor depth (mouse hits the z=0 plane). */
-  private placeShapeAt(p: { x: number; y: number; z?: number }): void {
+  private placeShapeAt(
+    p: { x: number; y: number; z?: number },
+    recordHistory = true,
+  ): void {
+    if (recordHistory) this.pushHistory?.();
     const [sx, sy, sz] = this.spawnScale ?? [1, 1, 1];
     const o: Obj2D = {
       id: this.idSeq++,
@@ -1344,6 +1498,7 @@ export class HandLabFallbackEngine {
   }
 
   private placeLinePoint(raw: { x: number; y: number }): void {
+    this.pushHistory?.();
     const s = this.findSnap(raw);
     // Tapping mid-way along another chain connects to it: drop a real vertex
     // into that chain at the tap point so both share the point.

@@ -71,6 +71,7 @@ describe("live-resize and selection sync parity", () => {
         return next;
       },
       toast: vi.fn(),
+      pushHistory: vi.fn(),
     };
 
     fake.setSelected(m);
@@ -85,11 +86,13 @@ describe("live-resize and selection sync parity", () => {
     HandLabEngine.prototype["placeOrSelectAtCursor"].call(fake, false);
     expect(fake.selected).toBeNull();
     expect(placed).toHaveLength(0);
+    expect(fake.pushHistory).not.toHaveBeenCalled();
     expect((emitted.at(-1) as { selected: unknown }).selected).toBeNull();
 
     // Second empty-space click (when nothing is selected) spawns a new solid
     HandLabEngine.prototype["placeOrSelectAtCursor"].call(fake, false);
     expect(placed).toHaveLength(1);
+    expect(fake.pushHistory).toHaveBeenCalledTimes(1);
     expect(fake.selected).toBe(placed[0]);
   });
 

@@ -118,6 +118,15 @@
   color: var(--color-bad);
 }
 
+.teacher-banner {
+  max-width: 100%;
+  width: 100%;
+}
+
+.teacher-table__status {
+  color: var(--color-muted);
+}
+
 .teacher-join {
   display: flex;
   flex-wrap: wrap;
@@ -220,7 +229,53 @@
 .teacher-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.teacher-actions__danger {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 0.5rem;
+  margin-left: auto;
+  padding-left: 0.75rem;
+  border-left: 1px solid var(--color-rule);
+}
+
+.teacher-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.9rem 1rem;
+  border-radius: 12px;
+  border: 1px solid color-mix(in oklch, var(--color-bad) 45%, var(--color-rule));
+  background: color-mix(in oklch, var(--color-bad) 7%, var(--color-paper-2));
+}
+
+.teacher-confirm__text {
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.45;
+  color: var(--color-ink);
+}
+
+.teacher-confirm__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+@media (max-width: 540px) {
+  .teacher-actions__danger {
+    margin-left: 0;
+    padding-left: 0;
+    border-left: none;
+    padding-top: 0.6rem;
+    border-top: 1px solid var(--color-rule);
+    width: 100%;
+  }
 }
 
 @media (prefers-reduced-motion: no-preference) {

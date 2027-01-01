@@ -20,8 +20,10 @@ const vrTestState = vi.hoisted(() => ({
 vi.mock("../lib/vr-engine", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../lib/vr-engine")>();
   class MockVRHandLabEngine {
+    static lastOnFatal: ((msg: string) => void) | null = null;
     constructor(opts?: VrEngineOpts) {
       vrTestState.emit = opts?.emit ?? null;
+      MockVRHandLabEngine.lastOnFatal = opts?.onFatal ?? null;
     }
     dispose = vi.fn();
     enterVR = vi.fn();
@@ -281,6 +283,58 @@ describe("HandLabVR mobile drawer focus and Escape handling", () => {
     expect(document.activeElement).toBe(canvas);
   });
 
+  it("shows resolved unsupported banner with Check again and VR unavailable button instead of checking headset…", async () => {
+    mockViewport(1280);
+    Object.defineProperty(navigator, "xr", {
+      value: { isSessionSupported: vi.fn().mockResolvedValue(false) },
+      configurable: true,
+    });
+    const container = await mountVr();
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const banner = container.querySelector("#vr-status-banner");
+    expect(banner).not.toBeNull();
+    expect(banner?.getAttribute("role")).toBe("status");
+    expect(banner?.textContent).toContain(
+      "No VR headset detected. Desktop orbit preview is active.",
+    );
+    expect(banner?.textContent).toContain("Check again");
+    expect(container.textContent?.toLowerCase()).not.toContain(
+      "checking headset",
+    );
+
+    const vrBtn = container.querySelector<HTMLButtonElement>(".shape-btn--vr");
+    expect(vrBtn?.disabled).toBe(true);
+    expect(vrBtn?.textContent).toContain("VR unavailable");
+
+    delete (navigator as Navigator & { xr?: unknown }).xr;
+  });
+
+  it("renders both Retry and Back to desktop lab on WebGL context loss (.vr-fatal)", async () => {
+    mockViewport(1280);
+    const container = await mountVr();
+    const mod = await import("../lib/vr-engine");
+    const MockCtor = mod.VRHandLabEngine as unknown as {
+      lastOnFatal: ((msg: string) => void) | null;
+    };
+
+    await act(async () => {
+      MockCtor.lastOnFatal?.("The GPU (WebGL) context was lost");
+      await Promise.resolve();
+    });
+
+    const fatal = container.querySelector(".vr-fatal");
+    expect(fatal).not.toBeNull();
+    const retryBtn = fatal?.querySelector("button");
+    const backLink = fatal?.querySelector("a");
+    expect(retryBtn?.textContent).toBe("Retry");
+    expect(backLink?.textContent).toBe("Back to desktop lab");
+    expect(backLink?.getAttribute("href")).toBe("/");
+  });
+
   it("toggles Single-key shortcuts in #vr-controls-hint, persists state, and hides gated keys when off", async () => {
     localStorage.clear();
     mockViewport(1280);
@@ -366,6 +420,8 @@ describe("HandLabVR lazy scene summaries and SceneController memoization", () =>
       count: 500,
       hint: "",
       sceneVersion: 1,
+      canUndo: false,
+      canRedo: false,
     };
 
     const emitState = async (patch: Partial<VrUiState>) => {
