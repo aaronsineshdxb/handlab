@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { LabEngine, SceneObjectSummary } from "../lib/engine";
+import type { LabEngine, SceneObjectSummary, UiState } from "../lib/engine";
 import type { SceneSnap } from "../lib/lessons/checks";
 
 (
@@ -24,6 +24,12 @@ vi.mock("../lib/softwareGl", () => ({
 
 vi.mock("../lib/fallback2d", () => {
   class MockFallbackEngine {
+    private emit?: (updater: (prev: UiState) => UiState) => void;
+    constructor(opts?: {
+      emit?: (updater: (prev: UiState) => UiState) => void;
+    }) {
+      this.emit = opts?.emit;
+    }
     setCameraDistance = vi.fn();
     setShape = vi.fn();
     exportScene = vi.fn(() => ({ objects: [], chains: [] }));
@@ -34,6 +40,9 @@ vi.mock("../lib/fallback2d", () => {
     setClip = vi.fn();
     setShortcutsEnabled = vi.fn();
     setSpawnScale = vi.fn();
+    setLineMode = vi.fn((on: boolean) => {
+      this.emit?.((prev) => ({ ...prev, lineMode: on }));
+    });
     exportCheckSnap = vi.fn(
       (quizAnswers: Record<string, number>): SceneSnap => ({
         objects: [],
@@ -48,7 +57,9 @@ vi.mock("../lib/fallback2d", () => {
     deleteSelected = vi.fn();
     placeCurrentShape = vi.fn();
     dropLinePointAtCursor = vi.fn();
-    finishLine = vi.fn();
+    finishLine = vi.fn(() => {
+      this.emit?.((prev) => ({ ...prev, lineMode: false }));
+    });
     orbitCameraBy = vi.fn();
     zoomCameraBy = vi.fn();
     resetCameraView = vi.fn();
@@ -378,6 +389,56 @@ describe("ShowcaseLab SolidMath focus restoration", () => {
 
     expect(mathBtn!.getAttribute("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(mathBtn);
+  });
+
+  it("moves focus from Lines drawer Finish to Place shape chip when line mode exits", async () => {
+    const container = await mountLab();
+    const linesBtn = container.querySelector<HTMLButtonElement>(
+      'nav.sc-rail button[aria-label="Lines and measure tools"]',
+    );
+    expect(linesBtn).not.toBeNull();
+
+    await act(async () => {
+      linesBtn!.click();
+      await Promise.resolve();
+    });
+
+    const drawer = container.querySelector<HTMLElement>("#sc-drawer-line");
+    expect(drawer).not.toBeNull();
+
+    const lineToggleBtn = [...drawer!.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Line: Off"),
+    ) as HTMLButtonElement | undefined;
+    expect(lineToggleBtn).toBeDefined();
+
+    await act(async () => {
+      lineToggleBtn!.click();
+      await Promise.resolve();
+    });
+
+    const placeBtn = [...drawer!.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Place "),
+    ) as HTMLButtonElement | undefined;
+    const finishBtn = [...drawer!.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Finish"),
+    ) as HTMLButtonElement | undefined;
+    expect(placeBtn).toBeDefined();
+    expect(finishBtn).toBeDefined();
+
+    finishBtn!.focus();
+    expect(document.activeElement).toBe(finishBtn);
+
+    await act(async () => {
+      finishBtn!.click();
+      await Promise.resolve();
+    });
+
+    expect(
+      [...drawer!.querySelectorAll("button")].find((b) =>
+        b.textContent?.includes("Finish"),
+      ),
+    ).toBeUndefined();
+    expect(document.activeElement).toBe(placeBtn);
   });
 });
 

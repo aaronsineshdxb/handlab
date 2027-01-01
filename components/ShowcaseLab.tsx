@@ -94,6 +94,7 @@ import ClassCard from "./ClassCard";
 import { useStatusAnnouncer } from "./LiveAnnouncer";
 import { createSceneSync } from "../lib/sceneSync";
 import { loadShortcutsEnabled, saveShortcutsEnabled } from "../lib/shortcuts";
+import { useFocusTransition } from "../lib/useFocusTransition";
 
 const FOUNDATIONS: ShapeName[] = [
   "cube",
@@ -245,6 +246,8 @@ function UnifiedLab() {
     lessons: null,
   });
   const mathTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const linePlaceShapeRef = useRef<HTMLButtonElement>(null);
+  const requestFocus = useFocusTransition();
   const lastDrawerRef = useRef<DrawerId | null>(null);
   const dHandRef = useRef<HTMLSpanElement>(null);
   const tHandRef = useRef<HTMLSpanElement>(null);
@@ -462,11 +465,13 @@ function UnifiedLab() {
   // Lessons progress (handlab.progress.v1) — persisted in this browser only.
   useEffect(() => setProgressMap(loadProgress()), []);
 
-  // Warm the ~19.5MB hand-tracking cache while the student reads onboarding,
-  // instead of on the camera click (see lib/handAssets.ts).
-  useEffect(() => {
+  const camPrefetchStartedRef = useRef(false);
+  const prefetchOnCamIntent = useCallback(() => {
+    if (camPrefetchStartedRef.current) return;
+    if (ui.cam !== "idle" || engineRev <= 0) return;
+    camPrefetchStartedRef.current = true;
     prefetchHandAssets();
-  }, []);
+  }, [ui.cam, engineRev]);
 
   const setDim = useCallback((key: keyof ShapeDims, value: number) => {
     setDims((d) => ({ ...d, [key]: value }));
@@ -1011,6 +1016,9 @@ function UnifiedLab() {
                 // Every handler below is a no-op until the engine exists (it is
                 // built after a dynamic import), so an early click was dropped.
                 disabled={engineRev === 0}
+                onPointerEnter={prefetchOnCamIntent}
+                onFocus={prefetchOnCamIntent}
+                onTouchStart={prefetchOnCamIntent}
                 onClick={() => {
                   if (ui.cam === "loading") {
                     // The label flips to "Cancel" the moment a start begins, so
@@ -1520,6 +1528,7 @@ function UnifiedLab() {
               </p>
               <div className="sc-chips">
                 <button
+                  ref={linePlaceShapeRef}
                   type="button"
                   className="sc-chip"
                   title={
@@ -1545,7 +1554,10 @@ function UnifiedLab() {
                     <button
                       type="button"
                       className="sc-chip"
-                      onClick={() => engineRef.current?.finishLine()}
+                      onClick={() => {
+                        requestFocus(linePlaceShapeRef);
+                        engineRef.current?.finishLine();
+                      }}
                     >
                       <span>Finish</span>
                       <kbd>Enter</kbd>
