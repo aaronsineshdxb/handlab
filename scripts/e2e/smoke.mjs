@@ -607,14 +607,17 @@ if (part === "all" || part === "webgl") {
     JSON.stringify(chains),
   );
   await tap(pts[0][0], pts[0][1]);
-  const toast = await hud(page, "toast");
-  chains = await page.evaluate(() =>
-    window.__lab.polylines.map((p) => p.pts.length),
-  );
+  const closedLoop = await page.evaluate(() => {
+    const p = window.__lab.polylines[0];
+    return {
+      closed: Boolean(p?.closed),
+      length: p?.pts?.length ?? 0,
+    };
+  });
   check(
     "tapping the first point closes the loop",
-    /loop closed/.test(toast ?? "") && chains[0] === 4,
-    `${toast} / chain length ${chains[0]}`,
+    closedLoop.closed && closedLoop.length === 4,
+    `closed=${closedLoop.closed} / chain length ${closedLoop.length}`,
   );
   check(
     "no uncaught page errors (WebGL run)",
