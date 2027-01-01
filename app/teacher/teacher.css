@@ -136,6 +136,51 @@
   color: var(--color-bad);
 }
 
+.teacher-validation {
+  border-radius: var(--radius-input, 12px);
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  padding: 0.75rem 1rem;
+  color: #991b1b;
+}
+
+[data-theme="dark"] .teacher-validation {
+  background: rgba(153, 27, 27, 0.18);
+  border-color: rgba(248, 113, 113, 0.35);
+  color: #fecaca;
+}
+
+.teacher-validation__title {
+  margin: 0 0 0.375rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.teacher-validation__list {
+  margin: 0;
+  padding-left: 1.15rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.825rem;
+  line-height: 1.4;
+}
+
+.teacher-validation__more {
+  margin: 0.4rem 0 0;
+  font-size: 0.8rem;
+  opacity: 0.9;
+}
+
+@media (forced-colors: active) {
+  .teacher-validation {
+    background: Canvas;
+    border-color: CanvasText;
+    color: CanvasText;
+  }
+}
+
 .teacher-join {
   display: flex;
   flex-wrap: wrap;

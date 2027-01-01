@@ -427,7 +427,7 @@ export async function hostSession(
   } catch {
     return {
       error:
-        "hosting needs a persistent server — run `npm start` (or `npm run dev`) on the teacher machine, then students join over the classroom network",
+        "Class hosting is unavailable because this server cannot save class records. Host from a computer running the app with local storage enabled, or ask your IT administrator for help.",
     };
   }
   // Host is the only unauthenticated write endpoint; without a cap, a

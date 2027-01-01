@@ -392,6 +392,10 @@ describe("storage failure and TTL", () => {
     process.env.HANDLAB_CLASSROOM_DIR = blocker; // mkdir under a file fails
     const result = await hostSession(null);
     expect("error" in result).toBe(true);
+    if ("error" in result) {
+      expect(result.error).not.toContain("npm start");
+      expect(result.error).not.toContain("npm run dev");
+    }
   });
 
   it("rejects joins, progress and teacher state on expired (not yet pruned) sessions", async () => {

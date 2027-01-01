@@ -50,7 +50,7 @@ export default function NumericCard({
     const correct = Math.abs(parsed - answer) <= tolerance;
     setState(correct ? "correct" : "wrong");
     announce(
-      correct ? "Inside tolerance." : wrongAnnouncement,
+      correct ? "Correct." : wrongAnnouncement,
       correct ? "polite" : "assertive",
     );
     onAnswer(parsed);
@@ -101,7 +101,7 @@ export default function NumericCard({
       </FormField>
       {state === "correct" && (
         <p className="m-sub numeric-card__ok">
-          <span>Inside tolerance</span>
+          <span>Correct</span>
           <CheckIcon size={13} />
         </p>
       )}

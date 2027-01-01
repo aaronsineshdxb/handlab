@@ -48,6 +48,12 @@ function AccentPicker() {
     if (id === "custom" && hex && isValidCustomHex(hex)) setCustom(hex);
   };
 
+  const activeLabel =
+    scheme === "custom"
+      ? `Custom (${custom})`
+      : ACCENTS[scheme].label.charAt(0).toUpperCase() +
+        ACCENTS[scheme].label.slice(1);
+
   return (
     <div className="accent-picker" role="group" aria-label="Color scheme">
       <div className="accent-picker__row">
@@ -93,7 +99,7 @@ function AccentPicker() {
         </label>
       </div>
       <div className="m-sub accent-picker__label" aria-live="polite">
-        scheme: {scheme === "custom" ? custom : scheme}
+        Color: {activeLabel}
       </div>
     </div>
   );

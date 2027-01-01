@@ -259,7 +259,7 @@ describe("engine keyboard guards", () => {
     // Non-character keys (Escape) still work when shortcuts are disabled
     handleKeyDown.call(fake, makeKeyEvent("Escape", { target: canvas }));
     expect(fake.activeLine).toBeNull();
-    expect(calls).toContain("toast:chain done");
+    expect(calls).not.toContain("toast:chain done");
   });
 
   it("gates single-key shortcuts on HandLabFallbackEngine via canvas focus and setShortcutsEnabled(false)", () => {

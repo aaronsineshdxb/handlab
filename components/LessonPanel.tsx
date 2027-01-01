@@ -5,14 +5,16 @@ import NumericCard from "./NumericCard";
 import QuizCard from "./QuizCard";
 import SegmentedControl from "./bits/SegmentedControl";
 import AnimatedList from "./bits/AnimatedList";
-import { CheckIcon } from "./icons";
+import { CheckIcon, SHAPE_LABELS } from "./icons";
 import { useStatusAnnouncer } from "./LiveAnnouncer";
-import type {
-  CheckKind,
-  Lesson,
-  NumericCheck,
-  Progress,
-  QuizCheck,
+import type { ShapeName } from "../lib/engine";
+import {
+  LEVEL_LABELS,
+  type CheckKind,
+  type Lesson,
+  type NumericCheck,
+  type Progress,
+  type QuizCheck,
 } from "../lib/lessons/types";
 import { evalCheck, type SceneSnap } from "../lib/lessons/checks";
 import {
@@ -31,8 +33,12 @@ export type LessonPanelView = "lessons" | "courses";
  *  a blocked step explains what the student still has to do. */
 export function describeCheck(check: CheckKind): string {
   switch (check.kind) {
-    case "place-count":
-      return `Place ${check.count} × ${check.shape}`;
+    case "place-count": {
+      const shapeLabel = Object.hasOwn(SHAPE_LABELS, check.shape)
+        ? SHAPE_LABELS[check.shape as ShapeName]
+        : check.shape;
+      return `Place ${check.count} × ${shapeLabel}`;
+    }
     case "chain-closed":
       return `Close a loop of ${check.minPoints}+ points`;
     case "area-gt":
@@ -353,7 +359,7 @@ function LessonPanel({
                 aria-pressed={active === id}
                 onClick={() => onSelect(id)}
               >
-                {title} · {level}
+                {title} · {LEVEL_LABELS[level]}
               </button>
             ))}
           </AnimatedList>

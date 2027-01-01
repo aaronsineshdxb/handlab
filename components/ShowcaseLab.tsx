@@ -1212,8 +1212,9 @@ function UnifiedLab() {
                 </button>
               </div>
               <p className="sc-note">
-                Load a target scene as a translucent ghost to match — ghosts
-                ignore checks, picking, and exports.
+                Load a saved scene as a translucent reference guide to trace or
+                match. Reference guides stay in the background and won&apos;t
+                affect your work or saved scenes.
               </p>
               <input
                 ref={ghostFileRef}

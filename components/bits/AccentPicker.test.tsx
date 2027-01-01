@@ -15,9 +15,10 @@ describe("AccentPicker", () => {
     expect(markup).toContain('type="color"');
   });
 
-  it("announces the active scheme", () => {
+  it("announces the active color label", () => {
     const markup = renderToStaticMarkup(<AccentPicker />);
-    expect(markup).toContain("scheme:");
+    expect(markup).toContain("Color: Teal");
+    expect(markup).not.toContain("scheme:");
   });
 
   it("exposes a shared section with heading", () => {

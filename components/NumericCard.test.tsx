@@ -122,7 +122,7 @@ describe("NumericCard grading", () => {
     expect(card.querySelector('[role="alert"]')).toBeNull();
     const err = card.querySelector(".form-field__error");
     expect(err?.textContent).toBe("Not quite — try again.");
-    expect(card.textContent).not.toContain("Inside tolerance");
+    expect(card.textContent).not.toContain("Correct");
     act(() => vi.advanceTimersByTime(40));
     expect(assertive.textContent).toBe("Not quite — try again.");
     // Wrong state must not lock the card up like the correct state does;
@@ -143,7 +143,7 @@ describe("NumericCard grading", () => {
     expect(card.querySelector('[role="alert"]')).toBeNull();
     const err = card.querySelector(".form-field__error");
     expect(err?.textContent).toBe("Not quite — try again.");
-    expect(card.textContent).not.toContain("Inside tolerance");
+    expect(card.textContent).not.toContain("Correct");
     act(() => vi.advanceTimersByTime(40));
     expect(assertive.textContent).toBe("Not quite — try again.");
     expect(input.disabled).toBe(false);
@@ -168,7 +168,7 @@ describe("NumericCard grading", () => {
     expect(err?.id).toBeTruthy();
     expect(input.getAttribute("aria-invalid")).toBe("true");
     expect(input.getAttribute("aria-describedby")).toBe(err?.id);
-    expect(card.textContent).not.toContain("Inside tolerance");
+    expect(card.textContent).not.toContain("Correct");
     act(() => vi.advanceTimersByTime(40));
     expect(assertive.textContent).toBe(
       "Not quite — try again. Hint: Check the scale.",
@@ -196,10 +196,10 @@ describe("NumericCard grading", () => {
 
     expect(card.querySelector('[role="status"], [aria-live]')).toBeNull();
     expect(card.querySelector(".numeric-card__ok")?.textContent).toContain(
-      "Inside tolerance",
+      "Correct",
     );
     act(() => vi.advanceTimersByTime(40));
-    expect(polite.textContent).toBe("Inside tolerance.");
+    expect(polite.textContent).toBe("Correct.");
 
     // Repeat submission must be blocked by the submit guard.
     fireClick(submit);

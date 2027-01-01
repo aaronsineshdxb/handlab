@@ -260,11 +260,9 @@ export class HandLabFallbackEngine {
       t.k = Math.min(SCALE_MAX, Math.max(SCALE_MIN, startK * factor));
     },
     onStart: () => {
-      this.toast("scaling — spread to enlarge, close to shrink (2D)");
       this.opts.onAnnounce?.("Scaling started", "polite");
     },
     onEnd: (_t, factor) => {
-      this.toast(`scaled x${factor.toFixed(2)} (2D)`);
       this.opts.onAnnounce?.(`Scaled ${factor.toFixed(2)} times`, "polite");
     },
   });
@@ -406,7 +404,6 @@ export class HandLabFallbackEngine {
   clearLines(): void {
     this.chains.length = 0;
     this.activeLine = null;
-    this.toast("lines cleared");
     this.emitMath();
   }
   undo(): void {
@@ -815,7 +812,6 @@ export class HandLabFallbackEngine {
     if (this.dragging === target) this.dragging = null;
     if (this.hovered === target) this.hovered = null;
     this.setCount();
-    this.toast(`deleted ${target.s} (${this.objs.length} remaining)`);
     return true;
   }
 
@@ -829,7 +825,6 @@ export class HandLabFallbackEngine {
   finishLine(): void {
     if (this.activeLine) {
       this.activeLine = null;
-      this.toast("chain done");
       this.emitMath();
     } else if (this.lineMode) {
       this.setLineMode(false);
@@ -1182,7 +1177,6 @@ export class HandLabFallbackEngine {
     this.objs.push(o);
     this.selected = o;
     this.setCount();
-    this.toast("placed " + this.shape + " (2D)");
   }
 
   // Zoom disabled: view scale stays fixed — wheel does nothing.
@@ -1317,10 +1311,8 @@ export class HandLabFallbackEngine {
     const s = this.findSnap(raw);
     // Tapping mid-way along another chain connects to it: drop a real vertex
     // into that chain at the tap point so both share the point.
-    let connected = false;
     if (s && s.chain && s.seg >= 0 && s.chain !== this.activeLine) {
       s.chain.pts.splice(s.seg + 1, 0, { x: s.x, y: s.y });
-      connected = true;
     }
     const p = s ? { x: s.x, y: s.y } : raw;
     if (!this.activeLine) {
@@ -1338,9 +1330,6 @@ export class HandLabFallbackEngine {
         this.activeLine.pts.push(p);
       }
     }
-    if (connected) this.toast("connected + point added");
-    else if (this.activeLine === null) this.toast("loop closed");
-    else this.toast(`line point ${this.activeLine.pts.length} added`);
     this.emitMath();
   }
 

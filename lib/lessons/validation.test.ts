@@ -10,6 +10,7 @@ import {
   MAX_QUIZ_OPTIONS,
   MAX_STEPS,
   sanitizeLesson,
+  validateLesson,
 } from "./validation";
 
 const lesson: Lesson = {
@@ -581,5 +582,127 @@ describe("sanitizeLesson", () => {
       "checkMarker" in
         (added.steps[0]!.checks[0] as unknown as Record<string, unknown>),
     ).toBe(false);
+  });
+});
+
+describe("validateLesson structured diagnostics", () => {
+  it("returns ok with sanitized lesson and empty issues for valid lessons", () => {
+    const result = validateLesson(lesson);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.issues).toEqual([]);
+    expect(result.lesson).toEqual(lesson);
+  });
+
+  it("reports specific field paths and plain-language reasons for missing titles and invalid angles", () => {
+    const broken = mutate((draft) => {
+      draft.steps.push({
+        id: "step-2",
+        title: "   ",
+        prompt: "Measure an angle.",
+        level: "intro",
+        checks: [{ kind: "angle-at", min: -10, max: 90 }],
+      });
+    });
+
+    const result = validateLesson(broken);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.lesson).toBeNull();
+    expect(result.issues).toEqual([
+      {
+        path: "steps[1].title",
+        label: "Step 2 title",
+        reason: "Add a short title for this step.",
+      },
+      {
+        path: "steps[1].checks[0].min",
+        label: "Step 2 check 1",
+        reason: "Angle minimum must be between 0 and 180.",
+      },
+    ]);
+  });
+
+  it("reports undefined template variables in prose and numeric check fields", () => {
+    const broken = mutate((draft) => {
+      draft.steps[0]!.prompt = "Build {{height}} cubes.";
+      draft.steps[0]!.checks = [
+        { kind: "place-count", shape: "cube", count: "{{missingCount}}" },
+      ];
+    });
+
+    const result = validateLesson(broken);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.issues).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          path: "steps[0].prompt",
+          label: "Step 1 prompt",
+          reason: expect.stringContaining("{{height}}"),
+        }),
+        expect.objectContaining({
+          path: "steps[0].checks[0].count",
+          label: "Step 1 check 1",
+          reason: expect.stringContaining("{{missingCount}}"),
+        }),
+      ]),
+    );
+  });
+
+  it("collects multiple simultaneous issues across top-level fields, vars, and steps", () => {
+    const broken = {
+      id: "",
+      title: "",
+      level: "expert",
+      objectives: [""],
+      vars: { h: { min: 10, max: 2 } },
+      steps: [
+        {
+          id: "dup",
+          title: "First",
+          prompt: "Do it.",
+          level: "intro",
+          checks: [{ kind: "angle-at", min: 100, max: 45 }],
+        },
+        {
+          id: "dup",
+          title: "Second",
+          prompt: "",
+          level: "intro",
+          checks: [
+            { kind: "quiz", question: "Q?", options: ["Only one"], answer: 2 },
+          ],
+        },
+      ],
+    };
+
+    const result = validateLesson(broken);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    const paths = result.issues.map((i) => i.path);
+    expect(paths).toContain("id");
+    expect(paths).toContain("title");
+    expect(paths).toContain("level");
+    expect(paths).toContain("vars.h");
+    expect(paths).toContain("objectives[0]");
+    expect(paths).toContain("steps[0].checks[0]");
+    expect(paths).toContain("steps[1].id");
+    expect(paths).toContain("steps[1].prompt");
+    expect(paths).toContain("steps[1].checks[0].options");
+    expect(paths).toContain("steps[1].checks[0].answer");
+  });
+
+  it("rejects non-object payloads with a clear root-level issue", () => {
+    const result = validateLesson(["not-an-object"]);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.issues).toEqual([
+      {
+        path: "",
+        label: "Lesson file",
+        reason: "Must be a JSON object.",
+      },
+    ]);
   });
 });

@@ -96,9 +96,19 @@ async function postJson<T>(
       data && typeof data === "object" && "error" in data
         ? String((data as { error: unknown }).error)
         : `request failed (${res.status})`;
+    const issues =
+      data &&
+      typeof data === "object" &&
+      "issues" in data &&
+      Array.isArray((data as { issues: unknown }).issues)
+        ? (data as { issues: unknown[] }).issues
+        : undefined;
     // Status attached so callers can tell a definitive answer (404 unknown,
     // 410 ended) from a network blip.
-    throw Object.assign(new Error(message), { status: res.status });
+    throw Object.assign(new Error(message), {
+      status: res.status,
+      ...(issues ? { issues } : {}),
+    });
   }
   return data as T;
 }

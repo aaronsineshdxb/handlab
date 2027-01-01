@@ -559,11 +559,9 @@ export class HandLabEngine {
       this.shadowsDirty = true;
     },
     onStart: () => {
-      this.toast("scaling — spread to enlarge, close to shrink");
       this.opts.onAnnounce?.("Scaling started", "polite");
     },
     onEnd: (_t, factor) => {
-      this.toast(`scaled x${factor.toFixed(2)}`);
       this.opts.onAnnounce?.(`Scaled ${factor.toFixed(2)} times`, "polite");
       this.opts.onScene?.();
     },
@@ -1109,7 +1107,6 @@ export class HandLabEngine {
    *  including line mode, so solids stay creatable while drawing chains. */
   placeCurrentShape(): void {
     this.setSelected(this.placeAt(this.cursor.position));
-    this.toast("placed " + this.shape);
     this.emitMath();
   }
 
@@ -1188,7 +1185,6 @@ export class HandLabEngine {
     const v = this.selected || this.grabbed || this.hovered;
     if (!v) return false;
     const idx = this.spawnables.indexOf(v);
-    const s = this.shapeOf(v);
     this.scene.remove(v);
     if (idx !== -1) this.spawnables.splice(idx, 1);
     if (this.grabbed === v) this.grabbed = null;
@@ -1196,7 +1192,6 @@ export class HandLabEngine {
     if (this.selected === v) this.setSelected(null);
     this.shadowsDirty = true;
     this.setCount();
-    this.toast(`deleted ${s} (${this.spawnables.length} remaining)`);
     return true;
   }
 
@@ -1210,7 +1205,6 @@ export class HandLabEngine {
   finishLine(): void {
     if (this.activeLine) {
       this.activeLine = null;
-      this.toast("chain done");
       this.emitMath();
     } else if (this.lineMode) {
       this.setLineMode(false);
@@ -1315,7 +1309,6 @@ export class HandLabEngine {
     this.activeLine = null;
     this.disposeJunctionPool();
     this.shadowsDirty = true;
-    this.toast("lines cleared");
     this.emitMath();
   }
 
@@ -1959,7 +1952,6 @@ export class HandLabEngine {
             // Press started on a solid — select it instead of dropping a
             // line point, so shapes stay usable without leaving line mode.
             this.setSelected(this.grabbed);
-            this.toast("selected");
           } else {
             this.placeLinePoint(this.cursor.position);
           }
@@ -1978,10 +1970,8 @@ export class HandLabEngine {
     const hit = this.nearestTo(this.cursor.position, 0.8);
     if (!hit) {
       this.setSelected(this.placeAt(this.cursor.position));
-      this.toast("placed " + this.shape);
     } else {
       this.setSelected(hit);
-      this.toast("selected");
     }
   }
 
@@ -2080,7 +2070,6 @@ export class HandLabEngine {
       if (this.scaleCtrl.target === v) this.scaleCtrl.end(true);
       this.hovered = null;
       if (this.selected === v) this.setSelected(null);
-      this.toast("deleted");
       this.fistSince = 0;
     }
   }
@@ -2559,11 +2548,9 @@ export class HandLabEngine {
     const s = this.findSnapTarget(p, null, this.activeLine);
     // Tapping mid-way along another line connects to it: drop a real vertex
     // into that line at the tap point so both chains share the point.
-    let connected = false;
     if (s && s.segIndex !== null && s.L !== this.activeLine) {
       s.L.pts.splice(s.segIndex + 1, 0, s.pos.clone());
       this.buildLineStructure(s.L);
-      connected = true;
     }
     const pt = s ? s.pos.clone() : p.clone().clamp(this.LIM_MIN, this.LIM_MAX);
     if (!this.activeLine) {
@@ -2576,21 +2563,12 @@ export class HandLabEngine {
         this.buildLineStructure(L, L.pts.length - 1);
         this.rebuildJunctions();
         this.shadowsDirty = true;
-        const m = this.getMeasurements().find(
-          (x) => x.id === this.polylines.indexOf(L),
-        );
-        this.toast(
-          m && m.closed
-            ? `loop closed — P ${m.perimeter.toFixed(2)}m · A ${m.area.toFixed(2)}m²`
-            : "chain done",
-        );
         this.activeLine = null;
         this.emitMath();
         return;
       }
       const hitSelf = L.pts.some((q) => pt.distanceTo(q) < 0.25);
       if (hitSelf) {
-        this.toast("chain done — " + L.pts.length + " pts");
         this.activeLine = null;
         this.rebuildJunctions();
         this.emitMath();
@@ -2601,13 +2579,6 @@ export class HandLabEngine {
     }
     this.rebuildJunctions();
     this.shadowsDirty = true;
-    this.toast(
-      s
-        ? connected
-          ? "connected + point added"
-          : "snapped + point added"
-        : "point added",
-    );
     this.emitMath();
   }
 
@@ -2729,7 +2700,6 @@ export class HandLabEngine {
       if (this.lineMode) {
         if (this.activeLine && this.activeLine.pts.length > 1) {
           this.activeLine = null;
-          this.toast("chain done");
           this.emitMath();
         } else {
           this.setLineMode(false);
@@ -2738,7 +2708,6 @@ export class HandLabEngine {
     }
     if (e.key === "Enter" && this.lineMode && this.activeLine) {
       this.activeLine = null;
-      this.toast("chain done");
       this.emitMath();
     }
     if (e.key === "Delete" || e.key === "Backspace") {

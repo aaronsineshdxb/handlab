@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import "./teacher.css";
 import { LESSON_META } from "../../lib/lessons/lessons.meta";
-import type { Lesson } from "../../lib/lessons/types";
+import { LEVEL_LABELS, type Lesson } from "../../lib/lessons/types";
+import type { LessonValidationIssue } from "../../lib/lessons/validation";
 import {
   closeClass,
   fetchClassState,
@@ -65,10 +66,29 @@ function RelativeTime({ ts }: { ts: number }) {
   return <>{label}</>;
 }
 
+const MAX_VISIBLE_VALIDATION_ISSUES = 5;
+
+function extractValidationIssues(err: unknown): LessonValidationIssue[] {
+  if (!err || typeof err !== "object" || !("issues" in err)) return [];
+  const raw = (err as { issues: unknown }).issues;
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(
+    (item): item is LessonValidationIssue =>
+      !!item &&
+      typeof item === "object" &&
+      typeof (item as LessonValidationIssue).path === "string" &&
+      typeof (item as LessonValidationIssue).label === "string" &&
+      typeof (item as LessonValidationIssue).reason === "string",
+  );
+}
+
 export default function TeacherPage() {
   const [hosting, setHosting] = useState<Hosting | null>(() => readHosting());
   const [state, setState] = useState<ClassState | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [validationIssues, setValidationIssues] = useState<
+    LessonValidationIssue[]
+  >([]);
   const [busy, setBusy] = useState(false);
   const [lessonChoice, setLessonChoice] = useState<string>(
     LESSON_META[0]?.id ?? "",
@@ -144,6 +164,7 @@ export default function TeacherPage() {
     }
     setBusy(true);
     setError(null);
+    setValidationIssues([]);
     try {
       let lesson: Lesson | null = importedLesson;
       if (!lesson) {
@@ -159,7 +180,12 @@ export default function TeacherPage() {
       setHosting(res);
       setJoinUrl(window.location.origin);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "could not host");
+      const issues = extractValidationIssues(err);
+      if (issues.length > 0) {
+        setValidationIssues(issues);
+      } else {
+        setError(err instanceof Error ? err.message : "could not host");
+      }
     } finally {
       setBusy(false);
     }
@@ -179,23 +205,33 @@ export default function TeacherPage() {
   }, [hosting]);
 
   const onImportLesson = async (f: File): Promise<void> => {
+    setError(null);
     let parsed: unknown;
     try {
       parsed = JSON.parse(await f.text());
     } catch {
-      setError("not valid JSON");
+      setValidationIssues([
+        {
+          path: "",
+          label: "Lesson file",
+          reason:
+            "Could not read this file as JSON. Check for missing commas or quotes.",
+        },
+      ]);
       return;
     }
     try {
-      const { sanitizeLesson } = await import("../../lib/lessons/validation");
-      const sanitized = sanitizeLesson(parsed);
-      if (!sanitized) {
-        setError("lesson JSON failed validation");
+      const { validateLesson } = await import("../../lib/lessons/validation");
+      const result = validateLesson(parsed);
+      if (!result.ok) {
+        setValidationIssues(result.issues);
         return;
       }
-      setImportedLesson(sanitized);
+      setImportedLesson(result.lesson);
+      setValidationIssues([]);
       setError(null);
     } catch (err) {
+      setValidationIssues([]);
       setError(
         err instanceof Error ? err.message : "could not validate lesson",
       );
@@ -289,7 +325,7 @@ export default function TeacherPage() {
             >
               {LESSON_META.map((l) => (
                 <option key={l.id} value={l.id}>
-                  {l.title} · {l.level}
+                  {l.title} · {LEVEL_LABELS[l.level]}
                 </option>
               ))}
             </select>
@@ -298,13 +334,16 @@ export default function TeacherPage() {
               className="btn ghost"
               onClick={() => fileRef.current?.click()}
             >
-              Import lesson JSON
+              Upload lesson file
             </button>
             {importedLesson && (
               <button
                 type="button"
                 className="btn ghost"
-                onClick={() => setImportedLesson(null)}
+                onClick={() => {
+                  setImportedLesson(null);
+                  setValidationIssues([]);
+                }}
               >
                 Use built-in
               </button>
@@ -325,6 +364,35 @@ export default function TeacherPage() {
             Assigned: <b>{assignedTitle}</b>
             {importedLesson && " (imported)"}
           </p>
+
+          {validationIssues.length > 0 && (
+            <div className="teacher-validation" role="alert">
+              <p className="teacher-validation__title">
+                Could not load lesson file
+              </p>
+              <ul className="teacher-validation__list">
+                {validationIssues
+                  .slice(0, MAX_VISIBLE_VALIDATION_ISSUES)
+                  .map((issue, index) => (
+                    <li key={`${issue.path}-${index}`}>
+                      {issue.label
+                        ? `${issue.label}: ${issue.reason}`
+                        : issue.reason}
+                    </li>
+                  ))}
+              </ul>
+              {validationIssues.length > MAX_VISIBLE_VALIDATION_ISSUES && (
+                <p className="teacher-validation__more">
+                  and {validationIssues.length - MAX_VISIBLE_VALIDATION_ISSUES}{" "}
+                  more{" "}
+                  {validationIssues.length - MAX_VISIBLE_VALIDATION_ISSUES === 1
+                    ? "issue"
+                    : "issues"}
+                  .
+                </p>
+              )}
+            </div>
+          )}
 
           <h2 className="teacher-card__label">2 · Host</h2>
           <form
@@ -481,7 +549,7 @@ export default function TeacherPage() {
                 setEnded(false);
               }}
             >
-              {ended ? "Start another" : "Unbind this desk"}
+              {ended ? "Start another" : "Leave this class view"}
             </button>
           </div>
           {error && (
