@@ -52,6 +52,7 @@ export default function HandLabVR() {
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
   const [mobileHintOpen, setMobileHintOpen] = useState(false);
   const [sceneControlsOpen, setSceneControlsOpen] = useState(false);
+  const [toolbarHasMoreBelow, setToolbarHasMoreBelow] = useState(false);
   const engineRef = useRef<VRHandLabEngine | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const toastRef = useRef<HTMLDivElement>(null);
@@ -98,6 +99,29 @@ export default function HandLabVR() {
     panelRef: hintRef,
     returnFocusRef: hintToggleRef,
   });
+
+  useEffect(() => {
+    const el = toolbarRef.current;
+    if (!el) return;
+    const updateScrollCue = () => {
+      const overflow = el.scrollHeight > el.clientHeight + 2;
+      const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 2;
+      setToolbarHasMoreBelow(overflow && !atBottom);
+    };
+    updateScrollCue();
+    el.addEventListener("scroll", updateScrollCue, { passive: true });
+    window.addEventListener("resize", updateScrollCue);
+    const ro =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(updateScrollCue)
+        : null;
+    ro?.observe(el);
+    return () => {
+      el.removeEventListener("scroll", updateScrollCue);
+      window.removeEventListener("resize", updateScrollCue);
+      ro?.disconnect();
+    };
+  }, [mobileToolsOpen, sceneControlsOpen, ui.lineMode, ui.xr, supported]);
 
   useEffect(() => {
     if (!canvasRef.current || !toastRef.current) return;
@@ -315,6 +339,7 @@ export default function HandLabVR() {
           id="vr-toolbar"
           tabIndex={-1}
           className={"toolbar" + (mobileToolsOpen ? "" : " is-mobile-hidden")}
+          data-scroll-more={toolbarHasMoreBelow ? "true" : undefined}
           aria-label="VR palette"
         >
           <h2>ENTER VR</h2>
@@ -543,6 +568,7 @@ export default function HandLabVR() {
             <ThemeToggle />
           </div>
           <AccentSection headingLevel={3} />
+          <div className="toolbar__scroll-fade" aria-hidden="true" />
         </aside>
 
         <aside
