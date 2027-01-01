@@ -3,6 +3,8 @@ import { act, Profiler } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import TeacherPage from "./page";
+// Warm the lazy toggle so its arrival is not counted as a poll re-render.
+import "../../components/bits/ThemeToggle";
 import type { ClassStateFetchResult } from "../../lib/classroom/client";
 import type { ClassState } from "../../lib/classroom/types";
 
@@ -705,6 +707,46 @@ describe("TeacherPage loading row, pending labels, and 404/401 poll recovery", (
       await flushMicrotasks();
     });
     expect(container.textContent).toContain("Class ended");
+  });
+});
+
+describe("TeacherPage header chrome and ThemeToggle", () => {
+  it("renders shared Wordmark, Desktop lab link, and ThemeToggle that persists dark mode", async () => {
+    vi.useRealTimers();
+    document.documentElement.dataset.theme = "light";
+    localStorage.clear();
+
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root!.render(<TeacherPage />);
+      await flushMicrotasks();
+    });
+
+    const wordmark = container.querySelector("header h1.hl-wordmark");
+    expect(wordmark?.textContent).toBe("handlab · teacher");
+
+    const backLink = container.querySelector(
+      'header a.hl-btn.hl-btn--secondary[href="/"]',
+    );
+    expect(backLink?.textContent).toContain("Desktop lab");
+
+    const toggle = container.querySelector(
+      'header button[role="switch"].theme-toggle',
+    ) as HTMLButtonElement | null;
+    expect(toggle).not.toBeNull();
+    expect(toggle?.getAttribute("aria-checked")).toBe("false");
+
+    await act(async () => {
+      toggle!.click();
+      await flushMicrotasks();
+    });
+
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(localStorage.getItem("handlab-theme")).toBe("dark");
+    expect(toggle?.getAttribute("aria-checked")).toBe("true");
   });
 });
 

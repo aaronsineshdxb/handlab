@@ -46,10 +46,12 @@ import {
 } from "../lib/geometry/math";
 import ThemeToggle from "./bits/ThemeToggle";
 import { AccentSection } from "./bits/AccentPicker";
+import Button from "./bits/Button";
 import ColorWell from "./bits/ColorWell";
 import DrawerPanel from "./bits/DrawerPanel";
 import PageShell from "./bits/PageShell";
 import SegmentedControl from "./bits/SegmentedControl";
+import Wordmark from "./bits/Wordmark";
 import DomainSwitcher from "./DomainSwitcher";
 import {
   CameraIcon,
@@ -802,19 +804,13 @@ function UnifiedLab() {
     return (
       <PageShell mainClassName="vr-fatal">
         <div role="alert">
-          <h1>
-            hand<span>lab</span>
-          </h1>
+          <Wordmark />
           <p>{mapped.message}</p>
           {mapped.recovery && <p>{mapped.recovery}</p>}
           <p>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => window.location.reload()}
-            >
+            <Button variant="primary" onClick={() => window.location.reload()}>
               Retry
-            </button>
+            </Button>
           </p>
         </div>
       </PageShell>
@@ -829,9 +825,7 @@ function UnifiedLab() {
         <div className="sc-top-stack">
           <header className="sc-header">
             <div className="sc-brand">
-              <h1>
-                handlab <span>· geometry</span>
-              </h1>
+              <Wordmark suffix="· geometry" />
               <i>interactive 3D geometry workbench</i>
               <div className="sc-domains">
                 <DomainSwitcher active="geometry" />
@@ -847,8 +841,8 @@ function UnifiedLab() {
               />
             </div>
             <div className="sc-header__actions">
-              <button
-                type="button"
+              <Button
+                variant="primary"
                 className="sc-btn"
                 // Every handler below is a no-op until the engine exists (it is
                 // built after a dynamic import), so an early click was dropped.
@@ -863,10 +857,10 @@ function UnifiedLab() {
                   : ui.cam === "loading"
                     ? "Cancel"
                     : "Enable hand tracking"}
-              </button>
-              <button type="button" className="sc-btn ghost" onClick={onPhoto}>
+              </Button>
+              <Button variant="secondary" className="sc-btn" onClick={onPhoto}>
                 Export PNG
-              </button>
+              </Button>
             </div>
           </header>
 
@@ -1660,15 +1654,15 @@ function UnifiedLab() {
             {ui.cam === "idle" && (
               <div className="video-dock__idle">
                 <span className="video-dock__idle-label">Camera off</span>
-                <button
-                  type="button"
-                  className="sc-btn video-dock__idle-btn"
+                <Button
+                  variant="primary"
+                  className="video-dock__idle-btn"
                   disabled={engineRev === 0}
                   tabIndex={previewOpen ? 0 : -1}
                   onClick={handleWebcamAction}
                 >
                   Enable hand tracking
-                </button>
+                </Button>
               </div>
             )}
           </div>

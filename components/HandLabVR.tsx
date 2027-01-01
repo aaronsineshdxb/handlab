@@ -14,6 +14,7 @@ import ColorWell from "./bits/ColorWell";
 import StatusBanner from "./bits/StatusBanner";
 import ThemeToggle from "./bits/ThemeToggle";
 import { AccentSection } from "./bits/AccentPicker";
+import Wordmark from "./bits/Wordmark";
 import SceneController from "./SceneController";
 import { useStatusAnnouncer } from "./LiveAnnouncer";
 import {
@@ -343,9 +344,7 @@ export default function HandLabVR() {
     return (
       <main id="main-content" tabIndex={-1} className="vr-fatal">
         <div role="alert">
-          <h1>
-            hand<span>lab</span> vr
-          </h1>
+          <Wordmark suffix="· vr" />
           <p>{mapped.message}</p>
           {mapped.recovery && <p>{mapped.recovery}</p>}
           <div className="vr-fatal__actions">
@@ -395,9 +394,7 @@ export default function HandLabVR() {
       <header className="hud-top">
         <div className="brand">
           <div className="brand__row">
-            <h1>
-              hand<span>lab</span> vr
-            </h1>
+            <Wordmark suffix="· vr" />
             <Link href="/" className="vr-back-link">
               <ArrowLeftIcon size={13} />
               <span>Desktop lab</span>
