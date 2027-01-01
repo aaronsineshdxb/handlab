@@ -2254,9 +2254,14 @@ mod tests {
             let (ref_fb, ref_z) = render_reference(w, h, mat_mode, clip_axis, clip_pos, &objs);
 
             let mut drawn_pixels = 0usize;
-            for i in 0..(w * h) {
-                let z_actual = r.canvas.zbuf[i];
-                let z_ref = ref_z[i];
+            for (i, (&z_actual, &z_ref)) in r
+                .canvas
+                .zbuf
+                .iter()
+                .zip(ref_z.iter())
+                .enumerate()
+                .take(w * h)
+            {
                 if z_ref.is_infinite() {
                     assert!(
                         z_actual.is_infinite(),

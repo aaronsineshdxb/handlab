@@ -64,6 +64,36 @@ describe("fetchClassState", () => {
     });
   });
 
+  it("forwards AbortSignal to fetch when provided", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(sampleState), {
+        status: 200,
+        headers: { "content-type": "application/json", etag: '"etag-1"' },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const controller = new AbortController();
+    const res = await fetchClassState(
+      "ABCDE",
+      "tok-123",
+      '"etag-0"',
+      controller.signal,
+    );
+    expect(res).toEqual({
+      modified: true,
+      state: sampleState,
+      etag: '"etag-1"',
+    });
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(init.signal).toBe(controller.signal);
+    expect(init.headers).toEqual({
+      "x-host-token": "tok-123",
+      "if-none-match": '"etag-0"',
+    });
+  });
+
   it("throws with status on error responses", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ error: "class not found" }), {

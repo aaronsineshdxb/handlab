@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useState } from "react";
+import { memo, useRef, useState } from "react";
 import {
   KEYBOARD_FINE_STEP,
   KEYBOARD_STEP,
@@ -8,6 +8,7 @@ import {
   ZOOM_STEP,
   type SceneObjectSummary,
 } from "../lib/sceneControl";
+import { useFocusTransition } from "../lib/useFocusTransition";
 import { SHAPE_LABELS } from "./icons";
 import AccessibleLabel from "./bits/AccessibleLabel";
 
@@ -45,6 +46,10 @@ function SceneController({
   onResetView,
 }: SceneControllerProps) {
   const [fineStep, setFineStep] = useState(false);
+  const placeShapeRef = useRef<HTMLButtonElement>(null);
+  const prevSolidRef = useRef<HTMLButtonElement>(null);
+  const resetViewRef = useRef<HTMLButtonElement>(null);
+  const requestFocus = useFocusTransition();
   const step = fineStep ? KEYBOARD_FINE_STEP : KEYBOARD_STEP;
   const selectedObj = objects.find((o) => o.selected) ?? null;
 
@@ -58,6 +63,7 @@ function SceneController({
         <div className="scene-ctrl__head">
           <h3>Placed solids ({objects.length})</h3>
           <button
+            ref={placeShapeRef}
             type="button"
             className="scene-ctrl__btn scene-ctrl__btn--sm"
             onClick={onPlaceShape}
@@ -68,6 +74,7 @@ function SceneController({
 
         <div className="scene-ctrl__row">
           <button
+            ref={prevSolidRef}
             type="button"
             className="scene-ctrl__btn"
             disabled={objects.length === 0}
@@ -87,7 +94,10 @@ function SceneController({
             type="button"
             className="scene-ctrl__btn scene-ctrl__btn--danger"
             disabled={!selectedObj}
-            onClick={onDeleteSelected}
+            onClick={() => {
+              requestFocus([prevSolidRef, placeShapeRef]);
+              onDeleteSelected();
+            }}
           >
             <AccessibleLabel visible="Delete" srText="solid" />
           </button>
@@ -221,7 +231,10 @@ function SceneController({
               <button
                 type="button"
                 className="scene-ctrl__btn"
-                onClick={onFinishLine}
+                onClick={() => {
+                  requestFocus([resetViewRef, placeShapeRef]);
+                  onFinishLine();
+                }}
               >
                 Finish
               </button>
@@ -234,6 +247,7 @@ function SceneController({
         <div className="scene-ctrl__head">
           <h3>Camera view</h3>
           <button
+            ref={resetViewRef}
             type="button"
             className="scene-ctrl__btn scene-ctrl__btn--sm"
             onClick={onResetView}
