@@ -367,27 +367,147 @@ describe("HandCameraPipeline", () => {
   it("recovers cleanly when the active video track ends (unplugged camera)", async () => {
     const { stream, track } = makeFakeStream();
     const tracker = makeFakeTracker();
+    const hudWrites: Array<[string, string]> = [];
     const { pipeline, video, states, toasts, hud, onHandLost, onCamLost } =
       setup({
         trackerFactory: () => tracker,
         acquireCameraFn: () => Promise.resolve(stream),
+        setHudText: (id, text) => {
+          hud[id] = text;
+          hudWrites.push([id, text]);
+        },
       });
 
     await pipeline.enableWebcam();
+    await flush();
     expect(pipeline.isLive).toBe(true);
+
+    // Populate live HUD telemetry before disconnect.
+    tracker.emitResult({
+      ts: 100,
+      detectMs: 7.2,
+      hands: [{ pts: packedHand(0.25), handed: "Right" }],
+    });
+    const baseNow = performance.now();
+    video.currentTime = 0.2;
+    stepRaf(baseNow + 1200);
+    expect(hud["t-fps"]).toMatch(/^\d+ fps$/);
+    expect(hud["t-detect"]).toBe("7.2 ms");
+
+    expect(rafQueue.size).toBe(1);
+    const [[activeRafId, staleRafCb]] = [...rafQueue.entries()];
+    hudWrites.length = 0;
 
     track.fireEnded();
 
     expect(pipeline.isLive).toBe(false);
+    expect(cancelledRafs).toContain(activeRafId);
+    expect(rafQueue.size).toBe(0);
     expect(track.stop).toHaveBeenCalledTimes(1);
     expect(tracker.disposeMock).toHaveBeenCalledTimes(1);
     expect(video.srcObject).toBeNull();
     expect(onHandLost).toHaveBeenCalledTimes(1);
     expect(onCamLost).toHaveBeenCalledTimes(1);
     expect(hud["t-model"]).toBe("camera unavailable — mouse fallback");
+    expect(hud["t-fps"]).toBe("— fps");
+    expect(hud["t-detect"]).toBe("— ms");
+    expect(hudWrites).toEqual([
+      ["t-model", "camera unavailable — mouse fallback"],
+      ["t-fps", "— fps"],
+      ["t-detect", "— ms"],
+    ]);
     expect(states).toEqual(["loading", "live", "idle"]);
     expect(toasts).toContain("camera disconnected — click to restart");
+
+    // Stepping frames (and even invoking a stale queued callback) must not
+    // reschedule rAF or mutate HUD telemetry again.
+    hudWrites.length = 0;
+    stepRaf(baseNow + 2500);
+    staleRafCb(baseNow + 3800);
+    expect(rafQueue.size).toBe(0);
+    expect(hudWrites).toEqual([]);
     pipeline.dispose();
+  });
+
+  it("handles cameraLost before loop start and cleanly restarts a single loop on reconnect", async () => {
+    let now = 1000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+
+    const first = makeFakeStream();
+    const second = makeFakeStream();
+    const firstTracker = makeFakeTracker();
+    const secondTracker = makeFakeTracker();
+    let streamCall = 0;
+    let trackerCall = 0;
+    const hudWrites: Array<[string, string]> = [];
+
+    const { pipeline, video, hud } = setup({
+      trackerFactory: () =>
+        ++trackerCall === 1 ? firstTracker : secondTracker,
+      acquireCameraFn: () =>
+        Promise.resolve(++streamCall === 1 ? first.stream : second.stream),
+      setHudText: (id, text) => {
+        hud[id] = text;
+        hudWrites.push([id, text]);
+      },
+    });
+
+    // Calling cameraLost() before any loop has started must be a safe no-op for rAF.
+    pipeline.cameraLost();
+    expect(cancelledRafs).toEqual([]);
+    expect(rafQueue.size).toBe(0);
+
+    // First session starts and submits a frame at currentTime = 0.1.
+    await pipeline.enableWebcam();
+    await flush();
+    expect(firstTracker.submitMock).toHaveBeenCalledTimes(1);
+    expect(rafQueue.size).toBe(1);
+
+    // Disconnect camera mid-session.
+    first.track.fireEnded();
+    expect(rafQueue.size).toBe(0);
+    expect(hud["t-fps"]).toBe("— fps");
+    expect(hud["t-detect"]).toBe("— ms");
+
+    // Advance time well past 1s before reconnecting with the same video.currentTime.
+    now = 5000;
+    video.currentTime = 0.1;
+    hudWrites.length = 0;
+
+    await pipeline.enableWebcam();
+    await flush();
+
+    // Exactly one rAF loop is active and the first frame was not skipped despite
+    // matching the previous stream's lastVideoT.
+    expect(pipeline.isLive).toBe(true);
+    expect(rafQueue.size).toBe(1);
+    expect(secondTracker.submitMock).toHaveBeenCalledTimes(1);
+    // fT was refreshed at reconnect (now = 5000), so no premature FPS write happened.
+    expect(
+      hudWrites.filter(([id]) => id === "t-fps" || id === "t-detect"),
+    ).toEqual([]);
+
+    // Stepping less than 1s after reconnect still waits for a full second window.
+    secondTracker.emitResult({
+      ts: 5000,
+      detectMs: 6.4,
+      hands: [{ pts: packedHand(0.4), handed: "Left" }],
+    });
+    video.currentTime = 0.2;
+    now = 5500;
+    stepRaf(now);
+    expect(hud["t-fps"]).toBe("— fps");
+
+    // Once > 1s elapses after reconnect, HUD updates cleanly for the new window.
+    video.currentTime = 0.3;
+    now = 6100;
+    stepRaf(now);
+    expect(hud["t-fps"]).toBe("3 fps");
+    expect(hud["t-detect"]).toBe("6.4 ms");
+    expect(rafQueue.size).toBe(1);
+
+    pipeline.dispose();
+    expect(rafQueue.size).toBe(0);
   });
 
   it("removes ended listener from retired stream on restart so old track cannot kill new stream", async () => {
