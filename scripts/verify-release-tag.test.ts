@@ -135,15 +135,19 @@ describe(".github/workflows/release.yml", () => {
     expect(header).not.toContain(": write");
 
     const verifyStart = workflowText.indexOf("\n  verify:");
+    const verifyRustStart = workflowText.indexOf("\n  verify-rust-wasm:");
     const publishStart = workflowText.indexOf("\n  publish:");
     expect(verifyStart).toBeGreaterThan(jobsIndex);
-    expect(publishStart).toBeGreaterThan(verifyStart);
+    expect(verifyRustStart).toBeGreaterThan(verifyStart);
+    expect(publishStart).toBeGreaterThan(verifyRustStart);
 
-    const verifySection = workflowText.slice(verifyStart, publishStart);
+    const verifySection = workflowText.slice(verifyStart, verifyRustStart);
+    const verifyRustSection = workflowText.slice(verifyRustStart, publishStart);
     const publishSection = workflowText.slice(publishStart);
 
     expect(verifySection).not.toContain(": write");
-    expect(publishSection).toContain("needs: verify");
+    expect(verifyRustSection).not.toContain(": write");
+    expect(publishSection).toContain("needs: [verify, verify-rust-wasm]");
     expect(publishSection).toMatch(
       /if:\s*github\.event_name == 'push' && startsWith\(github\.ref, 'refs\/tags\/v'\)/,
     );
@@ -152,24 +156,62 @@ describe(".github/workflows/release.yml", () => {
     expect(publishSection).toContain("attestations: write");
   });
 
-  it("runs all CI checks, collects wasm artifact + SHA256SUMS.txt, attests provenance, and publishes release", () => {
-    expect(workflowText).toContain("npm ci");
-    expect(workflowText).toContain("npm run lint");
-    expect(workflowText).toContain("npm run typecheck");
-    expect(workflowText).toContain("npm run build");
-    expect(workflowText).toContain("NODE_ENV: production");
-    expect(workflowText).toContain("npm test");
+  it("runs Node and Rust WASM verification in parallel, packages the built binary, attests provenance, and publishes release", () => {
+    const verifyStart = workflowText.indexOf("\n  verify:");
+    const verifyRustStart = workflowText.indexOf("\n  verify-rust-wasm:");
+    const publishStart = workflowText.indexOf("\n  publish:");
+    const verifySection = workflowText.slice(verifyStart, verifyRustStart);
+    const verifyRustSection = workflowText.slice(verifyRustStart, publishStart);
+    const publishSection = workflowText.slice(publishStart);
 
-    expect(workflowText).toContain("public/wasm/handlab_sw3d.wasm");
-    expect(workflowText).toContain("SHA256SUMS.txt");
-    expect(workflowText).toContain(
+    expect(verifySection).toContain("npm ci");
+    expect(verifySection).toContain("npm run lint");
+    expect(verifySection).toContain("npm run typecheck");
+    expect(verifySection).toContain("npm run build");
+    expect(verifySection).toContain("NODE_ENV: production");
+    expect(verifySection).toContain("npm test");
+    expect(verifySection).not.toContain("public/wasm/handlab_sw3d.wasm");
+    expect(verifySection).not.toContain("release-artifacts");
+    expect(verifySection).not.toContain("actions/upload-artifact");
+
+    expect(verifyRustSection).toMatch(/dtolnay\/rust-toolchain@[0-9a-f]{40}/);
+    expect(verifyRustSection).toContain("toolchain: 1.99.1");
+    expect(verifyRustSection).toContain("targets: wasm32-unknown-unknown");
+    expect(verifyRustSection).toMatch(/actions\/cache@[0-9a-f]{40}/);
+    expect(verifyRustSection).toContain("working-directory: rust/sw3d");
+    expect(verifyRustSection).toContain("cargo test --locked");
+    expect(verifyRustSection).toContain(
+      "cargo build --locked --target wasm32-unknown-unknown --release",
+    );
+    expect(verifyRustSection).toContain(
+      "rust/sw3d/target/wasm32-unknown-unknown/release/handlab_sw3d.wasm",
+    );
+    expect(verifyRustSection).toContain("public/wasm/handlab_sw3d.wasm");
+    expect(verifyRustSection).toContain("cmp -s");
+    expect(verifyRustSection).not.toMatch(/^\s*wasm-opt\b/m);
+    expect(verifyRustSection).toContain(
+      'cp "$BUILT" release-artifacts/handlab_sw3d.wasm',
+    );
+    expect(verifyRustSection).toContain("SHA256SUMS.txt");
+    expect(verifyRustSection).toMatch(/actions\/upload-artifact@[0-9a-f]{40}/);
+    expect(verifyRustSection).toContain(
       "release-artifacts-${{ github.run_id }}-${{ github.run_attempt }}",
     );
-    expect(workflowText).toMatch(
+
+    const usesMatches = workflowText.matchAll(/uses:\s*([^\s#]+)/g);
+    for (const [, actionRef] of usesMatches) {
+      expect(actionRef).toMatch(/@[0-9a-f]{40}$/);
+    }
+
+    expect(publishSection).toContain(
+      "release-artifacts-${{ github.run_id }}-${{ github.run_attempt }}",
+    );
+    expect(publishSection).toContain("sha256sum -c SHA256SUMS.txt");
+    expect(publishSection).toMatch(
       /actions\/attest-build-provenance@[0-9a-f]{40}/,
     );
-    expect(workflowText).toContain("gh release create");
-    expect(workflowText).toContain("--generate-notes");
+    expect(publishSection).toContain("gh release create");
+    expect(publishSection).toContain("--generate-notes");
   });
 
   it("never interpolates untrusted GitHub context expressions inside run blocks", () => {
