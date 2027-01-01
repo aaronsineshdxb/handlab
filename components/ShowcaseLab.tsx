@@ -59,6 +59,7 @@ import {
   UndoIcon,
   UploadIcon,
 } from "./icons";
+import { CODE_LENGTH } from "../lib/classroom/constants";
 import { useStatusAnnouncer } from "./LiveAnnouncer";
 import { createSceneSync } from "../lib/sceneSync";
 import { loadShortcutsEnabled, saveShortcutsEnabled } from "../lib/shortcuts";
@@ -157,6 +158,8 @@ function UnifiedLab() {
   const [fatal, setFatal] = useState<string | null>(null);
   const [engineRev, setEngineRev] = useState(0);
   const camLoadingAtRef = useRef(0);
+  const [prefillClassCode, setPrefillClassCode] = useState("");
+  const [autoFocusJoinName, setAutoFocusJoinName] = useState(false);
   // Sticky activation keeps the lazy LessonsDrawerFeature runtime mounted
   // after first drawer open so active lesson checks keep running after close.
   const [lessonsActivated, setLessonsActivated] = useState(false);
@@ -203,6 +206,23 @@ function UnifiedLab() {
     sync();
     mq.addEventListener("change", sync);
     return () => mq.removeEventListener("change", sync);
+  }, []);
+
+  // Deep-link classroom invite (`/?class=CODE`): open the Lessons drawer
+  // immediately with the code prefilled and focus placed on the name input.
+  useEffect(() => {
+    const raw = new URLSearchParams(window.location.search).get("class");
+    const normalized = (raw ?? "").trim().toUpperCase().slice(0, CODE_LENGTH);
+    if (!normalized) return;
+    setPrefillClassCode(normalized);
+    setAutoFocusJoinName(true);
+    setLessonsActivated(true);
+    lastDrawerRef.current = "lessons";
+    if (isNarrowViewport()) {
+      setMathOpen(false);
+      setPreviewOpen(false);
+    }
+    setDrawer("lessons");
   }, []);
 
   const showToast = useCallback((msg: string) => {
@@ -595,6 +615,10 @@ function UnifiedLab() {
 
   const onGhostClear = useCallback(() => {
     engineRef.current?.clearGhost?.();
+  }, []);
+
+  const handleClassJoined = useCallback(() => {
+    setAutoFocusJoinName(false);
   }, []);
 
   const shapes = useMemo(() => (studio ? [...SHAPES] : FOUNDATIONS), [studio]);
@@ -1267,7 +1291,11 @@ function UnifiedLab() {
                 className={`${drawerClass} sc-lessons`}
                 ariaLabel="Guided lessons"
                 title="Lessons"
-                onClose={() => closeDrawer(true)}
+                autoFocus={!autoFocusJoinName}
+                onClose={() => {
+                  setAutoFocusJoinName(false);
+                  closeDrawer(true);
+                }}
                 motionProps={drawerMotion}
               >
                 <div ref={setLessonsSlot} className="sc-lessons__slot">
@@ -1292,6 +1320,9 @@ function UnifiedLab() {
             showToast={showToast}
             onActiveLessonChange={handleActiveLessonChange}
             onReady={handleLessonsReady}
+            initialClassCode={prefillClassCode}
+            autoFocusJoinName={autoFocusJoinName}
+            onClassJoined={handleClassJoined}
           />
         )}
 
