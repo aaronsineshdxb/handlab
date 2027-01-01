@@ -21,6 +21,7 @@ Run the CI verification suite in order before opening or updating a pull request
 npm ci
 npm run audit
 npm run lint
+npm run format:check
 npm run typecheck
 NODE_ENV=production npm run build
 npm test
@@ -32,7 +33,6 @@ Additional local checks:
 
 ```bash
 # Formatting (Prettier)
-npm run format:check
 npm run format
 ```
 
@@ -124,7 +124,7 @@ When debugging a failed run, inspect `e2e-out/results.json`, `e2e-out/e2e-fallba
 - `npm install` automatically activates Husky via the `prepare` script in `package.json`.
 - `.husky/pre-commit` runs `npx lint-staged` on staged files:
   - TypeScript/JavaScript (`*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}`): `prettier --write` and `eslint --no-warn-ignored --max-warnings=0`.
-  - JSON/CSS/Markdown (`*.{json,css,md}`): `prettier --write`.
+  - JSON/CSS/Markdown/YAML (`*.{json,css,md,yml,yaml}`): `prettier --write`.
 - Whenever files under `rust/sw3d/` are staged, `.husky/pre-commit` also runs:
   - `cargo fmt --manifest-path rust/sw3d/Cargo.toml --check`
   - `cargo clippy --manifest-path rust/sw3d/Cargo.toml -- -D warnings`
