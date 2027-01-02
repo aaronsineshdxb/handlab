@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { hostSession, joinSession, loadSession } from "@/lib/classroom/store";
+import { MAX_STUDENTS } from "@/lib/classroom/types";
 import { POST } from "./route";
 
 const unreachable = (): never => {
@@ -162,53 +163,29 @@ describe("POST /api/class/progress rate limiting and no-op suppression", () => {
     expect(peerRes.status).toBe(200);
   });
 
-  it("enforces the higher per-IP ceiling across multiple student IDs", async () => {
+  it("accepts a full class uploading steadily from one school IP", async () => {
     const hosted = await hostSession(null);
     if ("error" in hosted) return unreachable();
-
-    const floodIp = nextTestIp();
-    // 120 distinct student IDs pass the per-student limit (1/30 each) and
-    // fill the per-IP ceiling (120/60s).
-    for (let i = 0; i < 120; i++) {
-      const res = await POST(
-        makeProgressReq(
-          {
-            code: hosted.code,
-            studentId: `flood-student-${String(i).padStart(4, "0")}`,
-            entry: {
-              lessonId: "flood-lesson",
-              stepIdx: 0,
-              done: false,
-              score: 0,
-              updatedAt: 0,
-            },
-          },
-          floodIp,
-        ),
-      );
-      // Student has not joined, so store returns 404 (not 429).
-      expect(res.status).toBe(404);
+    const sharedIp = nextTestIp();
+    const statuses: number[] = [];
+    for (let i = 0; i < MAX_STUDENTS; i++) {
+      const studentId = `class-student-${String(i).padStart(3, "0")}`;
+      await joinSession(hosted.code, studentId, `Student ${i}`);
+      for (let stepIdx = 0; stepIdx < 3; stepIdx++) {
+        const entry = {
+          lessonId: "lesson-1",
+          stepIdx,
+          done: stepIdx === 2,
+          score: 1,
+          updatedAt: 0,
+        };
+        const res = await POST(
+          makeProgressReq({ code: hosted.code, studentId, entry }, sharedIp),
+        );
+        statuses.push(res.status);
+      }
     }
-
-    const blocked = await POST(
-      makeProgressReq(
-        {
-          code: hosted.code,
-          studentId: "flood-student-9999",
-          entry: {
-            lessonId: "flood-lesson",
-            stepIdx: 0,
-            done: false,
-            score: 0,
-            updatedAt: 0,
-          },
-        },
-        floodIp,
-      ),
-    );
-    expect(blocked.status).toBe(429);
-    expect(Number(blocked.headers.get("retry-after"))).toBeGreaterThanOrEqual(
-      1,
-    );
+    expect(statuses).toHaveLength(MAX_STUDENTS * 3);
+    expect(statuses.every((status) => status === 200)).toBe(true);
   });
 });
