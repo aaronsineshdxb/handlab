@@ -40,10 +40,10 @@ const VENDORED: Record<
   { file: string; sha256: string; bytes: number }
 > = {
   // oids from huggingface.co/onnx-community/depth-anything-v2-small
-  "model_fp16.onnx": {
-    file: "onnx/model_fp16.onnx",
-    sha256: "2df6223f206b5164e21f664ace61dabeb9bb6a49b8b5a3e00510b4807d0f5b04",
-    bytes: 49642442,
+  "model_q4f16.onnx": {
+    file: "onnx/model_q4f16.onnx",
+    sha256: "eca72971aea64216d767c70c534160de53b5435b588d362bac6dbd5a73f9bf1e",
+    bytes: 19126267,
   },
   "model_quantized.onnx": {
     file: "onnx/model_quantized.onnx",
@@ -101,9 +101,10 @@ describe("vendored Depth Anything V2 weights", () => {
       pickDepthDtype({ hasWebGPU: true, constrained: true }),
       pickDepthDtype({ hasWebGPU: false, constrained: false }),
     ]);
-    expect([...picked].sort()).toEqual(["fp16", "q8"]);
+    expect([...picked].sort()).toEqual(["q4f16", "q8"]);
     for (const dtype of picked) {
-      const key = dtype === "fp16" ? "model_fp16.onnx" : "model_quantized.onnx";
+      const key =
+        dtype === "q4f16" ? "model_q4f16.onnx" : "model_quantized.onnx";
       expect(
         Object.hasOwn(VENDORED, key),
         `${dtype} resolves to onnx/${key}, which is not pinned`,

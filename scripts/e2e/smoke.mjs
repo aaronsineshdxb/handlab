@@ -148,7 +148,7 @@ if (part === "all" || part === "camera") {
     () =>
       document
         .querySelector("header.sc-header button.sc-btn")
-        ?.textContent?.trim() === "Restart camera",
+        ?.textContent?.trim() === "Turn off camera",
     null,
     { timeout: 90000 },
   );
@@ -161,13 +161,13 @@ if (part === "all" || part === "camera") {
     `${tModel1}`,
   );
 
-  // Restart: fps must not double (a second hand loop used to stack per restart).
+  // Restart via #video-dock: fps must not double (a second hand loop used to stack per restart).
   // Wait for the video element to swap to a new MediaStream so we don't
-  // resolve on the pre-click "Restart camera" label before the restart runs.
+  // resolve on the pre-click "Turn off camera" label before the restart runs.
   await page.evaluate(() => {
     window.__prevCamStream = document.querySelector("video")?.srcObject ?? null;
   });
-  await camButton(page).click({ force: true });
+  await page.locator("#video-dock .video-dock__restart").click({ force: true });
   await page.waitForFunction(
     () => {
       const stream = document.querySelector("video")?.srcObject ?? null;
@@ -176,7 +176,7 @@ if (part === "all" || part === "camera") {
         stream !== window.__prevCamStream &&
         document
           .querySelector("header.sc-header button.sc-btn")
-          ?.textContent?.trim() === "Restart camera"
+          ?.textContent?.trim() === "Turn off camera"
       );
     },
     null,
@@ -236,16 +236,17 @@ if (part === "all" || part === "camera") {
         : orig(c);
     window.__denyCamera = true;
   });
-  await camButton(page).click({ force: true });
+  await page.locator("#video-dock .video-dock__restart").click({ force: true });
   await page.waitForFunction(
     () =>
-      /keeping previous stream/.test(
-        document.getElementById("toast")?.textContent ?? "",
+      /keeping your previous stream/i.test(
+        document.querySelector('#sc-async-banner[role="alert"]')?.textContent ??
+          "",
       ),
     null,
     { timeout: 60000 },
   );
-  const toast = await hud(page, "toast");
+  const bannerText = await hud(page, "sc-async-banner");
   await sleep(600);
   // The old code said "keeping previous stream" after stopping it: verify the
   // stream itself is still live and its frames still advance.
@@ -268,12 +269,63 @@ if (part === "all" || part === "camera") {
     "a failed restart keeps the previous stream really running",
     live.track === "live" &&
       live.advanced &&
-      (await camLabel(page)) === "Restart camera",
-    JSON.stringify(live) + " " + toast,
+      (await camLabel(page)) === "Turn off camera",
+    JSON.stringify(live) + " " + bannerText,
   );
   await page.evaluate(() => {
     window.__denyCamera = false;
   });
+
+  // Turning off the camera from the header stops tracks, collapses the dock,
+  // clears the error banner, and keeps all placed solids intact.
+  const countBeforeStop = await page.evaluate(
+    () => window.__lab.engine.exportScene().objects.length,
+  );
+  await page.evaluate(() => {
+    window.__stoppedTrack =
+      document.querySelector("video")?.srcObject?.getTracks()[0] ?? null;
+  });
+  await camButton(page).click({ force: true });
+  await waitFor(
+    page,
+    () =>
+      document
+        .querySelector("header.sc-header button.sc-btn")
+        ?.textContent?.trim() === "Enable hand tracking" &&
+      document.querySelector("video")?.srcObject === null,
+    15000,
+  );
+  const stopState = await page.evaluate(() => ({
+    trackState: window.__stoppedTrack?.readyState ?? "none",
+    srcNull: document.querySelector("video")?.srcObject === null,
+    dockCollapsed: document
+      .querySelector("#video-dock")
+      ?.classList.contains("is-collapsed"),
+    bannerGone: !document.querySelector('#sc-async-banner[role="alert"]'),
+    tModel: document.getElementById("t-model")?.textContent?.trim() ?? "",
+    count: window.__lab.engine.exportScene().objects.length,
+  }));
+  check(
+    "Turn off camera stops tracks, collapses dock, and preserves scene",
+    stopState.trackState === "ended" &&
+      stopState.srcNull &&
+      stopState.dockCollapsed &&
+      stopState.bannerGone &&
+      stopState.tModel === "Camera off" &&
+      stopState.count === countBeforeStop,
+    JSON.stringify(stopState),
+  );
+
+  // Re-enable camera so we can verify track-ended recovery next.
+  await camButton(page).click({ force: true });
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector("header.sc-header button.sc-btn")
+        ?.textContent?.trim() === "Turn off camera",
+    null,
+    { timeout: 90000 },
+  );
 
   // A track that ends on its own (camera unplugged, privacy switch) must be noticed.
   await page.evaluate(() => {
@@ -321,13 +373,13 @@ if (part === "all" || part === "camera") {
     () =>
       document
         .querySelector("header.sc-header button.sc-btn")
-        ?.textContent?.trim() === "Restart camera" &&
+        ?.textContent?.trim() === "Turn off camera" &&
       /live/.test(document.getElementById("t-model")?.textContent ?? ""),
     90000,
   );
   check(
     "a double-click on Enable hand tracking does not cancel its own start",
-    (await camLabel(page)) === "Restart camera" &&
+    (await camLabel(page)) === "Turn off camera" &&
       /live/.test((await hud(page, "t-model")) ?? ""),
     `${await camLabel(page)} / ${await hud(page, "t-model")}`,
   );
@@ -651,34 +703,40 @@ if (part === "all" || part === "teacher") {
     );
     await page.screenshot({ path: OUT + "e2e-teacher-live-focus.png" });
 
-    // 3. Close class with Enter -> focus moves to Start another button.
+    // 3. Close class with Enter -> confirm inline -> focus moves to Start a new class button.
     const closeBtn = page.locator('button:has-text("Close class")');
     await closeBtn.focus();
     await page.keyboard.press("Enter");
-    const startAnotherBtn = page.locator('button:has-text("Start another")');
-    await startAnotherBtn.waitFor({ state: "visible", timeout: 15000 });
+    const confirmCloseBtn = page.locator('button:has-text("Confirm close")');
+    await confirmCloseBtn.waitFor({ state: "visible", timeout: 10000 });
+    await confirmCloseBtn.focus();
+    await page.keyboard.press("Enter");
+    const startNewClassBtn = page.locator(
+      'button:has-text("Start a new class")',
+    );
+    await startNewClassBtn.waitFor({ state: "visible", timeout: 15000 });
     const afterClose = await activeInfo();
     check(
-      "teacher desk: Close class moves focus to Start another button",
-      afterClose.tag === "BUTTON" && afterClose.text === "Start another",
+      "teacher desk: Close class moves focus to Start a new class button",
+      afterClose.tag === "BUTTON" && afterClose.text === "Start a new class",
       JSON.stringify(afterClose),
     );
     await page.screenshot({ path: OUT + "e2e-teacher-closed-focus.png" });
 
-    // 4. Start another with Enter -> focus returns to Lesson to assign select.
+    // 4. Start a new class with Enter -> focus returns to Lesson to assign select.
     await page.keyboard.press("Enter");
     await page.waitForSelector('section[aria-label="Host a class"]', {
       timeout: 10000,
     });
     const afterStartAnother = await activeInfo();
     check(
-      "teacher desk: Start another returns focus to Lesson to assign select",
+      "teacher desk: Start a new class returns focus to Lesson to assign select",
       afterStartAnother.tag === "SELECT" &&
         afterStartAnother.ariaLabel === "Lesson to assign",
       JSON.stringify(afterStartAnother),
     );
 
-    // 5. Host again and activate Unbind this desk with Enter -> focus returns to select.
+    // 5. Host again and activate Unbind this desk with Enter -> confirm inline -> focus returns to select.
     await hostBtn.focus();
     await page.keyboard.press("Enter");
     await page.waitForSelector('section[aria-label="Live class"]', {
@@ -690,6 +748,10 @@ if (part === "all" || part === "teacher") {
     });
     const unbindBtn = page.locator('button:has-text("Unbind this desk")');
     await unbindBtn.focus();
+    await page.keyboard.press("Enter");
+    const confirmUnbindBtn = page.locator('button:has-text("Confirm unbind")');
+    await confirmUnbindBtn.waitFor({ state: "visible", timeout: 10000 });
+    await confirmUnbindBtn.focus();
     await page.keyboard.press("Enter");
     await page.waitForSelector('section[aria-label="Host a class"]', {
       timeout: 10000,

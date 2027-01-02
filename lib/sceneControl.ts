@@ -37,6 +37,8 @@ export type SceneKeyboardApi<TShape = ShapeName> = Pick<
   setShape?: (shape: TShape) => void;
   recenter?: () => void;
   setLineMode?: (on: boolean) => void;
+  undo?: () => void;
+  redo?: () => void;
 };
 
 export interface SceneKeyboardDispatchOptions<TShape = ShapeName> {
@@ -81,8 +83,24 @@ export function dispatchSceneKeyDown<TShape = ShapeName>(
   api: SceneKeyboardApi<TShape>,
   options: SceneKeyboardDispatchOptions<TShape>,
 ): void {
-  if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (isEditableEventTarget(e.target)) return;
+  if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+    const k = e.key.toLowerCase();
+    if (k === "z" && !e.shiftKey && api.undo) {
+      e.preventDefault();
+      api.undo();
+      return;
+    }
+    if (
+      ((k === "z" && e.shiftKey) || (k === "y" && !e.shiftKey && e.ctrlKey)) &&
+      api.redo
+    ) {
+      e.preventDefault();
+      api.redo();
+      return;
+    }
+  }
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
 
   const canvasFocused =
     typeof document !== "undefined" &&

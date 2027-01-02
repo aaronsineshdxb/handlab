@@ -4,16 +4,18 @@ import { sanitizeLesson } from "@/lib/lessons/validation";
 import { hostSession } from "@/lib/classroom/store";
 import { MAX_LESSON_BODY_BYTES, readJsonBody } from "@/lib/classroom/http";
 import {
-  createSlidingWindowRateLimiter,
+  createRateLimiter,
   getClientIp,
-} from "@/lib/classroom/rateLimit";
+  isSameOrigin,
+} from "@/lib/classroom/guards";
 
 // Classroom sessions live on the server's filesystem (see lib/classroom/
 // store.ts), so route handlers must never be statically optimized.
 export const dynamic = "force-dynamic";
 
 const STARTUP_SECRET_KEY = Symbol.for("handlab.hostSecret");
-const hostRateLimiter = createSlidingWindowRateLimiter({
+
+const hostRateLimiter = createRateLimiter({
   windowMs: 60_000,
   maxRequests: 10,
   maxKeys: 1000,
@@ -52,32 +54,6 @@ function secretMatches(provided: string, expected: string): boolean {
   const b = Buffer.from(expected, "utf8");
   if (a.length !== b.length) return false;
   return timingSafeEqual(a, b);
-}
-
-/**
- * Fail-closed same-origin check: Host must be present, any Sec-Fetch-Site
- * header must be "same-origin", and either Origin must match Host or
- * Sec-Fetch-Site must equal "same-origin". Students never call this route,
- * and non-browser / cross-site requests without matching origin headers must
- * be rejected.
- */
-function isSameOrigin(req: Request): boolean {
-  const host = req.headers.get("host")?.trim();
-  if (!host) return false;
-
-  const site = req.headers.get("sec-fetch-site")?.trim();
-  if (site && site !== "same-origin") return false;
-
-  const origin = req.headers.get("origin")?.trim();
-  if (origin) {
-    try {
-      return new URL(origin).host === host;
-    } catch {
-      return false;
-    }
-  }
-
-  return site === "same-origin";
 }
 
 /** Teacher hosts a class: POST { lesson } → { code, token }. Requires a

@@ -67,8 +67,8 @@ const TARGETS = [
     "models/gz/onnx-community/depth-anything-v2-small/onnx/model_quantized.onnx",
   ],
   [
-    "models/onnx-community/depth-anything-v2-small/onnx/model_fp16.onnx",
-    "models/gz/onnx-community/depth-anything-v2-small/onnx/model_fp16.onnx",
+    "models/onnx-community/depth-anything-v2-small/onnx/model_q4f16.onnx",
+    "models/gz/onnx-community/depth-anything-v2-small/onnx/model_q4f16.onnx",
   ],
 ];
 

@@ -57,6 +57,16 @@ export function CameraIcon({ size = 18, ...props }: IconProps) {
   );
 }
 
+export function CameraOffIcon({ size = 16, ...props }: IconProps) {
+  return (
+    <svg {...base(size, props)}>
+      <path d="M13 12.5A2 2 0 0 1 11 14.5H4.5A2 2 0 0 1 2.5 12.5V7.5A2 2 0 0 1 4.5 5.5H5.5" />
+      <path d="M9 5.5H11A2 2 0 0 1 13 7.5V8.5L17.5 6.25V13.75L14.5 12.25" />
+      <path d="M2.5 2.5L17.5 17.5" />
+    </svg>
+  );
+}
+
 export function MathSigmaIcon({ size = 18, ...props }: IconProps) {
   return (
     <svg {...base(size, props)}>
@@ -157,6 +167,24 @@ export function UploadIcon({ size = 14, ...props }: IconProps) {
   );
 }
 
+export function UndoIcon({ size = 14, ...props }: IconProps) {
+  return (
+    <svg {...base(size, props)}>
+      <path d="M6.5 6.5L3.5 9.5L6.5 12.5" />
+      <path d="M4 9.5H12.25A3.75 3.75 0 1 1 12.25 17H9.5" />
+    </svg>
+  );
+}
+
+export function RedoIcon({ size = 14, ...props }: IconProps) {
+  return (
+    <svg {...base(size, props)}>
+      <path d="M13.5 6.5L16.5 9.5L13.5 12.5" />
+      <path d="M16 9.5H7.75A3.75 3.75 0 1 0 7.75 17H10.5" />
+    </svg>
+  );
+}
+
 export function SaveIcon({ size = 14, ...props }: IconProps) {
   return (
     <svg {...base(size, props)}>
@@ -180,15 +208,6 @@ export function RotateCwIcon({ size = 14, ...props }: IconProps) {
     <svg {...base(size, props)}>
       <path d="M15.5 9.5A5.5 5.5 0 1 1 13.8 5.6" />
       <path d="M15.5 3.5V6.5H12.5" />
-    </svg>
-  );
-}
-
-export function UndoIcon({ size = 14, ...props }: IconProps) {
-  return (
-    <svg {...base(size, props)}>
-      <path d="M7.5 11.5L3.5 7.5L7.5 3.5" />
-      <path d="M3.5 7.5H12A4.5 4.5 0 0 1 16.5 12A4.5 4.5 0 0 1 12 16.5H9.5" />
     </svg>
   );
 }

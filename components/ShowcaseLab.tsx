@@ -9,19 +9,31 @@ import {
   type CSSProperties,
 } from "react";
 import dynamic from "next/dynamic";
-import { AnimatePresence, useReducedMotion } from "motion/react";
+import { useReducedMotion } from "../lib/useReducedMotion";
+import {
+  useAnimatedPresence,
+  useKeyedPresence,
+} from "./bits/useAnimatedPresence";
 import {
   HandLabEngine,
   SHAPES,
   initialUiState,
+  type CamStage,
   type ClipAxis,
   type HudNodes,
+  type LabAsyncError,
   type LabEngine,
   type SceneObjectSummary,
   type ShapeName,
   type StudioMaterial,
   type UiState,
 } from "../lib/engine";
+import {
+  mapCameraError,
+  mapDepthError,
+  mapWebGLError,
+} from "../lib/errorMessages";
+import StatusBanner from "./bits/StatusBanner";
 import SolidMath, { mathIdFor, type StudioState } from "./SolidMath";
 import { prefetchHandAssets } from "../lib/handAssets";
 import { createWorkerTracker } from "../lib/handTracker";
@@ -34,13 +46,16 @@ import {
 } from "../lib/geometry/math";
 import ThemeToggle from "./bits/ThemeToggle";
 import { AccentSection } from "./bits/AccentPicker";
+import Button from "./bits/Button";
 import ColorWell from "./bits/ColorWell";
 import DrawerPanel from "./bits/DrawerPanel";
 import PageShell from "./bits/PageShell";
 import SegmentedControl from "./bits/SegmentedControl";
+import Wordmark from "./bits/Wordmark";
 import DomainSwitcher from "./DomainSwitcher";
 import {
   CameraIcon,
+  CameraOffIcon,
   CrosshairIcon,
   DownloadIcon,
   FolderOpenIcon,
@@ -49,6 +64,7 @@ import {
   LessonsIcon,
   LineToolIcon,
   MathSigmaIcon,
+  RedoIcon,
   RotateCwIcon,
   SHAPE_LABELS,
   SaveIcon,
@@ -107,6 +123,29 @@ const DEFAULT_STUDIO: StudioState = {
 
 const EMPTY_SCENE_OBJECTS: SceneObjectSummary[] = [];
 
+const MOUSE_HINT_DISMISSED_KEY = "handlab.mouseHintDismissed.v1";
+
+function loadMouseHintDismissed(): boolean {
+  try {
+    if (typeof localStorage !== "undefined") {
+      return localStorage.getItem(MOUSE_HINT_DISMISSED_KEY) === "1";
+    }
+  } catch {
+    /* private mode / sandboxed storage */
+  }
+  return false;
+}
+
+function saveMouseHintDismissed(): void {
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(MOUSE_HINT_DISMISSED_KEY, "1");
+    }
+  } catch {
+    /* private mode / sandboxed storage */
+  }
+}
+
 function sliderTrackStyle(
   value: number,
   min: number,
@@ -129,18 +168,42 @@ function isNarrowViewport(): boolean {
   return typeof window !== "undefined" && window.innerWidth <= 900;
 }
 
+function camStageMessage(stage: CamStage): string {
+  switch (stage) {
+    case "loading-model":
+      return "Camera ready — loading hand-tracking model (~19.5 MB)…";
+    case "starting-video":
+      return "Starting webcam preview…";
+    case "requesting-camera":
+    default:
+      return "Requesting camera access & downloading hand-tracking model (~19.5 MB)…";
+  }
+}
+
+function depthStatusLabel(
+  enabled: boolean,
+  status: UiState["depth"]["status"],
+): string {
+  if (!enabled) return "Off";
+  if (status === "loading") return "Loading…";
+  if (status === "live") return "Live";
+  if (status === "error") return "Fallback";
+  return "On";
+}
+
 function UnifiedLab() {
   const { announce } = useStatusAnnouncer();
   const announceRef = useRef(announce);
   announceRef.current = announce;
   const reduceMotion = useReducedMotion();
-  const [narrow, setNarrow] = useState(() => isNarrowViewport());
   const [ui, setUi] = useState<UiState>(initialUiState);
   const [dims, setDims] = useState<ShapeDims>({
     ...SHAPE_DEFS.cylinder.defaults,
   });
   const [studio, setStudio] = useState(false);
   const [studioState, setStudioState] = useState<StudioState>(DEFAULT_STUDIO);
+  const [netOpen, setNetOpen] = useState(false);
+  const [netSpacing, setNetSpacing] = useState(0);
   const [shortcutsOn, setShortcutsOn] = useState(() => loadShortcutsEnabled());
   const [drawer, setDrawer] = useState<DrawerId | null>(null);
   const drawerRef = useRef<DrawerId | null>(drawer);
@@ -154,8 +217,21 @@ function UnifiedLab() {
   const [mathOpen, setMathOpen] = useState(() => !isNarrowViewport());
   const [mathAutoFocus, setMathAutoFocus] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [hintDismissed, setHintDismissed] = useState(() =>
+    loadMouseHintDismissed(),
+  );
+  const hintDismissedRef = useRef(hintDismissed);
+  hintDismissedRef.current = hintDismissed;
+  const initPlacedRef = useRef(false);
+  const lastPlacedCountRef = useRef(0);
   const [is2D, setIs2D] = useState(false);
   const [fatal, setFatal] = useState<string | null>(null);
+  const [asyncError, setAsyncError] = useState<{
+    source: "camera" | "depth";
+    message: string;
+    recovery?: string;
+    retryable: boolean;
+  } | null>(null);
   const [engineRev, setEngineRev] = useState(0);
   const camLoadingAtRef = useRef(0);
   const [prefillClassCode, setPrefillClassCode] = useState("");
@@ -200,14 +276,6 @@ function UnifiedLab() {
   const tZRef = useRef<HTMLSpanElement>(null);
   const depthiRef = useRef<HTMLElement>(null);
 
-  useEffect(() => {
-    const mq = window.matchMedia("(max-width: 900px)");
-    const sync = () => setNarrow(mq.matches);
-    sync();
-    mq.addEventListener("change", sync);
-    return () => mq.removeEventListener("change", sync);
-  }, []);
-
   // Deep-link classroom invite (`/?class=CODE`): open the Lessons drawer
   // immediately with the code prefilled and focus placed on the name input.
   useEffect(() => {
@@ -228,6 +296,37 @@ function UnifiedLab() {
   const showToast = useCallback((msg: string) => {
     showToastEl(toastRef.current, msg, 2600);
   }, []);
+
+  const dismissHint = useCallback(() => {
+    if (hintDismissedRef.current) return;
+    hintDismissedRef.current = true;
+    setHintDismissed(true);
+    saveMouseHintDismissed();
+  }, []);
+
+  const handleWebcamAction = useCallback(() => {
+    if (ui.cam === "loading") {
+      // The label flips to "Cancel" the moment a start begins, so
+      // the second click of a double-click cancelled its own start.
+      if (performance.now() - camLoadingAtRef.current < 500) return;
+      engineRef.current?.cancelWebcamLoad();
+    } else if (ui.cam === "live") {
+      setAsyncError(null);
+      setPreviewOpen(false);
+      engineRef.current?.stopWebcam();
+    } else {
+      setAsyncError(null);
+      camLoadingAtRef.current = performance.now();
+      void engineRef.current?.enableWebcam();
+    }
+  }, [ui.cam]);
+
+  const handleWebcamRestart = useCallback(() => {
+    if (ui.cam === "loading") return;
+    setAsyncError(null);
+    camLoadingAtRef.current = performance.now();
+    void engineRef.current?.enableWebcam();
+  }, [ui.cam]);
 
   // ---- engine lifecycle (sandbox scene, hand tracking, lines, depth) ----
   useEffect(() => {
@@ -276,11 +375,31 @@ function UnifiedLab() {
       hud,
       emit: setUi,
       onCamLive: () => {
+        setAsyncError((prev) => (prev?.source === "camera" ? null : prev));
         if (isNarrowViewport()) {
           setDrawer(null);
           setMathOpen(false);
         }
         setPreviewOpen(true);
+      },
+      onError: (err: LabAsyncError) => {
+        if (err.source === "camera") {
+          const mapped = mapCameraError(err.error, err.context);
+          setAsyncError({
+            source: "camera",
+            message: mapped.message,
+            recovery: mapped.recovery,
+            retryable: mapped.retryable ?? true,
+          });
+        } else {
+          const mapped = mapDepthError(err.error);
+          setAsyncError({
+            source: "depth",
+            message: mapped.message,
+            recovery: mapped.recovery,
+            retryable: mapped.retryable ?? true,
+          });
+        }
       },
       // A fatal engine (lost WebGL context) is replaced by the fatal view:
       // stop its loops and listeners now rather than at unmount.
@@ -291,6 +410,15 @@ function UnifiedLab() {
         setFatal(msg);
       },
       onScene: (): void => {
+        if (initPlacedRef.current && !hintDismissedRef.current) {
+          const nextCount = Number(tCountRef.current?.textContent ?? 0);
+          if (nextCount > lastPlacedCountRef.current) {
+            hintDismissedRef.current = true;
+            setHintDismissed(true);
+            saveMouseHintDismissed();
+          }
+          lastPlacedCountRef.current = nextCount;
+        }
         if (activeLessonRef.current || drawerRef.current === "controls") {
           sceneSync();
         }
@@ -317,6 +445,8 @@ function UnifiedLab() {
       if (readyEngine.exportScene().objects.length === 0) {
         readyEngine.placeCenter();
       }
+      lastPlacedCountRef.current = Number(tCountRef.current?.textContent ?? 0);
+      initPlacedRef.current = true;
     };
 
     const loadFallback = async (webglErr?: unknown): Promise<void> => {
@@ -443,6 +573,12 @@ function UnifiedLab() {
   const setClipPos = useCallback((clipPos: number) => {
     setStudioState((s) => ({ ...s, clipPos }));
   }, []);
+  const handleNetOpen = useCallback((open: boolean) => {
+    setNetOpen(open);
+  }, []);
+  const handleNetSpacing = useCallback((spacing: number) => {
+    setNetSpacing(spacing);
+  }, []);
 
   // Live spawn size (ratios vs defaults keep legacy mesh sizes at defaults).
   useEffect(() => {
@@ -537,6 +673,9 @@ function UnifiedLab() {
     (next: LabMode) => {
       const isStudio = next === "studio";
       setStudio(isStudio);
+      if (!isStudio && !FOUNDATIONS.includes(ui.shape)) {
+        engineRef.current?.setShape(FOUNDATIONS[0]);
+      }
       const activeDrawerId = lastDrawerRef.current;
       const activeDrawerEl = activeDrawerId
         ? document.getElementById(`sc-drawer-${activeDrawerId}`)
@@ -552,7 +691,7 @@ function UnifiedLab() {
         }
       }
     },
-    [closeDrawer],
+    [closeDrawer, ui.shape],
   );
 
   const download = (name: string, url: string) => {
@@ -623,33 +762,26 @@ function UnifiedLab() {
 
   const shapes = useMemo(() => (studio ? [...SHAPES] : FOUNDATIONS), [studio]);
 
+  useEffect(() => {
+    engineRef.current?.setAllowedShapes?.(shapes);
+  }, [shapes, engineRev]);
+
   const mid = mathIdFor(ui.shape);
   const shapeLabel = SHAPE_LABELS[ui.shape];
   const params = mid === "knot" ? [] : SHAPE_DEFS[mid].params;
   const paramDefault = (key: keyof ShapeDims): number =>
     mid === "knot" ? 1 : Number(SHAPE_DEFS[mid].defaults[key] ?? 0);
 
-  const drawerMotion = narrow
-    ? {
-        initial: reduceMotion ? false : { opacity: 0, y: 12 },
-        animate: { opacity: 1, y: 0 },
-        exit: reduceMotion ? { opacity: 0 } : { opacity: 0, y: 12 },
-        transition: {
-          duration: reduceMotion ? 0 : 0.18,
-          ease: [0.16, 1, 0.3, 1] as const,
-        },
-      }
-    : {
-        initial: reduceMotion ? false : { opacity: 0, x: -12, scale: 0.985 },
-        animate: { opacity: 1, x: 0, scale: 1 },
-        exit: reduceMotion
-          ? { opacity: 0 }
-          : { opacity: 0, x: -12, scale: 0.985 },
-        transition: {
-          duration: reduceMotion ? 0 : 0.18,
-          ease: [0.16, 1, 0.3, 1] as const,
-        },
-      };
+  const {
+    displayedKey: renderedDrawer,
+    motionState: drawerMotionState,
+    onMotionEnd: onDrawerMotionEnd,
+  } = useKeyedPresence(drawer, reduceMotion);
+  const {
+    mounted: mathMounted,
+    motionState: mathMotionState,
+    onMotionEnd: onMathMotionEnd,
+  } = useAnimatedPresence(mathOpen, reduceMotion);
 
   const drawerClass = "sc-drawer" + (previewOpen ? " sc-drawer--compact" : "");
 
@@ -673,8 +805,9 @@ function UnifiedLab() {
     engineRef.current?.deleteSelected();
   }, []);
   const handlePlaceShape = useCallback(() => {
+    dismissHint();
     engineRef.current?.placeCurrentShape();
-  }, []);
+  }, [dismissHint]);
   const handleDropLinePoint = useCallback(() => {
     engineRef.current?.dropLinePointAtCursor();
   }, []);
@@ -691,22 +824,24 @@ function UnifiedLab() {
     engineRef.current?.resetCameraView();
   }, []);
 
+  const toggleDepthAi = useCallback(() => {
+    const next = !ui.depth.enabled;
+    setAsyncError((prev) => (prev?.source === "depth" ? null : prev));
+    engineRef.current?.setDepthEnabled?.(next);
+  }, [ui.depth.enabled]);
+
   if (fatal) {
+    const mapped = mapWebGLError(fatal);
     return (
       <PageShell mainClassName="vr-fatal">
         <div role="alert">
-          <h1>
-            hand<span>lab</span>
-          </h1>
-          <p>{fatal}</p>
+          <Wordmark />
+          <p>{mapped.message}</p>
+          {mapped.recovery && <p>{mapped.recovery}</p>}
           <p>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => window.location.reload()}
-            >
+            <Button variant="primary" onClick={() => window.location.reload()}>
               Retry
-            </button>
+            </Button>
           </p>
         </div>
       </PageShell>
@@ -721,9 +856,7 @@ function UnifiedLab() {
         <div className="sc-top-stack">
           <header className="sc-header">
             <div className="sc-brand">
-              <h1>
-                handlab <span>· geometry</span>
-              </h1>
+              <Wordmark suffix="· geometry" />
               <i>interactive 3D geometry workbench</i>
               <div className="sc-domains">
                 <DomainSwitcher active="geometry" />
@@ -739,8 +872,8 @@ function UnifiedLab() {
               />
             </div>
             <div className="sc-header__actions">
-              <button
-                type="button"
+              <Button
+                variant={ui.cam === "live" ? "danger" : "primary"}
                 className="sc-btn"
                 // Every handler below is a no-op until the engine exists (it is
                 // built after a dynamic import), so an early click was dropped.
@@ -748,28 +881,22 @@ function UnifiedLab() {
                 onPointerEnter={prefetchOnCamIntent}
                 onFocus={prefetchOnCamIntent}
                 onTouchStart={prefetchOnCamIntent}
-                onClick={() => {
-                  if (ui.cam === "loading") {
-                    // The label flips to "Cancel" the moment a start begins, so
-                    // the second click of a double-click cancelled its own start.
-                    if (performance.now() - camLoadingAtRef.current < 500)
-                      return;
-                    engineRef.current?.cancelWebcamLoad();
-                  } else {
-                    camLoadingAtRef.current = performance.now();
-                    void engineRef.current?.enableWebcam();
-                  }
-                }}
+                onClick={handleWebcamAction}
               >
-                {ui.cam === "live"
-                  ? "Restart camera"
-                  : ui.cam === "loading"
-                    ? "Cancel"
-                    : "Enable hand tracking"}
-              </button>
-              <button type="button" className="sc-btn ghost" onClick={onPhoto}>
+                {ui.cam === "live" ? (
+                  <>
+                    <CameraOffIcon size={15} />
+                    <span>Turn off camera</span>
+                  </>
+                ) : ui.cam === "loading" ? (
+                  "Cancel"
+                ) : (
+                  "Enable hand tracking"
+                )}
+              </Button>
+              <Button variant="secondary" className="sc-btn" onClick={onPhoto}>
                 Export PNG
-              </button>
+              </Button>
             </div>
           </header>
 
@@ -779,12 +906,20 @@ function UnifiedLab() {
             aria-label="Hand status"
           >
             <div className="sc-status">
-              <span id="d-hand" className="dot off" ref={dHandRef}></span>
-              <span id="t-hand" ref={tHandRef}>
+              <span hidden={ui.cam === "live"}>Mouse mode</span>
+              <span
+                id="d-hand"
+                className="dot off"
+                ref={dHandRef}
+                hidden={ui.cam !== "live"}
+              ></span>
+              <span id="t-hand" ref={tHandRef} hidden={ui.cam !== "live"}>
                 none
               </span>
-              <span aria-hidden="true">·</span>
-              <span id="t-pinch" ref={tPinchRef}>
+              <span aria-hidden="true" hidden={ui.cam !== "live"}>
+                ·
+              </span>
+              <span id="t-pinch" ref={tPinchRef} hidden={ui.cam !== "live"}>
                 open
               </span>
               <span aria-hidden="true">·</span>
@@ -794,6 +929,24 @@ function UnifiedLab() {
                 </b>{" "}
                 placed
               </span>
+              {!is2D && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <button
+                    type="button"
+                    className={
+                      "sc-depth-btn" + (ui.depth.enabled ? " is-on" : "")
+                    }
+                    aria-pressed={ui.depth.enabled}
+                    disabled={engineRev === 0}
+                    title="Toggle Depth Anything V2 monocular depth estimation"
+                    onClick={toggleDepthAi}
+                  >
+                    Depth AI:{" "}
+                    {depthStatusLabel(ui.depth.enabled, ui.depth.status)}
+                  </button>
+                </>
+              )}
               {is2D && (
                 <>
                   <span aria-hidden="true">·</span>
@@ -811,6 +964,96 @@ function UnifiedLab() {
               )}
             </div>
           </div>
+
+          {(!hintDismissed || ui.lineMode) && (
+            <div className="sc-stage-cues">
+              {ui.lineMode && (
+                <div className="sc-line-pill" role="status" aria-live="polite">
+                  <span className="sc-line-pill__dot" aria-hidden="true" />
+                  <span>Line mode · On</span>
+                  <button
+                    type="button"
+                    className="sc-line-pill__exit"
+                    onClick={() => engineRef.current?.setLineMode(false)}
+                  >
+                    Exit
+                  </button>
+                </div>
+              )}
+              {!hintDismissed && (
+                <div className="sc-hint-pill" data-purpose="first-run-hint">
+                  <span>
+                    Click canvas to place · Drag to move · Open Lessons for
+                    guided lessons
+                  </span>
+                  <button
+                    type="button"
+                    className="sc-hint-pill__close"
+                    aria-label="Dismiss hint"
+                    onClick={dismissHint}
+                  >
+                    ×
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {ui.cam === "loading" ? (
+            <div className="sc-banner-wrap">
+              <StatusBanner
+                id="sc-async-banner"
+                tone="loading"
+                message={camStageMessage(ui.camStage)}
+                detail="Mouse and keyboard stay active while tracking loads."
+                secondaryAction={{
+                  label: "Cancel",
+                  onClick: () => engineRef.current?.cancelWebcamLoad(),
+                }}
+              />
+            </div>
+          ) : asyncError ? (
+            <div className="sc-banner-wrap">
+              <StatusBanner
+                id="sc-async-banner"
+                tone="error"
+                message={asyncError.message}
+                detail={asyncError.recovery}
+                action={
+                  asyncError.retryable
+                    ? {
+                        label: "Retry",
+                        onClick: () => {
+                          const src = asyncError.source;
+                          setAsyncError(null);
+                          if (src === "depth") {
+                            engineRef.current?.setDepthEnabled?.(true);
+                          } else {
+                            camLoadingAtRef.current = performance.now();
+                            void engineRef.current?.enableWebcam();
+                          }
+                        },
+                      }
+                    : undefined
+                }
+                onDismiss={() => setAsyncError(null)}
+                dismissLabel="Dismiss error banner"
+              />
+            </div>
+          ) : !is2D && ui.cam === "live" && ui.depth.status === "loading" ? (
+            <div className="sc-banner-wrap">
+              <StatusBanner
+                id="sc-async-banner"
+                tone="loading"
+                message="Loading Depth AI model…"
+                detail="Palm-size depth is active until weights finish loading."
+                secondaryAction={{
+                  label: "Turn off Depth AI",
+                  onClick: () => engineRef.current?.setDepthEnabled?.(false),
+                }}
+              />
+            </div>
+          ) : null}
         </div>
       }
     >
@@ -848,11 +1091,22 @@ function UnifiedLab() {
             <button
               type="button"
               className="sc-canvas-btn"
-              title="Undo"
+              disabled={engineRev === 0 || !ui.canUndo}
+              title="Undo (Ctrl+Z)"
               onClick={() => engineRef.current?.undo()}
             >
               <UndoIcon size={15} />
               <span>Undo</span>
+            </button>
+            <button
+              type="button"
+              className="sc-canvas-btn"
+              disabled={engineRev === 0 || !ui.canRedo}
+              title="Redo (Ctrl+Shift+Z)"
+              onClick={() => engineRef.current?.redo()}
+            >
+              <RedoIcon size={15} />
+              <span>Redo</span>
             </button>
             <button
               type="button"
@@ -884,435 +1138,499 @@ function UnifiedLab() {
               <span>Recenter</span>
             </button>
           </div>
-          <AnimatePresence mode="wait">
-            {drawer === "shapes" && (
-              <DrawerPanel
-                key="drawer-shapes"
-                id="sc-drawer-shapes"
-                className={drawerClass}
-                ariaLabel="Shape library"
-                title={studio ? "Full library" : "Foundations"}
-                onClose={() => closeDrawer(true)}
-                motionProps={drawerMotion}
-              >
-                <div className="sc-shape-grid">
-                  {shapes.map((id) => (
+          {renderedDrawer === "shapes" && (
+            <DrawerPanel
+              key="drawer-shapes"
+              id="sc-drawer-shapes"
+              className={drawerClass}
+              ariaLabel="Shape library"
+              title={studio ? "Full library" : "Foundations"}
+              isOpen={drawer === "shapes"}
+              onClose={() => closeDrawer(true)}
+              motionState={drawerMotionState}
+              onMotionEnd={onDrawerMotionEnd}
+            >
+              <div className="sc-shape-grid">
+                {shapes.map((id) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className={"sc-shape" + (ui.shape === id ? " on" : "")}
+                    aria-pressed={ui.shape === id}
+                    onClick={() => selectShape(id)}
+                  >
+                    <b className="sc-shape__title">
+                      <ShapeGlyph shape={id} size={16} />
+                      <span>{SHAPE_LABELS[id]}</span>
+                    </b>
+                  </button>
+                ))}
+              </div>
+              <h3 className="solid-math__h">Color</h3>
+              <ColorWell
+                color={ui.color}
+                onChange={(c) => engineRef.current?.setColor(c)}
+              />
+            </DrawerPanel>
+          )}
+
+          {renderedDrawer === "controls" && (
+            <DrawerPanel
+              key="drawer-controls"
+              id="sc-drawer-controls"
+              className={drawerClass}
+              ariaLabel="Scene controller"
+              title="Scene controller"
+              isOpen={drawer === "controls"}
+              onClose={() => closeDrawer(true)}
+              motionState={drawerMotionState}
+              onMotionEnd={onDrawerMotionEnd}
+            >
+              <SceneController
+                variant="showcase"
+                objects={sceneObjects}
+                lineMode={ui.lineMode}
+                shapeLabel={shapeLabel}
+                onSelectObject={handleSelectObject}
+                onCycleSelection={handleCycleSelection}
+                onNudge={handleNudge}
+                onDeleteSelected={handleDeleteSelected}
+                onPlaceShape={handlePlaceShape}
+                onDropLinePoint={handleDropLinePoint}
+                onFinishLine={handleFinishLine}
+                onOrbit={handleOrbit}
+                onZoom={handleZoom}
+                onResetView={handleResetView}
+              />
+            </DrawerPanel>
+          )}
+
+          {renderedDrawer === "settings" && (
+            <DrawerPanel
+              key="drawer-settings"
+              id="sc-drawer-settings"
+              className={drawerClass}
+              ariaLabel="Settings and scene"
+              title="Settings & scene"
+              isOpen={drawer === "settings"}
+              onClose={() => closeDrawer(true)}
+              motionState={drawerMotionState}
+              onMotionEnd={onDrawerMotionEnd}
+            >
+              <h3 className="solid-math__h">Display</h3>
+              <ThemeToggle />
+              <AccentSection headingLevel={3} />
+              {!is2D && (
+                <>
+                  <h3 className="solid-math__h">Depth AI</h3>
+                  <div className="sc-chips">
                     <button
-                      key={id}
                       type="button"
-                      className={"sc-shape" + (ui.shape === id ? " on" : "")}
-                      aria-pressed={ui.shape === id}
-                      onClick={() => selectShape(id)}
+                      className={"sc-chip" + (ui.depth.enabled ? " on" : "")}
+                      aria-pressed={ui.depth.enabled}
+                      onClick={toggleDepthAi}
                     >
-                      <b className="sc-shape__title">
-                        <ShapeGlyph shape={id} size={16} />
-                        <span>{SHAPE_LABELS[id]}</span>
-                      </b>
+                      Depth AI: {ui.depth.enabled ? "On" : "Off"}
                     </button>
-                  ))}
-                </div>
-                <h3 className="solid-math__h">Color</h3>
-                <ColorWell
-                  color={ui.color}
-                  onChange={(c) => engineRef.current?.setColor(c)}
-                />
-              </DrawerPanel>
-            )}
+                  </div>
+                  <p className="sc-note">
+                    {!ui.depth.enabled
+                      ? "Depth AI is off — using palm-size depth estimation."
+                      : ui.depth.status === "loading"
+                        ? "Loading Depth Anything V2 weights (~19–27 MB)…"
+                        : ui.depth.status === "live"
+                          ? "Depth AI is live and fused with palm-size depth."
+                          : ui.depth.status === "error"
+                            ? "Depth AI fell back to palm-size depth."
+                            : "Starts automatically when hand tracking goes live."}
+                  </p>
+                </>
+              )}
+              <h3 className="solid-math__h">Keyboard</h3>
+              <div className="sc-chips">
+                <button
+                  type="button"
+                  className={"sc-chip" + (shortcutsOn ? " on" : "")}
+                  aria-pressed={shortcutsOn}
+                  onClick={toggleShortcuts}
+                >
+                  Single-key shortcuts: {shortcutsOn ? "On" : "Off"}
+                </button>
+              </div>
+              <p className="sc-note">
+                {shortcutsOn
+                  ? "Single-key shortcuts (1–9, Shift+1–5, L, P, R, [, ], W/A/S/D, +/-, 0) work when the canvas has focus."
+                  : "Single-key shortcuts are off. Use the toolbar, drawers, or navigation keys instead."}
+              </p>
+              <h3 className="solid-math__h">Scene</h3>
+              <div className="sc-chips">
+                <button
+                  type="button"
+                  className="sc-chip"
+                  onClick={() => engineRef.current?.saveToStorage()}
+                >
+                  <SaveIcon size={13} />
+                  <span>Save</span>
+                </button>
+                <button
+                  type="button"
+                  className="sc-chip"
+                  onClick={() => engineRef.current?.loadFromStorage()}
+                >
+                  <FolderOpenIcon size={13} />
+                  <span>Load</span>
+                </button>
+                <button
+                  type="button"
+                  className="sc-chip"
+                  onClick={onExportFile}
+                >
+                  <DownloadIcon size={13} />
+                  <span>Export JSON</span>
+                </button>
+                <button
+                  type="button"
+                  className="sc-chip"
+                  onClick={() => fileRef.current?.click()}
+                >
+                  <UploadIcon size={13} />
+                  <span>Import JSON</span>
+                </button>
+                <button
+                  type="button"
+                  className="sc-chip sc-chip--danger"
+                  onClick={() => engineRef.current?.clearAll()}
+                >
+                  <span>Clear solids</span>
+                </button>
+              </div>
+              <input
+                ref={fileRef}
+                type="file"
+                accept="application/json,.json"
+                hidden
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void onImportFile(f);
+                  e.target.value = "";
+                }}
+              />
+              <h3 className="solid-math__h">Ghost overlay</h3>
+              <div className="sc-chips">
+                <button
+                  type="button"
+                  className="sc-chip"
+                  onClick={() => ghostFileRef.current?.click()}
+                >
+                  Import ghost
+                </button>
+                <button
+                  type="button"
+                  className="sc-chip"
+                  onClick={onGhostClear}
+                >
+                  Clear ghost
+                </button>
+              </div>
+              <p className="sc-note">
+                Load a target scene as a translucent ghost to match — ghosts
+                ignore checks, picking, and exports.
+              </p>
+              <input
+                ref={ghostFileRef}
+                type="file"
+                accept="application/json,.json"
+                hidden
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void onGhostImport(f);
+                  e.target.value = "";
+                }}
+              />
+            </DrawerPanel>
+          )}
 
-            {drawer === "controls" && (
-              <DrawerPanel
-                key="drawer-controls"
-                id="sc-drawer-controls"
-                className={drawerClass}
-                ariaLabel="Scene controller"
-                title="Scene controller"
-                onClose={() => closeDrawer(true)}
-                motionProps={drawerMotion}
-              >
-                <SceneController
-                  variant="showcase"
-                  objects={sceneObjects}
-                  lineMode={ui.lineMode}
-                  shapeLabel={shapeLabel}
-                  onSelectObject={handleSelectObject}
-                  onCycleSelection={handleCycleSelection}
-                  onNudge={handleNudge}
-                  onDeleteSelected={handleDeleteSelected}
-                  onPlaceShape={handlePlaceShape}
-                  onDropLinePoint={handleDropLinePoint}
-                  onFinishLine={handleFinishLine}
-                  onOrbit={handleOrbit}
-                  onZoom={handleZoom}
-                  onResetView={handleResetView}
-                />
-              </DrawerPanel>
-            )}
-
-            {drawer === "settings" && (
-              <DrawerPanel
-                key="drawer-settings"
-                id="sc-drawer-settings"
-                className={drawerClass}
-                ariaLabel="Settings and scene"
-                title="Settings & scene"
-                onClose={() => closeDrawer(true)}
-                motionProps={drawerMotion}
-              >
-                <h3 className="solid-math__h">Display</h3>
-                <ThemeToggle />
-                <AccentSection headingLevel={3} />
-                <h3 className="solid-math__h">Keyboard</h3>
-                <div className="sc-chips">
-                  <button
-                    type="button"
-                    className={"sc-chip" + (shortcutsOn ? " on" : "")}
-                    aria-pressed={shortcutsOn}
-                    onClick={toggleShortcuts}
-                  >
-                    Single-key shortcuts: {shortcutsOn ? "On" : "Off"}
-                  </button>
-                </div>
-                <p className="sc-note">
-                  {shortcutsOn
-                    ? "Single-key shortcuts (1–9, Shift+1–5, L, P, R, [, ], W/A/S/D, +/-, 0) work when the canvas has focus."
-                    : "Single-key shortcuts are off. Use the toolbar, drawers, or navigation keys instead."}
-                </p>
-                <h3 className="solid-math__h">Scene</h3>
-                <div className="sc-chips">
-                  <button
-                    type="button"
-                    className="sc-chip"
-                    onClick={() => engineRef.current?.saveToStorage()}
-                  >
-                    <SaveIcon size={13} />
-                    <span>Save</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="sc-chip"
-                    onClick={() => engineRef.current?.loadFromStorage()}
-                  >
-                    <FolderOpenIcon size={13} />
-                    <span>Load</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="sc-chip"
-                    onClick={onExportFile}
-                  >
-                    <DownloadIcon size={13} />
-                    <span>Export JSON</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="sc-chip"
-                    onClick={() => fileRef.current?.click()}
-                  >
-                    <UploadIcon size={13} />
-                    <span>Import JSON</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="sc-chip"
-                    onClick={() => engineRef.current?.clearAll()}
-                  >
-                    <span>Clear solids</span>
-                  </button>
-                </div>
-                <input
-                  ref={fileRef}
-                  type="file"
-                  accept="application/json,.json"
-                  hidden
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) void onImportFile(f);
-                    e.target.value = "";
+          {renderedDrawer === "line" && (
+            <DrawerPanel
+              key="drawer-line"
+              id="sc-drawer-line"
+              className={drawerClass}
+              ariaLabel="Measure and line tools"
+              title={<>Measure · lines {shortcutsOn && <kbd>L</kbd>}</>}
+              isOpen={drawer === "line"}
+              onClose={() => closeDrawer(true)}
+              motionState={drawerMotionState}
+              onMotionEnd={onDrawerMotionEnd}
+            >
+              <div className="sc-chips">
+                <button
+                  type="button"
+                  className={"sc-chip" + (ui.lineMode ? " on" : "")}
+                  aria-pressed={ui.lineMode}
+                  onClick={() => engineRef.current?.setLineMode(!ui.lineMode)}
+                >
+                  Line: {ui.lineMode ? "On" : "Off"}
+                </button>
+                <button
+                  type="button"
+                  className={"sc-chip" + (ui.snapOn ? " on" : "")}
+                  aria-pressed={ui.snapOn}
+                  onClick={() => engineRef.current?.toggleSnap()}
+                >
+                  Snap
+                </button>
+              </div>
+              <div className="sc-chips sc-chips--danger">
+                <button
+                  type="button"
+                  className="sc-chip sc-chip--danger"
+                  onClick={() => engineRef.current?.clearLines()}
+                >
+                  Clear lines
+                </button>
+              </div>
+              <div className="sc-chips">
+                <button
+                  type="button"
+                  className={"sc-chip" + (angleSumChip ? " on" : "")}
+                  aria-pressed={angleSumChip}
+                  onClick={() => {
+                    const on = !angleSumChip;
+                    setAngleSumChip(on);
+                    engineRef.current?.setChainMathMode?.("angleSum", on);
                   }}
-                />
-                <h3 className="solid-math__h">Ghost overlay</h3>
-                <div className="sc-chips">
-                  <button
-                    type="button"
-                    className="sc-chip"
-                    onClick={() => ghostFileRef.current?.click()}
-                  >
-                    Import ghost
-                  </button>
-                  <button
-                    type="button"
-                    className="sc-chip"
-                    onClick={onGhostClear}
-                  >
-                    Clear ghost
-                  </button>
-                </div>
-                <p className="sc-note">
-                  Load a target scene as a translucent ghost to match — ghosts
-                  ignore checks, picking, and exports.
-                </p>
-                <input
-                  ref={ghostFileRef}
-                  type="file"
-                  accept="application/json,.json"
-                  hidden
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) void onGhostImport(f);
-                    e.target.value = "";
+                >
+                  Σ angles
+                </button>
+                <button
+                  type="button"
+                  className={"sc-chip" + (pythagChip ? " on" : "")}
+                  aria-pressed={pythagChip}
+                  onClick={() => {
+                    const on = !pythagChip;
+                    setPythagChip(on);
+                    engineRef.current?.setChainMathMode?.("pythag", on);
                   }}
-                />
-              </DrawerPanel>
-            )}
-
-            {drawer === "line" && (
-              <DrawerPanel
-                key="drawer-line"
-                id="sc-drawer-line"
-                className={drawerClass}
-                ariaLabel="Measure and line tools"
-                title={<>Measure · lines {shortcutsOn && <kbd>L</kbd>}</>}
-                onClose={() => closeDrawer(true)}
-                motionProps={drawerMotion}
-              >
-                <div className="sc-chips">
-                  <button
-                    type="button"
-                    className={"sc-chip" + (ui.lineMode ? " on" : "")}
-                    aria-pressed={ui.lineMode}
-                    onClick={() => engineRef.current?.setLineMode(!ui.lineMode)}
-                  >
-                    Line: {ui.lineMode ? "On" : "Off"}
-                  </button>
-                  <button
-                    type="button"
-                    className={"sc-chip" + (ui.snapOn ? " on" : "")}
-                    aria-pressed={ui.snapOn}
-                    onClick={() => engineRef.current?.toggleSnap()}
-                  >
-                    Snap
-                  </button>
-                  <button
-                    type="button"
-                    className="sc-chip"
-                    onClick={() => engineRef.current?.clearLines()}
-                  >
-                    Clear lines
-                  </button>
-                </div>
-                <div className="sc-chips">
-                  <button
-                    type="button"
-                    className={"sc-chip" + (angleSumChip ? " on" : "")}
-                    aria-pressed={angleSumChip}
-                    onClick={() => {
-                      const on = !angleSumChip;
-                      setAngleSumChip(on);
-                      engineRef.current?.setChainMathMode?.("angleSum", on);
-                    }}
-                  >
-                    Σ angles
-                  </button>
-                  <button
-                    type="button"
-                    className={"sc-chip" + (pythagChip ? " on" : "")}
-                    aria-pressed={pythagChip}
-                    onClick={() => {
-                      const on = !pythagChip;
-                      setPythagChip(on);
-                      engineRef.current?.setChainMathMode?.("pythag", on);
-                    }}
-                  >
-                    a²+b²=c²
-                  </button>
-                </div>
-                <div className="sc-chips">
-                  <button
-                    type="button"
-                    className={"sc-chip" + (rulerChip ? " on" : "")}
-                    aria-pressed={rulerChip}
-                    onClick={() => {
-                      const on = !!engineRef.current?.toggleRuler();
-                      setRulerChip(on);
-                      if (on) engineRef.current?.setRulerSpanCm(spanCm);
-                    }}
-                  >
-                    Ruler
-                  </button>
-                </div>
-                <label className="sc-slider">
-                  <span className="sc-slider__head">
-                    <span>Hand span</span>
-                    <b>{spanCm.toFixed(0)} cm</b>
-                  </span>
-                  <input
-                    type="range"
-                    min={10}
-                    max={30}
-                    step={1}
-                    value={spanCm}
-                    style={sliderTrackStyle(spanCm, 10, 30)}
-                    onChange={(e) => {
-                      const cm = Number(e.target.value);
-                      setSpanCm(cm);
-                      if (rulerChip) engineRef.current?.setRulerSpanCm(cm);
-                    }}
-                    aria-label="My hand span in centimeters"
-                  />
-                </label>
-                <p className="sc-note">
-                  Ruler: pinch both hands to measure the distance between pinch
-                  points. Set your real span above, then pinch that span to
-                  calibrate readouts in ≈ cm.
-                </p>
-                <div className="sc-chips">
-                  <button
-                    ref={linePlaceShapeRef}
-                    type="button"
-                    className="sc-chip"
-                    title={
-                      shortcutsOn
-                        ? "Place the current shape without leaving line mode (P when canvas is focused / Shift+click)"
-                        : "Place the current shape without leaving line mode (Shift+click)"
-                    }
-                    onClick={() => engineRef.current?.placeCurrentShape()}
-                  >
-                    <span>Place {shapeLabel}</span>
-                    {shortcutsOn && <kbd>P</kbd>}
-                  </button>
-                  {ui.lineMode && (
-                    <>
-                      <button
-                        type="button"
-                        className="sc-chip on"
-                        onClick={() =>
-                          engineRef.current?.dropLinePointAtCursor()
-                        }
-                      >
-                        <span>Drop line point</span>
-                        <kbd>Space</kbd>
-                      </button>
-                      <button
-                        type="button"
-                        className="sc-chip"
-                        onClick={() => {
-                          requestFocus(linePlaceShapeRef);
-                          engineRef.current?.finishLine();
-                        }}
-                      >
-                        <span>Finish</span>
-                        <kbd>Enter</kbd>
-                      </button>
-                    </>
-                  )}
-                </div>
-                <p className="sc-note">
-                  Tap points, press <kbd>Space</kbd> on the canvas, or click
-                  Drop line point to measure — lengths, angles, and area update
-                  live. Finish with <kbd>Enter</kbd>. Solids stay creatable in
-                  line mode via Place
-                  {shortcutsOn ? (
-                    <>
-                      {" "}
-                      / <kbd>P</kbd> (with canvas focus)
-                    </>
-                  ) : null}
-                  {" / Shift+click. "}
-                  {shortcutsOn
-                    ? "Single-key shortcuts require canvas focus and can be turned off in Settings."
-                    : "Single-key shortcuts are off in Settings."}
-                </p>
-              </DrawerPanel>
-            )}
-
-            {drawer === "help" && (
-              <DrawerPanel
-                key="drawer-help"
-                id="sc-drawer-help"
-                className={drawerClass}
-                ariaLabel="Gesture and keyboard map"
-                title="Controls & shortcuts"
-                onClose={() => closeDrawer(true)}
-                motionProps={drawerMotion}
-              >
-                <p className="sc-note">
-                  <kbd>Tab</kbd> focus canvas · <kbd>Space</kbd> place solid /
-                  drop line point
-                </p>
-                <p className="sc-note">
-                  {shortcutsOn && (
-                    <>
-                      <kbd>[</kbd> <kbd>]</kbd> select solid ·{" "}
-                    </>
-                  )}
-                  <kbd>Arrows</kbd> / <kbd>PgUp</kbd> <kbd>PgDn</kbd> move X/Y/Z
-                  (<kbd>Shift</kbd> fine)
-                </p>
+                >
+                  a²+b²=c²
+                </button>
+              </div>
+              <div className="sc-chips">
+                <button
+                  type="button"
+                  className={"sc-chip" + (rulerChip ? " on" : "")}
+                  aria-pressed={rulerChip}
+                  onClick={() => {
+                    const on = !!engineRef.current?.toggleRuler();
+                    setRulerChip(on);
+                    if (on) engineRef.current?.setRulerSpanCm(spanCm);
+                  }}
+                >
+                  Ruler
+                </button>
+              </div>
+              {rulerChip && (
+                <>
+                  <label className="sc-slider">
+                    <span className="sc-slider__head">
+                      <span>Hand span</span>
+                      <b>{spanCm.toFixed(0)} cm</b>
+                    </span>
+                    <input
+                      type="range"
+                      min={10}
+                      max={30}
+                      step={1}
+                      value={spanCm}
+                      style={sliderTrackStyle(spanCm, 10, 30)}
+                      onChange={(e) => {
+                        const cm = Number(e.target.value);
+                        setSpanCm(cm);
+                        engineRef.current?.setRulerSpanCm(cm);
+                      }}
+                      aria-label="My hand span in centimeters"
+                    />
+                  </label>
+                  <p className="sc-note">
+                    Ruler: pinch both hands to measure the distance between
+                    pinch points. Set your real span above, then pinch that span
+                    to calibrate readouts in ≈ cm.
+                  </p>
+                </>
+              )}
+              <div className="sc-chips">
+                <button
+                  ref={linePlaceShapeRef}
+                  type="button"
+                  className="sc-chip"
+                  title={
+                    shortcutsOn
+                      ? "Place the current shape without leaving line mode (P when canvas is focused / Shift+click)"
+                      : "Place the current shape without leaving line mode (Shift+click)"
+                  }
+                  onClick={() => engineRef.current?.placeCurrentShape()}
+                >
+                  <span>Place {shapeLabel}</span>
+                  {shortcutsOn && <kbd>P</kbd>}
+                </button>
+                {ui.lineMode && (
+                  <>
+                    <button
+                      type="button"
+                      className="sc-chip on"
+                      onClick={() => engineRef.current?.dropLinePointAtCursor()}
+                    >
+                      <span>Drop line point</span>
+                      <kbd>Space</kbd>
+                    </button>
+                    <button
+                      type="button"
+                      className="sc-chip"
+                      onClick={() => {
+                        requestFocus(linePlaceShapeRef);
+                        engineRef.current?.finishLine();
+                      }}
+                    >
+                      <span>Finish</span>
+                      <kbd>Enter</kbd>
+                    </button>
+                  </>
+                )}
+              </div>
+              <p className="sc-note">
+                Tap points, press <kbd>Space</kbd> on the canvas, or click Drop
+                line point to measure — lengths, angles, and area update live.
+                Finish with <kbd>Enter</kbd>. Solids stay creatable in line mode
+                via Place
                 {shortcutsOn ? (
                   <>
-                    <p className="sc-note">
-                      <kbd>Del</kbd> delete selected · <kbd>W</kbd>
-                      <kbd>A</kbd>
-                      <kbd>S</kbd>
-                      <kbd>D</kbd> orbit · <kbd>+</kbd> <kbd>-</kbd> zoom ·{" "}
-                      <kbd>0</kbd> reset view
-                    </p>
-                    <p className="sc-note">
-                      <kbd>L</kbd> line mode · <kbd>Enter</kbd> finish line ·{" "}
-                      <kbd>P</kbd> place shape · <kbd>R</kbd> recenter
-                    </p>
+                    {" "}
+                    / <kbd>P</kbd> (with canvas focus)
                   </>
-                ) : (
-                  <p className="sc-note">
-                    <kbd>Del</kbd> delete selected · <kbd>Enter</kbd> finish
-                    line
+                ) : null}
+                {" / Shift+click. "}
+                {shortcutsOn
+                  ? "Single-key shortcuts require canvas focus and can be turned off in Settings."
+                  : "Single-key shortcuts are off in Settings."}
+              </p>
+            </DrawerPanel>
+          )}
+
+          {renderedDrawer === "help" && (
+            <DrawerPanel
+              key="drawer-help"
+              id="sc-drawer-help"
+              className={drawerClass}
+              ariaLabel="Controls and gestures"
+              title="Controls & gestures"
+              isOpen={drawer === "help"}
+              onClose={() => closeDrawer(true)}
+              motionState={drawerMotionState}
+              onMotionEnd={onDrawerMotionEnd}
+            >
+              <h3 className="solid-math__h">Mouse &amp; keyboard</h3>
+              <p className="sc-note">
+                <b>Mouse:</b> click canvas to place / select · drag solid to
+                move · drag empty canvas to orbit · scroll to zoom ·{" "}
+                <kbd>Shift+click</kbd> place shape (works in line mode)
+              </p>
+              {shortcutsOn && (
+                <p className="sc-note">
+                  <kbd>1–9</kbd> select shapes 1–9 · <kbd>Shift+1–5</kbd> select
+                  shapes 11–15
+                </p>
+              )}
+              {shortcutsOn ? (
+                <p className="sc-note">
+                  <kbd>P</kbd> place shape (works in line mode) · <kbd>L</kbd>{" "}
+                  line mode · <kbd>Esc</kbd> / <kbd>Enter</kbd> finish line
+                  chain / exit line mode · <kbd>R</kbd> recenter
+                </p>
+              ) : (
+                <p className="sc-note">
+                  <kbd>Esc</kbd> / <kbd>Enter</kbd> finish line chain / exit
+                  line mode
+                </p>
+              )}
+              <p className="sc-note">
+                <kbd>Delete</kbd> / <kbd>Backspace</kbd> delete selected or
+                hovered object
+              </p>
+              <p className="sc-note">
+                <kbd>Tab</kbd> focus canvas · <kbd>Space</kbd> place solid /
+                drop line point
+              </p>
+              <p className="sc-note">
+                {shortcutsOn && (
+                  <>
+                    <kbd>[</kbd> <kbd>]</kbd> select solid ·{" "}
+                  </>
+                )}
+                <kbd>Arrows</kbd> / <kbd>PgUp</kbd> <kbd>PgDn</kbd> move X/Y/Z (
+                <kbd>Shift</kbd> fine)
+                {shortcutsOn && (
+                  <>
+                    {" "}
+                    · <kbd>W</kbd>
+                    <kbd>A</kbd>
+                    <kbd>S</kbd>
+                    <kbd>D</kbd> orbit · <kbd>+</kbd> <kbd>-</kbd> zoom ·{" "}
+                    <kbd>0</kbd> reset view
+                  </>
+                )}
+              </p>
+              <p className="sc-note">
+                {shortcutsOn
+                  ? "Single-key shortcuts (1–9, Shift+1–5, L, P, R, [, ], W/A/S/D, +/-, 0) work when the canvas has focus and can be turned off in Settings."
+                  : "Single-key shortcuts are turned off in Settings."}
+              </p>
+              <p className="sc-note">
+                No dragging? Open the <b>Control</b> drawer for single-pointer
+                object, nudge, line, and camera buttons.
+              </p>
+              <h3 className="solid-math__h">Webcam gestures</h3>
+              <p className="sc-note">
+                Move index finger to aim cursor · push hand in / out or use left
+                hand height for depth (Z)
+              </p>
+              <p className="sc-note">
+                <kbd>Pinch tap</kbd> place / select / drop line point ·{" "}
+                <kbd>Pinch hold</kbd> grab + drag · <kbd>Fist 0.6s</kbd> delete
+                hovered · <kbd>Two-hand pinch + spread/close</kbd> resize shape
+              </p>
+            </DrawerPanel>
+          )}
+
+          {renderedDrawer === "lessons" && (
+            <DrawerPanel
+              key="drawer-lessons"
+              id="sc-drawer-lessons"
+              className={`${drawerClass} sc-lessons`}
+              ariaLabel="Guided lessons"
+              title="Lessons"
+              autoFocus={!autoFocusJoinName}
+              isOpen={drawer === "lessons"}
+              onClose={() => {
+                setAutoFocusJoinName(false);
+                closeDrawer(true);
+              }}
+              motionState={drawerMotionState}
+              onMotionEnd={onDrawerMotionEnd}
+            >
+              <div ref={setLessonsSlot} className="sc-lessons__slot">
+                {!lessonsReady && (
+                  <p className="sc-note" role="status">
+                    Loading lessons…
                   </p>
                 )}
-                <p className="sc-note">
-                  {shortcutsOn
-                    ? "Single-key shortcuts (1–9, Shift+1–5, L, P, R, [, ], W/A/S/D, +/-, 0) work when the canvas has focus and can be turned off in Settings."
-                    : "Single-key shortcuts are turned off in Settings."}
-                </p>
-                <p className="sc-note">
-                  No dragging? Open the <b>Control</b> drawer for single-pointer
-                  object, nudge, line, and camera buttons.
-                </p>
-                <p className="sc-note">
-                  Webcam: <kbd>pinch tap</kbd> place / select · <kbd>hold</kbd>{" "}
-                  grab + drag · <kbd>fist 0.6s</kbd> delete hovered.
-                </p>
-              </DrawerPanel>
-            )}
-
-            {drawer === "lessons" && (
-              <DrawerPanel
-                key="drawer-lessons"
-                id="sc-drawer-lessons"
-                className={`${drawerClass} sc-lessons`}
-                ariaLabel="Guided lessons"
-                title="Lessons"
-                autoFocus={!autoFocusJoinName}
-                onClose={() => {
-                  setAutoFocusJoinName(false);
-                  closeDrawer(true);
-                }}
-                motionProps={drawerMotion}
-              >
-                <div ref={setLessonsSlot} className="sc-lessons__slot">
-                  {!lessonsReady && (
-                    <p className="sc-note" role="status">
-                      Loading lessons…
-                    </p>
-                  )}
-                </div>
-              </DrawerPanel>
-            )}
-          </AnimatePresence>
+              </div>
+            </DrawerPanel>
+          )}
         </div>
 
         {lessonsActivated && (
           <LessonsDrawerFeature
-            isOpen={drawer === "lessons"}
+            isOpen={renderedDrawer === "lessons"}
             portalTarget={lessonsSlot}
             engineRef={engineRef}
             engineRev={engineRev}
@@ -1326,26 +1644,31 @@ function UnifiedLab() {
           />
         )}
 
-        <AnimatePresence>
-          {mathOpen && (
-            <SolidMath
-              key="solid-math-panel"
-              shape={ui.shape}
-              dims={dims}
-              onReset={resetDims}
-              onClose={handleCloseMath}
-              autoFocus={mathAutoFocus}
-              studio={studio}
-              is2D={is2D}
-              studioState={studioState}
-              onWireframe={setWireframe}
-              onMatMode={setMatMode}
-              onDetail={setDetail}
-              onClipAxis={setClipAxis}
-              onClipPos={setClipPos}
-            />
-          )}
-        </AnimatePresence>
+        {mathMounted && (
+          <SolidMath
+            key="solid-math-panel"
+            shape={ui.shape}
+            dims={dims}
+            onReset={resetDims}
+            onClose={handleCloseMath}
+            isOpen={mathOpen}
+            autoFocus={mathAutoFocus}
+            motionState={mathMotionState}
+            onMotionEnd={onMathMotionEnd}
+            studio={studio}
+            is2D={is2D}
+            studioState={studioState}
+            onWireframe={setWireframe}
+            onMatMode={setMatMode}
+            onDetail={setDetail}
+            onClipAxis={setClipAxis}
+            onClipPos={setClipPos}
+            netOpen={netOpen}
+            netSpacing={netSpacing}
+            onNetOpen={handleNetOpen}
+            onNetSpacing={handleNetSpacing}
+          />
+        )}
 
         <div
           id="video-dock"
@@ -1356,17 +1679,27 @@ function UnifiedLab() {
         >
           <div className="bar">
             <span id="t-model" ref={tModelRef}>
-              hand model: loading…
+              Camera off
             </span>
-            <span id="t-fps" ref={tFpsRef}>
+            <span id="t-fps" ref={tFpsRef} hidden={ui.cam !== "live"}>
               — fps
             </span>
-            <span id="t-detect" ref={tDetectRef}>
+            <span id="t-detect" ref={tDetectRef} hidden={ui.cam !== "live"}>
               — ms
             </span>
-            <span id="t-pr" ref={tPrRef}>
+            <span id="t-pr" ref={tPrRef} hidden={ui.cam !== "live"}>
               render —
             </span>
+            {ui.cam === "live" && (
+              <button
+                type="button"
+                className="video-dock__restart"
+                tabIndex={previewOpen ? 0 : -1}
+                onClick={handleWebcamRestart}
+              >
+                Restart
+              </button>
+            )}
           </div>
           <div className="video-dock__media">
             <video
@@ -1385,6 +1718,20 @@ function UnifiedLab() {
               height={140}
               aria-hidden="true"
             ></canvas>
+            {ui.cam === "idle" && (
+              <div className="video-dock__idle">
+                <span className="video-dock__idle-label">Camera off</span>
+                <Button
+                  variant="primary"
+                  className="video-dock__idle-btn"
+                  disabled={engineRev === 0}
+                  tabIndex={previewOpen ? 0 : -1}
+                  onClick={handleWebcamAction}
+                >
+                  Enable hand tracking
+                </Button>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -1439,6 +1786,7 @@ function UnifiedLab() {
             aria-valuemin={-4}
             aria-valuemax={4}
             aria-valuenow={0}
+            hidden={ui.cam !== "live"}
           >
             <span className="sc-slider__head">
               <span>depth&nbsp;(z)</span>
@@ -1475,7 +1823,9 @@ function UnifiedLab() {
               drawerTriggerRefs.current.line = el;
             }}
             type="button"
-            className={"sc-fab" + (drawer === "line" ? " active" : "")}
+            className={
+              "sc-fab" + (drawer === "line" || ui.lineMode ? " active" : "")
+            }
             aria-expanded={drawer === "line"}
             aria-controls={drawer === "line" ? "sc-drawer-line" : undefined}
             aria-label="Measure and line tools"

@@ -44,7 +44,7 @@ export {
 /**
  * Depth Anything V2 monocular depth provider (Transformers.js, in-browser).
  *
- * - Model: onnx-community/depth-anything-v2-small, WebGPU/fp16 (~50MB) or
+ * - Model: onnx-community/depth-anything-v2-small, WebGPU/q4f16 (~19MB) or
  *   WASM/q8 (~27MB) chosen by lib/caps.ts — vendored under /public/models.
  * - Runs on a compact 192px-wide crop in a dedicated Web Worker with
  *   backpressure-driven scheduling (up to ~8fps on WebGPU, back-to-back on
