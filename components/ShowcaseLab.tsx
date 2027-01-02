@@ -36,8 +36,8 @@ import {
 import StatusBanner from "./bits/StatusBanner";
 import SolidMath, { mathIdFor, type StudioState } from "./SolidMath";
 import { prefetchHandAssets } from "../lib/handAssets";
-import { createWorkerTracker } from "../lib/handTracker";
 import { isSoftwareWebGL } from "../lib/softwareGl";
+import { loadSceneDraft, saveSceneDraft } from "../lib/sceneStorage";
 import { clearToast, showToast as showToastEl } from "../lib/toast";
 import {
   SHAPE_DEFS,
@@ -57,6 +57,8 @@ import DomainSwitcher from "./DomainSwitcher";
 import {
   CameraIcon,
   CameraOffIcon,
+  ChevronUpIcon,
+  CloseXIcon,
   CrosshairIcon,
   DownloadIcon,
   FolderOpenIcon,
@@ -65,6 +67,7 @@ import {
   LessonsIcon,
   LineToolIcon,
   MathSigmaIcon,
+  MenuIcon,
   RedoIcon,
   RotateCwIcon,
   SHAPE_LABELS,
@@ -77,9 +80,12 @@ import {
   UploadIcon,
 } from "./icons";
 import { CODE_LENGTH } from "../lib/classroom/constants";
+import { loadJoinState } from "../lib/classroom/client";
+import type { ClassSyncStatus } from "./LessonsDrawerFeature";
 import { useStatusAnnouncer } from "./LiveAnnouncer";
 import { createSceneSync } from "../lib/sceneSync";
 import { loadShortcutsEnabled, saveShortcutsEnabled } from "../lib/shortcuts";
+import { useFocusPanel } from "../lib/useFocusPanel";
 import { useFocusTransition } from "../lib/useFocusTransition";
 
 const SceneController = dynamic(() => import("./SceneController"), {
@@ -243,6 +249,8 @@ function UnifiedLab() {
   const [mathOpen, setMathOpen] = useState(() => !isNarrowViewport());
   const [mathAutoFocus, setMathAutoFocus] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [paramsExpanded, setParamsExpanded] = useState(false);
   const [hintDismissed, setHintDismissed] = useState(() =>
     loadMouseHintDismissed(),
   );
@@ -263,8 +271,11 @@ function UnifiedLab() {
   const [prefillClassCode, setPrefillClassCode] = useState("");
   const [autoFocusJoinName, setAutoFocusJoinName] = useState(false);
   // Sticky activation keeps the lazy LessonsDrawerFeature runtime mounted
-  // after first drawer open so active lesson checks keep running after close.
+  // after first drawer open (or on reload when already joined to a class) so
+  // active lesson checks and classroom sync keep running after close.
   const [lessonsActivated, setLessonsActivated] = useState(false);
+  const [classJoined, setClassJoined] = useState(false);
+  const [classHasUpdate, setClassHasUpdate] = useState(false);
   const [lessonsReady, setLessonsReady] = useState(false);
   const [lessonsSlot, setLessonsSlot] = useState<HTMLDivElement | null>(null);
   const activeLessonRef = useRef(false);
@@ -287,6 +298,11 @@ function UnifiedLab() {
     lessons: null,
   });
   const mathTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const menuBtnRef = useRef<HTMLButtonElement | null>(null);
+  const mobileMenuRef = useRef<HTMLDivElement | null>(null);
+  const mobileMenuHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const paramsPanelRef = useRef<HTMLElement | null>(null);
+  const paramsToggleRef = useRef<HTMLButtonElement | null>(null);
   const linePlaceShapeRef = useRef<HTMLButtonElement>(null);
   const requestFocus = useFocusTransition();
   const lastDrawerRef = useRef<DrawerId | null>(null);
@@ -302,6 +318,15 @@ function UnifiedLab() {
   const tZRef = useRef<HTMLSpanElement>(null);
   const depthiRef = useRef<HTMLElement>(null);
 
+  // Reconnect joined students automatically on page reload so background
+  // polling starts immediately and the Lessons rail shows the live badge.
+  useEffect(() => {
+    if (loadJoinState()) {
+      setLessonsActivated(true);
+      setClassJoined(true);
+    }
+  }, []);
+
   // Deep-link classroom invite (`/?class=CODE`): open the Lessons drawer
   // immediately with the code prefilled and focus placed on the name input.
   useEffect(() => {
@@ -315,9 +340,53 @@ function UnifiedLab() {
     if (isNarrowViewport()) {
       setMathOpen(false);
       setPreviewOpen(false);
+      setMenuOpen(false);
+      setParamsExpanded(false);
     }
     setDrawer("lessons");
   }, []);
+
+  const closeMobileMenu = useCallback(() => {
+    setMenuOpen(false);
+  }, []);
+
+  const { close: dismissMobileMenu } = useFocusPanel({
+    isOpen: menuOpen,
+    autoFocus: true,
+    onClose: closeMobileMenu,
+    panelRef: mobileMenuRef,
+    initialFocusRef: mobileMenuHeadingRef,
+    returnFocusRef: menuBtnRef,
+  });
+
+  const collapseParams = useCallback(() => {
+    setParamsExpanded(false);
+  }, []);
+
+  useFocusPanel({
+    isOpen: paramsExpanded,
+    autoFocus: false,
+    onClose: collapseParams,
+    panelRef: paramsPanelRef,
+    returnFocusRef: paramsToggleRef,
+  });
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (
+        mobileMenuRef.current?.contains(target) ||
+        menuBtnRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [menuOpen]);
 
   const showToast = useCallback((msg: string) => {
     showToastEl(toastRef.current, msg, 2600);
@@ -436,6 +505,9 @@ function UnifiedLab() {
         setFatal(msg);
       },
       onScene: (): void => {
+        if (initPlacedRef.current) {
+          scheduleDraftSave();
+        }
         if (initPlacedRef.current && !hintDismissedRef.current) {
           const nextCount = Number(tCountRef.current?.textContent ?? 0);
           if (nextCount > lastPlacedCountRef.current) {
@@ -452,11 +524,30 @@ function UnifiedLab() {
       onAnnounce: (msg: string, politeness?: "polite" | "assertive") => {
         announceRef.current(msg, politeness);
       },
-      // Worker-backed MediaPipe: inference off the main thread. The engines
-      // fall back to inline detection when the worker path is unavailable.
-      trackerFactory: () => createWorkerTracker(),
       shortcutsEnabled: loadShortcutsEnabled(),
     };
+    let draftTimer: ReturnType<typeof setTimeout> | null = null;
+    const flushDraft = (): void => {
+      if (draftTimer !== null) {
+        clearTimeout(draftTimer);
+        draftTimer = null;
+      }
+      if (!engine || !initPlacedRef.current) return;
+      const data = engine.exportScene();
+      if (data && data.version === 1) {
+        saveSceneDraft(data);
+      }
+    };
+    const scheduleDraftSave = (): void => {
+      if (draftTimer !== null) clearTimeout(draftTimer);
+      draftTimer = setTimeout(() => {
+        draftTimer = null;
+        flushDraft();
+      }, 250);
+    };
+    window.addEventListener("beforeunload", flushDraft);
+    window.addEventListener("pagehide", flushDraft);
+
     const finishInit = (readyEngine: LabEngine): void => {
       if (disposed) {
         readyEngine.dispose();
@@ -465,11 +556,16 @@ function UnifiedLab() {
       engine = readyEngine;
       engineRef.current = readyEngine;
       setEngineRev((r) => r + 1);
-      // Showcase first paint: closer camera + hero solid at the centre.
+      // Showcase first paint: closer camera + hydrate working draft or hero solid.
       readyEngine.setCameraDistance?.(5.8);
-      readyEngine.setShape("cylinder");
-      if (readyEngine.exportScene().objects.length === 0) {
-        readyEngine.placeCenter();
+      const hydrated = loadSceneDraft(
+        (raw) => readyEngine.importSceneJson?.(raw, { silent: true }) ?? false,
+      );
+      if (!hydrated) {
+        readyEngine.setShape("cylinder");
+        if (readyEngine.exportScene().objects.length === 0) {
+          readyEngine.placeCenter();
+        }
       }
       lastPlacedCountRef.current = Number(tCountRef.current?.textContent ?? 0);
       initPlacedRef.current = true;
@@ -510,6 +606,9 @@ function UnifiedLab() {
       }
     }
     return () => {
+      window.removeEventListener("beforeunload", flushDraft);
+      window.removeEventListener("pagehide", flushDraft);
+      flushDraft();
       disposed = true;
       clearToast(toastEl);
       sceneSync.dispose();
@@ -703,6 +802,8 @@ function UnifiedLab() {
         if (isNarrowViewport()) {
           setMathOpen(false);
           setPreviewOpen(false);
+          setMenuOpen(false);
+          setParamsExpanded(false);
         }
       }
       return next;
@@ -716,6 +817,8 @@ function UnifiedLab() {
       if (next && isNarrowViewport()) {
         setDrawer(null);
         setPreviewOpen(false);
+        setMenuOpen(false);
+        setParamsExpanded(false);
       }
       return next;
     });
@@ -727,6 +830,17 @@ function UnifiedLab() {
       if (next && isNarrowViewport()) {
         setDrawer(null);
         setMathOpen(false);
+        setMenuOpen(false);
+      }
+      return next;
+    });
+  }, []);
+
+  const toggleMobileMenu = useCallback(() => {
+    setMenuOpen((cur) => {
+      const next = !cur;
+      if (next) {
+        setParamsExpanded(false);
       }
       return next;
     });
@@ -759,6 +873,8 @@ function UnifiedLab() {
         setMathOpen(true);
         if (isNarrowViewport()) {
           setPreviewOpen(false);
+          setMenuOpen(false);
+          setParamsExpanded(false);
         }
       }
     },
@@ -829,6 +945,12 @@ function UnifiedLab() {
 
   const handleClassJoined = useCallback(() => {
     setAutoFocusJoinName(false);
+    setClassJoined(true);
+  }, []);
+
+  const handleClassStatusChange = useCallback((status: ClassSyncStatus) => {
+    setClassJoined(status.joined);
+    setClassHasUpdate(status.hasUpdate);
   }, []);
 
   const shapes = useMemo(() => (studio ? [...SHAPES] : FOUNDATIONS), [studio]);
@@ -972,75 +1094,150 @@ function UnifiedLab() {
                 Export PNG
               </Button>
             </div>
+            <button
+              ref={menuBtnRef}
+              type="button"
+              className={"sc-menu-btn" + (menuOpen ? " is-open" : "")}
+              aria-label="Menu"
+              aria-expanded={menuOpen}
+              aria-controls="sc-mobile-menu"
+              onClick={toggleMobileMenu}
+            >
+              <MenuIcon size={18} />
+            </button>
           </header>
 
           <div
-            className="sc-status-wrap"
-            role="region"
-            aria-label="Hand status"
+            ref={mobileMenuRef}
+            id="sc-mobile-menu"
+            className={"sc-mobile-menu" + (menuOpen ? " is-open" : "")}
+            role={menuOpen ? "dialog" : undefined}
+            aria-label={menuOpen ? "Workbench menu" : undefined}
+            tabIndex={menuOpen ? -1 : undefined}
           >
-            <div className="sc-status">
-              <span hidden={ui.cam === "live"}>Mouse mode</span>
-              <span
-                id="d-hand"
-                className="dot off"
-                ref={dHandRef}
-                hidden={ui.cam !== "live"}
-              ></span>
-              <span id="t-hand" ref={tHandRef} hidden={ui.cam !== "live"}>
-                none
-              </span>
-              <span aria-hidden="true" hidden={ui.cam !== "live"}>
-                ·
-              </span>
-              <span id="t-pinch" ref={tPinchRef} hidden={ui.cam !== "live"}>
-                open
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>
-                <b id="t-count" ref={tCountRef}>
-                  0
-                </b>{" "}
-                placed
-              </span>
-              {!is2D && (
-                <>
-                  <span aria-hidden="true">·</span>
+            {menuOpen && (
+              <div className="sc-mobile-menu__content">
+                <div className="sc-mobile-menu__head">
+                  <h2 ref={mobileMenuHeadingRef} tabIndex={-1}>
+                    Menu
+                  </h2>
                   <button
                     type="button"
-                    className={
-                      "sc-depth-btn" + (ui.depth.enabled ? " is-on" : "")
-                    }
-                    aria-pressed={ui.depth.enabled}
-                    disabled={engineRev === 0}
-                    title="Toggle Depth Anything V2 monocular depth estimation"
-                    onClick={toggleDepthAi}
+                    className="sc-mobile-menu__close"
+                    aria-label="Close menu"
+                    onClick={dismissMobileMenu}
                   >
-                    Depth AI:{" "}
-                    {depthStatusLabel(ui.depth.enabled, ui.depth.status)}
+                    <CloseXIcon size={14} />
                   </button>
-                </>
-              )}
-              {is2D && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span
-                    className="sc-fallback-badge"
-                    title="Running in 2D / software fallback mode (hardware WebGL unavailable)"
+                </div>
+                <div className="sc-mobile-menu__section">
+                  <DomainSwitcher active="geometry" />
+                </div>
+                <div className="sc-mobile-menu__actions">
+                  <Button
+                    variant="primary"
+                    className="sc-mobile-menu__btn"
+                    disabled={engineRev === 0}
+                    onPointerEnter={prefetchOnCamIntent}
+                    onFocus={prefetchOnCamIntent}
+                    onTouchStart={prefetchOnCamIntent}
+                    onClick={() => {
+                      handleWebcamAction();
+                      setMenuOpen(false);
+                    }}
                   >
+                    {ui.cam === "live"
+                      ? "Turn off camera"
+                      : ui.cam === "loading"
+                        ? "Cancel"
+                        : "Enable hand tracking"}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    className="sc-mobile-menu__btn"
+                    onClick={() => {
+                      onPhoto();
+                      setMenuOpen(false);
+                    }}
+                  >
+                    Export PNG
+                  </Button>
+                </div>
+              </div>
+            )}
+            <div
+              className="sc-status-wrap"
+              role="region"
+              aria-label="Hand status"
+            >
+              <div className="sc-status">
+                <span hidden={ui.cam === "live"}>Mouse mode</span>
+                <span
+                  id="d-hand"
+                  className="dot off"
+                  ref={dHandRef}
+                  hidden={ui.cam !== "live"}
+                ></span>
+                <span id="t-hand" ref={tHandRef} hidden={ui.cam !== "live"}>
+                  none
+                </span>
+                <span aria-hidden="true" hidden={ui.cam !== "live"}>
+                  ·
+                </span>
+                <span id="t-pinch" ref={tPinchRef} hidden={ui.cam !== "live"}>
+                  open
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  <b id="t-count" ref={tCountRef}>
+                    0
+                  </b>{" "}
+                  placed
+                </span>
+                {!is2D && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <button
+                      type="button"
+                      className={
+                        "sc-depth-btn" + (ui.depth.enabled ? " is-on" : "")
+                      }
+                      aria-pressed={ui.depth.enabled}
+                      disabled={engineRev === 0}
+                      title="Toggle Depth Anything V2 monocular depth estimation"
+                      onClick={toggleDepthAi}
+                    >
+                      Depth AI:{" "}
+                      {depthStatusLabel(ui.depth.enabled, ui.depth.status)}
+                    </button>
+                  </>
+                )}
+                {is2D && (
+                  <>
+                    <span aria-hidden="true">·</span>
                     <span
-                      className="sc-fallback-badge__dot"
-                      aria-hidden="true"
-                    />
-                    2D fallback
-                  </span>
-                </>
-              )}
+                      className="sc-fallback-badge"
+                      title="Running in 2D / software fallback mode (hardware WebGL unavailable)"
+                    >
+                      <span
+                        className="sc-fallback-badge__dot"
+                        aria-hidden="true"
+                      />
+                      2D fallback
+                    </span>
+                  </>
+                )}
+              </div>
             </div>
           </div>
 
           {(!hintDismissed || ui.lineMode) && (
-            <div className="sc-stage-cues">
+            <div
+              className={
+                "sc-stage-cues" +
+                (!ui.lineMode ? " sc-stage-cues--hint-only" : "")
+              }
+            >
               {ui.lineMode && (
                 <div className="sc-line-pill" role="status" aria-live="polite">
                   <span className="sc-line-pill__dot" aria-hidden="true" />
@@ -1165,6 +1362,7 @@ function UnifiedLab() {
             <button
               type="button"
               className="sc-canvas-btn"
+              aria-label="Undo"
               disabled={engineRev === 0 || !ui.canUndo}
               title="Undo (Ctrl+Z)"
               onClick={() => engineRef.current?.undo()}
@@ -1175,6 +1373,7 @@ function UnifiedLab() {
             <button
               type="button"
               className="sc-canvas-btn"
+              aria-label="Redo"
               disabled={engineRev === 0 || !ui.canRedo}
               title="Redo (Ctrl+Shift+Z)"
               onClick={() => engineRef.current?.redo()}
@@ -1185,6 +1384,7 @@ function UnifiedLab() {
             <button
               type="button"
               className={"sc-canvas-btn" + (ui.spin ? " on" : "")}
+              aria-label="Spin"
               aria-pressed={ui.spin}
               title="Spin"
               onClick={() => engineRef.current?.toggleSpin()}
@@ -1195,6 +1395,7 @@ function UnifiedLab() {
             <button
               type="button"
               className={"sc-canvas-btn" + (ui.grid ? " on" : "")}
+              aria-label="Grid"
               aria-pressed={ui.grid}
               title="Grid"
               onClick={() => engineRef.current?.toggleGrid()}
@@ -1205,6 +1406,7 @@ function UnifiedLab() {
             <button
               type="button"
               className="sc-canvas-btn"
+              aria-label="Recenter"
               title="Recenter"
               onClick={() => engineRef.current?.recenter()}
             >
@@ -1602,6 +1804,12 @@ function UnifiedLab() {
               motionState={drawerMotionState}
               onMotionEnd={onDrawerMotionEnd}
             >
+              <h3 className="solid-math__h">Quick start</h3>
+              <p className="sc-note">
+                Tap or click the canvas to place a solid · Drag a solid to move
+                · Drag empty space to orbit · Open <b>Lessons</b> for guided
+                activities.
+              </p>
               <h3 className="solid-math__h">Mouse &amp; keyboard</h3>
               <p className="sc-note">
                 <b>Mouse:</b> click canvas to place / select · drag solid to
@@ -1715,6 +1923,7 @@ function UnifiedLab() {
             initialClassCode={prefillClassCode}
             autoFocusJoinName={autoFocusJoinName}
             onClassJoined={handleClassJoined}
+            onClassStatusChange={handleClassStatusChange}
           />
         )}
 
@@ -1812,7 +2021,54 @@ function UnifiedLab() {
       </div>
 
       <div className="sc-bottom-stack">
-        <section className="sc-params" aria-label="Dimensions">
+        <section
+          ref={paramsPanelRef}
+          className={"sc-params" + (paramsExpanded ? " is-expanded" : "")}
+          aria-label="Dimensions"
+        >
+          <button
+            ref={paramsToggleRef}
+            type="button"
+            className="sc-params__toggle"
+            aria-expanded={paramsExpanded}
+            aria-controls="sc-params-controls"
+            onClick={() => setParamsExpanded((v) => !v)}
+          >
+            <span className="sc-params__summary">
+              <strong>{shapeLabel}</strong>
+              {mid === "knot" ? (
+                <>
+                  {" "}
+                  <span className="sc-params__sep" aria-hidden="true">
+                    ·
+                  </span>{" "}
+                  <span>Size {(dims.a ?? 1).toFixed(2)}×</span>
+                </>
+              ) : (
+                params.map((p) => {
+                  const v = Number(dims[p.key] ?? paramDefault(p.key));
+                  const sym = p.label.split(" ").pop() ?? String(p.key);
+                  return (
+                    <span className="sc-params__metric" key={p.key}>
+                      {" "}
+                      <span className="sc-params__sep" aria-hidden="true">
+                        ·
+                      </span>{" "}
+                      <span>
+                        {sym} {v.toFixed(2)}&nbsp;cm
+                      </span>
+                    </span>
+                  );
+                })
+              )}
+            </span>
+            <ChevronUpIcon
+              size={16}
+              className={
+                "sc-params__chev" + (paramsExpanded ? " is-expanded" : "")
+              }
+            />
+          </button>
           <div className="sc-params__meta">
             <b className="sc-params__shape">{shapeLabel}</b>
             <span
@@ -1823,63 +2079,65 @@ function UnifiedLab() {
               {targetLabel}
             </span>
           </div>
-          {mid === "knot" ? (
-            <label className="sc-slider">
+          <div id="sc-params-controls" className="sc-params__controls">
+            {mid === "knot" ? (
+              <label className="sc-slider">
+                <span className="sc-slider__head">
+                  <span>Size</span>
+                  <b>{(dims.a ?? 1).toFixed(2)}×</b>
+                </span>
+                <input
+                  type="range"
+                  min={0.4}
+                  max={2.5}
+                  step={0.05}
+                  value={dims.a ?? 1}
+                  style={sliderTrackStyle(dims.a ?? 1, 0.4, 2.5)}
+                  onChange={(e) => setDim("a", Number(e.target.value))}
+                  aria-label="knot size"
+                />
+              </label>
+            ) : (
+              params.map((p) => {
+                const v = Number(dims[p.key] ?? paramDefault(p.key));
+                return (
+                  <label className="sc-slider" key={p.key}>
+                    <span className="sc-slider__head">
+                      <span>{p.label}</span>
+                      <b>{v.toFixed(2)}&nbsp;cm</b>
+                    </span>
+                    <input
+                      type="range"
+                      min={p.min}
+                      max={p.max}
+                      step={p.step}
+                      value={v}
+                      style={sliderTrackStyle(v, p.min, p.max)}
+                      onChange={(e) => setDim(p.key, Number(e.target.value))}
+                      aria-label={p.label}
+                    />
+                  </label>
+                );
+              })
+            )}
+            <div
+              className="sc-params__depth"
+              role="meter"
+              aria-label="Hand depth"
+              aria-valuemin={-4}
+              aria-valuemax={4}
+              aria-valuenow={0}
+              hidden={ui.cam !== "live"}
+            >
               <span className="sc-slider__head">
-                <span>Size</span>
-                <b>{(dims.a ?? 1).toFixed(2)}×</b>
+                <span>depth&nbsp;(z)</span>
+                <b id="t-z" ref={tZRef}>
+                  0.0
+                </b>
               </span>
-              <input
-                type="range"
-                min={0.4}
-                max={2.5}
-                step={0.05}
-                value={dims.a ?? 1}
-                style={sliderTrackStyle(dims.a ?? 1, 0.4, 2.5)}
-                onChange={(e) => setDim("a", Number(e.target.value))}
-                aria-label="knot size"
-              />
-            </label>
-          ) : (
-            params.map((p) => {
-              const v = Number(dims[p.key] ?? paramDefault(p.key));
-              return (
-                <label className="sc-slider" key={p.key}>
-                  <span className="sc-slider__head">
-                    <span>{p.label}</span>
-                    <b>{v.toFixed(2)}&nbsp;cm</b>
-                  </span>
-                  <input
-                    type="range"
-                    min={p.min}
-                    max={p.max}
-                    step={p.step}
-                    value={v}
-                    style={sliderTrackStyle(v, p.min, p.max)}
-                    onChange={(e) => setDim(p.key, Number(e.target.value))}
-                    aria-label={p.label}
-                  />
-                </label>
-              );
-            })
-          )}
-          <div
-            className="sc-params__depth"
-            role="meter"
-            aria-label="Hand depth"
-            aria-valuemin={-4}
-            aria-valuemax={4}
-            aria-valuenow={0}
-            hidden={ui.cam !== "live"}
-          >
-            <span className="sc-slider__head">
-              <span>depth&nbsp;(z)</span>
-              <b id="t-z" ref={tZRef}>
-                0.0
-              </b>
-            </span>
-            <div id="depthfill" aria-hidden="true">
-              <i id="depthi" ref={depthiRef}></i>
+              <div id="depthfill" aria-hidden="true">
+                <i id="depthi" ref={depthiRef}></i>
+              </div>
             </div>
           </div>
         </section>
@@ -1979,9 +2237,25 @@ function UnifiedLab() {
               drawer === "lessons" ? "sc-drawer-lessons" : undefined
             }
             aria-label="Lessons"
-            title="Guided lessons"
+            title={
+              classHasUpdate
+                ? "Guided lessons — new assignment from teacher"
+                : classJoined
+                  ? "Guided lessons — live class connected"
+                  : "Guided lessons"
+            }
+            data-class-live={classJoined ? "true" : undefined}
+            data-class-update={classHasUpdate ? "true" : undefined}
             onClick={() => toggleDrawer("lessons")}
           >
+            {classJoined && (
+              <span
+                className={
+                  "sc-fab__dot" + (classHasUpdate ? " sc-fab__dot--update" : "")
+                }
+                aria-hidden="true"
+              />
+            )}
             <span>
               <LessonsIcon size={18} />
             </span>

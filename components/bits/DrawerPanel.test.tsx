@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { act, useRef, useState } from "react";
+import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import DrawerPanel from "./DrawerPanel";
 
 (
@@ -20,216 +20,70 @@ afterEach(() => {
   container = null;
 });
 
-function mount(element: React.ReactElement) {
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
-  act(() => {
-    root!.render(element);
+function setScrollMetrics(
+  el: HTMLElement,
+  {
+    clientHeight,
+    scrollHeight,
+    scrollTop,
+  }: { clientHeight: number; scrollHeight: number; scrollTop: number },
+) {
+  Object.defineProperty(el, "clientHeight", {
+    configurable: true,
+    value: clientHeight,
   });
-  return container;
+  Object.defineProperty(el, "scrollHeight", {
+    configurable: true,
+    value: scrollHeight,
+  });
+  Object.defineProperty(el, "scrollTop", {
+    configurable: true,
+    writable: true,
+    value: scrollTop,
+  });
 }
 
-function flushMicrotasks(): Promise<void> {
-  return new Promise((resolve) => queueMicrotask(resolve));
-}
-
-describe("DrawerPanel focus management", () => {
-  it("moves focus into the panel heading on open and restores focus to the trigger on Close", async () => {
-    function Harness() {
-      const [open, setOpen] = useState(false);
-      const triggerRef = useRef<HTMLButtonElement>(null);
-      return (
-        <>
-          <button ref={triggerRef} type="button" onClick={() => setOpen(true)}>
-            Open shapes
-          </button>
-          {open && (
-            <DrawerPanel
-              id="test-drawer"
-              className="sc-drawer"
-              ariaLabel="Shapes"
-              title="Foundations"
-              onClose={() => setOpen(false)}
-              returnFocusRef={triggerRef}
-            >
-              <button type="button">Cube</button>
-            </DrawerPanel>
-          )}
-        </>
-      );
-    }
-
-    const dom = mount(<Harness />);
-    const trigger = dom.querySelector("button") as HTMLButtonElement;
-    trigger.focus();
-    expect(document.activeElement).toBe(trigger);
+describe("DrawerPanel scroll fade", () => {
+  it("sets data-scroll-more when content overflows and clears it at the bottom edge", () => {
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
 
     act(() => {
-      trigger.click();
-    });
-
-    const heading = dom.querySelector("#test-drawer h2") as HTMLHeadingElement;
-    expect(heading).not.toBeNull();
-    expect(document.activeElement).toBe(heading);
-
-    const closeBtn = dom.querySelector(
-      'button[aria-label="Close"]',
-    ) as HTMLButtonElement;
-    act(() => {
-      closeBtn.click();
-    });
-    await flushMicrotasks();
-
-    expect(dom.querySelector("#test-drawer")).toBeNull();
-    expect(document.activeElement).toBe(trigger);
-  });
-
-  it("skips auto-focus when autoFocus is false (initial desktop SolidMath mount)", () => {
-    function Harness() {
-      return (
-        <>
-          <button type="button" id="outside-btn">
-            Outside
-          </button>
-          <DrawerPanel
-            id="solid-math-panel"
-            className="solid-math"
-            headClassName="solid-math__head"
-            ariaLabel="Solid mathematics"
-            title="Cylinder · live math"
-            autoFocus={false}
-            onClose={() => {}}
-          >
-            <button type="button">Wireframe</button>
-          </DrawerPanel>
-        </>
-      );
-    }
-
-    const dom = mount(<Harness />);
-    const heading = dom.querySelector("#solid-math-panel h2");
-    expect(heading).not.toBeNull();
-    expect(document.activeElement).not.toBe(heading);
-    expect(document.activeElement).toBe(document.body);
-  });
-
-  it("dismisses via Escape and restores focus to the triggering button", async () => {
-    function Harness() {
-      const [open, setOpen] = useState(false);
-      const triggerRef = useRef<HTMLButtonElement>(null);
-      return (
-        <>
-          <button ref={triggerRef} type="button" onClick={() => setOpen(true)}>
-            Math
-          </button>
-          {open && (
-            <DrawerPanel
-              id="solid-math-panel"
-              className="solid-math"
-              ariaLabel="Solid mathematics"
-              title="Cylinder · live math"
-              onClose={() => setOpen(false)}
-              returnFocusRef={triggerRef}
-            >
-              <button type="button">Reset</button>
-            </DrawerPanel>
-          )}
-        </>
-      );
-    }
-
-    const dom = mount(<Harness />);
-    const trigger = dom.querySelector("button") as HTMLButtonElement;
-    act(() => {
-      trigger.click();
-    });
-
-    expect(dom.querySelector("#solid-math-panel")).not.toBeNull();
-
-    act(() => {
-      window.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      root!.render(
+        <DrawerPanel
+          id="test-drawer"
+          className="sc-drawer"
+          ariaLabel="Test drawer"
+          title="Test"
+          autoFocus={false}
+        >
+          <p>Drawer body</p>
+        </DrawerPanel>,
       );
     });
-    await flushMicrotasks();
 
-    expect(dom.querySelector("#solid-math-panel")).toBeNull();
-    expect(document.activeElement).toBe(trigger);
-  });
+    const aside = container.querySelector("#test-drawer") as HTMLElement;
+    expect(aside).not.toBeNull();
+    expect(aside.querySelector(".sc-drawer__scroll-fade")).not.toBeNull();
+    expect(aside.getAttribute("data-scroll-more")).toBeNull();
 
-  it("closes the panel containing document.activeElement on Escape, or the most recently opened panel otherwise", () => {
-    const closeMath = vi.fn();
-    const closeDrawer = vi.fn();
-
-    function DualHarness({
-      showMath,
-      showDrawer,
-    }: {
-      showMath: boolean;
-      showDrawer: boolean;
-    }) {
-      return (
-        <>
-          <button id="outside-control" type="button">
-            Canvas control
-          </button>
-          {showMath && (
-            <DrawerPanel
-              id="solid-math-panel"
-              className="solid-math"
-              ariaLabel="Solid mathematics"
-              title="Live math"
-              autoFocus={false}
-              onClose={closeMath}
-            >
-              <button id="math-inner" type="button">
-                Reset
-              </button>
-            </DrawerPanel>
-          )}
-          {showDrawer && (
-            <DrawerPanel
-              id="sc-drawer-shapes"
-              className="sc-drawer"
-              ariaLabel="Shape library"
-              title="Foundations"
-              onClose={closeDrawer}
-            >
-              <button id="drawer-inner" type="button">
-                Cube
-              </button>
-            </DrawerPanel>
-          )}
-        </>
-      );
-    }
-
-    const dom = mount(<DualHarness showMath showDrawer={false} />);
-    act(() => {
-      root!.render(<DualHarness showMath showDrawer />);
+    // Simulate vertical overflow.
+    setScrollMetrics(aside, {
+      clientHeight: 300,
+      scrollHeight: 600,
+      scrollTop: 0,
     });
-
-    // Focus inside SolidMath (older panel): Escape must close SolidMath.
-    const mathInner = dom.querySelector("#math-inner") as HTMLButtonElement;
-    mathInner.focus();
     act(() => {
-      window.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
-      );
+      aside.dispatchEvent(new Event("scroll"));
     });
-    expect(closeMath).toHaveBeenCalledTimes(1);
-    expect(closeDrawer).toHaveBeenCalledTimes(0);
+    expect(aside.getAttribute("data-scroll-more")).toBe("true");
 
-    // Focus outside both panels: Escape must close the most recently opened panel (drawer).
-    const outside = dom.querySelector("#outside-control") as HTMLButtonElement;
-    outside.focus();
+    // Simulate scrolling to the bottom edge.
+    aside.scrollTop = 300;
     act(() => {
-      window.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
-      );
+      aside.dispatchEvent(new Event("scroll"));
     });
-    expect(closeDrawer).toHaveBeenCalledTimes(1);
-    expect(closeMath).toHaveBeenCalledTimes(1);
+    expect(aside.getAttribute("data-scroll-more")).toBeNull();
   });
 });

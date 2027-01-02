@@ -11,7 +11,16 @@ import {
 import { hasUnfoldableNet } from "../lib/geometry/netSupport";
 import type { ClipAxis, ShapeName, StudioMaterial } from "../lib/engine";
 import DrawerPanel from "./bits/DrawerPanel";
+import SegmentedControl from "./bits/SegmentedControl";
 import type { MotionPhase } from "./bits/useAnimatedPresence";
+
+type SolidMathTab = "math" | "mesh" | "net";
+
+const STUDIO_MATH_TABS = [
+  { id: "math", label: "Math" },
+  { id: "mesh", label: "Mesh" },
+  { id: "net", label: "2D net" },
+] as const;
 
 const NetSvg = dynamic(() => import("./NetSvg"), {
   ssr: false,
@@ -126,10 +135,13 @@ function SolidMath({
   const [localNetSpacing, setLocalNetSpacing] = useState(0);
   const isNetOpen = netOpen ?? localNetOpen;
   const currentNetSpacing = netSpacing ?? localNetSpacing;
-  const handleToggleNet = () => {
-    const next = !isNetOpen;
-    if (onNetOpen) onNetOpen(next);
-    else setLocalNetOpen(next);
+  // The net tab is the lifted netOpen state, so it survives a remount.
+  const [cardTab, setCardTab] = useState<"math" | "mesh">("math");
+  const tab: SolidMathTab = isNetOpen ? "net" : cardTab;
+  const selectTab = (next: SolidMathTab) => {
+    if (next !== "net") setCardTab(next);
+    if (onNetOpen) onNetOpen(next === "net");
+    else setLocalNetOpen(next === "net");
   };
   const handleNetSpacing = (value: number) => {
     if (onNetSpacing) onNetSpacing(value);
@@ -137,6 +149,7 @@ function SolidMath({
   };
   const { wireframe, matMode, detail, clipAxis, clipPos } = studioState;
   const unfoldable = hasUnfoldableNet(id);
+  const activeTab: SolidMathTab = studio ? tab : "math";
 
   const targetLabel =
     target === "selected"
@@ -168,35 +181,47 @@ function SolidMath({
         </button>
       }
     >
-      {id === "knot" ? (
-        <>
-          <article className="sc-card">
-            <span className="sc-card__label">Volume V</span>
-            <b>—</b>
-            <code className="sub">
-              No elementary formula — the tube follows a knotted centerline.
-            </code>
-          </article>
-          <article className="sc-card">
-            <span className="sc-card__label">Surface area A</span>
-            <b>—</b>
-            <code className="sub">
-              Numerically integrated in CAD; not a classroom formula.
-            </code>
-          </article>
-          <article className="sc-card">
-            <span className="sc-card__label">Topology</span>
-            <b>
-              genus-1 <span>tube</span>
-            </b>
-            <code>Mesh Euler χ = 0 (same family as the torus)</code>
-          </article>
-        </>
-      ) : (
-        <MathCards id={id} dims={dims} />
+      {studio && (
+        <div className="solid-math__tabs">
+          <SegmentedControl
+            label="Studio math section"
+            value={tab}
+            onChange={selectTab}
+            options={STUDIO_MATH_TABS}
+          />
+        </div>
       )}
 
-      {studio && (
+      {activeTab === "math" &&
+        (id === "knot" ? (
+          <>
+            <article className="sc-card">
+              <span className="sc-card__label">Volume V</span>
+              <b>—</b>
+              <code className="sub">
+                No elementary formula — the tube follows a knotted centerline.
+              </code>
+            </article>
+            <article className="sc-card">
+              <span className="sc-card__label">Surface area A</span>
+              <b>—</b>
+              <code className="sub">
+                Numerically integrated in CAD; not a classroom formula.
+              </code>
+            </article>
+            <article className="sc-card">
+              <span className="sc-card__label">Topology</span>
+              <b>
+                genus-1 <span>tube</span>
+              </b>
+              <code>Mesh Euler χ = 0 (same family as the torus)</code>
+            </article>
+          </>
+        ) : (
+          <MathCards id={id} dims={dims} />
+        ))}
+
+      {studio && activeTab === "mesh" && (
         <>
           <h3 id="solid-math-mesh-heading" className="solid-math__h">
             Mesh &amp; material
@@ -289,64 +314,45 @@ function SolidMath({
         </>
       )}
 
-      {studio && (
-        <>
-          <h3 className="solid-math__h">2D net</h3>
-          <div className="sc-chips">
-            <button
-              type="button"
-              className={"sc-chip" + (isNetOpen ? " on" : "")}
-              aria-expanded={isNetOpen}
-              aria-controls={isNetOpen ? netPanelId : undefined}
-              onClick={handleToggleNet}
-            >
-              2D net
-            </button>
-          </div>
-          {isNetOpen && (
-            <div id={netPanelId}>
-              {id !== "knot" ? (
+      {studio && activeTab === "net" && (
+        <div id={netPanelId} className="solid-math__net">
+          {id !== "knot" ? (
+            <>
+              <NetSvg shape={id} dims={dims} spacing={currentNetSpacing} />
+              {unfoldable && (
                 <>
-                  <NetSvg shape={id} dims={dims} spacing={currentNetSpacing} />
-                  {unfoldable && (
-                    <>
-                      <label className="sc-slider">
-                        <span className="sc-slider__head">
-                          <span>Face spacing</span>
-                          <b>{Math.round(currentNetSpacing * 100)}%</b>
-                        </span>
-                        <input
-                          type="range"
-                          min={0}
-                          max={1}
-                          step={0.01}
-                          value={currentNetSpacing}
-                          style={sliderTrackStyle(currentNetSpacing, 0, 1)}
-                          onChange={(e) =>
-                            handleNetSpacing(Number(e.target.value))
-                          }
-                          aria-label="Face spacing"
-                          aria-valuetext={`${Math.round(currentNetSpacing * 100)}%`}
-                        />
-                      </label>
-                      <p className="sc-note">
-                        Joined along fold creases — slide right to separate
-                        faces.
-                      </p>
-                    </>
-                  )}
+                  <label className="sc-slider">
+                    <span className="sc-slider__head">
+                      <span>Face spacing</span>
+                      <b>{Math.round(currentNetSpacing * 100)}%</b>
+                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.01}
+                      value={currentNetSpacing}
+                      style={sliderTrackStyle(currentNetSpacing, 0, 1)}
+                      onChange={(e) => handleNetSpacing(Number(e.target.value))}
+                      aria-label="Face spacing"
+                      aria-valuetext={`${Math.round(currentNetSpacing * 100)}%`}
+                    />
+                  </label>
+                  <p className="sc-note">
+                    Joined along fold creases — slide right to separate faces.
+                  </p>
                 </>
-              ) : (
-                <div className="net-empty">
-                  <b>Torus knot net</b>
-                  <span>
-                    Non-developable — no exact flat net for a knotted tube.
-                  </span>
-                </div>
               )}
+            </>
+          ) : (
+            <div className="net-empty">
+              <b>Torus knot net</b>
+              <span>
+                Non-developable — no exact flat net for a knotted tube.
+              </span>
             </div>
           )}
-        </>
+        </div>
       )}
     </DrawerPanel>
   );
