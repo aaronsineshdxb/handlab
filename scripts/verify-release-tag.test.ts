@@ -32,28 +32,96 @@ describe("verifyReleaseTag", () => {
     expect(result.message).toContain("0.8.0");
   });
 
-  it("fails on short-form tag drift such as v0.8 vs 0.8.0", () => {
+  it("accepts strictly numeric two-part tags normalized to X.Y.0", () => {
     const result = verifyReleaseTag({
       eventName: "push",
-      refName: "v0.8",
+      refName: "v0.9",
       refType: "tag",
-      packageVersion: "0.8.0",
+      packageVersion: "0.9.0",
+    });
+
+    expect(result.ok).toBe(true);
+    expect(result.message).toContain("v0.9");
+    expect(result.message).toContain("0.9.0");
+  });
+
+  it("rejects two-part tags when package.json has a non-zero patch version", () => {
+    const result = verifyReleaseTag({
+      eventName: "push",
+      refName: "v0.9",
+      refType: "tag",
+      packageVersion: "0.9.1",
     });
 
     expect(result.ok).toBe(false);
-    expect(result.message).toContain("0.8");
-    expect(result.message).toContain("0.8.0");
+    expect(result.message).toContain("v0.9");
+    expect(result.message).toContain("0.9.0");
+    expect(result.message).toContain("0.9.1");
+  });
+
+  it("rejects two-part tags when minor version differs from package.json", () => {
+    const result = verifyReleaseTag({
+      eventName: "push",
+      refName: "v0.10",
+      refType: "tag",
+      packageVersion: "0.9.0",
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain("v0.10");
+    expect(result.message).toContain("0.10.0");
+    expect(result.message).toContain("0.9.0");
+  });
+
+  it("accepts exact three-part patch tags", () => {
+    const result = verifyReleaseTag({
+      eventName: "push",
+      refName: "v0.9.1",
+      refType: "tag",
+      packageVersion: "0.9.1",
+    });
+
+    expect(result.ok).toBe(true);
+    expect(result.message).toContain("v0.9.1");
+    expect(result.message).toContain("0.9.1");
   });
 
   it("supports matching prerelease semver tags", () => {
     const result = verifyReleaseTag({
       eventName: "push",
-      refName: "v0.9.0-rc.1",
+      refName: "v0.10.0-rc.1",
       refType: "tag",
-      packageVersion: "0.9.0-rc.1",
+      packageVersion: "0.10.0-rc.1",
     });
 
     expect(result.ok).toBe(true);
+  });
+
+  it("rejects invalid two-part prerelease tags and malformed tag formats", () => {
+    const twoPartPrerelease = verifyReleaseTag({
+      eventName: "push",
+      refName: "v0.9-rc.1",
+      refType: "tag",
+      packageVersion: "0.9.0-rc.1",
+    });
+    expect(twoPartPrerelease.ok).toBe(false);
+    expect(twoPartPrerelease.message).toContain("v0.9-rc.1");
+
+    const singlePart = verifyReleaseTag({
+      eventName: "push",
+      refName: "v1",
+      refType: "tag",
+      packageVersion: "1.0.0",
+    });
+    expect(singlePart.ok).toBe(false);
+
+    const trailingDot = verifyReleaseTag({
+      eventName: "push",
+      refName: "v0.9.",
+      refType: "tag",
+      packageVersion: "0.9.0",
+    });
+    expect(trailingDot.ok).toBe(false);
   });
 
   it("fails when tag does not start with v", () => {

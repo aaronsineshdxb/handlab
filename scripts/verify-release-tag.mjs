@@ -69,7 +69,24 @@ export function verifyReleaseTag(options) {
     };
   }
 
-  const tagVersion = candidateTag.slice(1);
+  const twoPartMatch = /^v(\d+)\.(\d+)$/.exec(candidateTag);
+  const threePartSemverPattern =
+    /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+
+  if (!twoPartMatch && !threePartSemverPattern.test(candidateTag)) {
+    return {
+      ok: false,
+      message: [
+        `Tag: ${candidateTag}`,
+        `package.json version: ${packageVersion}`,
+        `Error: Release tag "${candidateTag}" has an invalid format. Use vX.Y (for X.Y.0) or vX.Y.Z (with optional prerelease).`,
+      ].join("\n"),
+    };
+  }
+
+  const tagVersion = twoPartMatch
+    ? `${twoPartMatch[1]}.${twoPartMatch[2]}.0`
+    : candidateTag.slice(1);
 
   if (tagVersion !== packageVersion) {
     return {
@@ -82,9 +99,11 @@ export function verifyReleaseTag(options) {
     };
   }
 
+  const normalizedSuffix = twoPartMatch ? ` (normalized to ${tagVersion})` : "";
+
   return {
     ok: true,
-    message: `Verified release tag ${candidateTag} matches package.json version ${packageVersion}.`,
+    message: `Verified release tag ${candidateTag}${normalizedSuffix} matches package.json version ${packageVersion}.`,
   };
 }
 
