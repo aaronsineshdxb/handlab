@@ -66,7 +66,12 @@ export type VrShapeName =
   | "knot"
   | "tetra"
   | "octa"
-  | "capsule";
+  | "capsule"
+  | "prism"
+  | "pyramid"
+  | "dome"
+  | "hexPrism"
+  | "triPrism";
 
 export const VR_SHAPES: VrShapeName[] = [
   "cube",
@@ -79,25 +84,15 @@ export const VR_SHAPES: VrShapeName[] = [
   "tetra",
   "octa",
   "capsule",
+  "prism",
+  "pyramid",
+  "dome",
+  "hexPrism",
+  "triPrism",
 ];
 
-/** Desktop solids the headset has no geometry for, and the nearest one it
- *  does. Both labs share one scene format, and rejecting the whole file — as
- *  this used to — lost a student's scene over a rectangular prism. */
-const VR_SHAPE_FALLBACK: Record<string, VrShapeName> = {
-  prism: "cube",
-  pyramid: "cone",
-  dome: "sphere",
-  hexPrism: "cylinder",
-  triPrism: "cylinder",
-};
-
 const vrShapeFor = (s: unknown): VrShapeName | null =>
-  VR_SHAPES.includes(s as VrShapeName)
-    ? (s as VrShapeName)
-    : Object.hasOwn(VR_SHAPE_FALLBACK, s as string)
-      ? VR_SHAPE_FALLBACK[s as string]
-      : null;
+  VR_SHAPES.includes(s as VrShapeName) ? (s as VrShapeName) : null;
 
 /** Frames a hand may go unposed before its pinch is released: one dropped
  *  pose (tracking jitter) must not drop a held object. */
@@ -787,6 +782,32 @@ export class VRHandLabEngine implements SceneControlApi {
       case "capsule":
         g = new THREE.CapsuleGeometry(0.28, 0.5, 6, 14);
         break;
+      case "prism":
+        g = new THREE.BoxGeometry(0.55, 0.6, 0.5);
+        break;
+      case "pyramid": {
+        const pg = new THREE.ConeGeometry(0.42, 0.7, 4);
+        pg.rotateY(Math.PI / 4);
+        g = pg;
+        break;
+      }
+      case "dome":
+        g = new THREE.SphereGeometry(
+          0.4,
+          24,
+          12,
+          0,
+          Math.PI * 2,
+          0,
+          Math.PI / 2,
+        );
+        break;
+      case "hexPrism":
+        g = new THREE.CylinderGeometry(0.36, 0.36, 0.6, 6);
+        break;
+      case "triPrism":
+        g = new THREE.CylinderGeometry(0.4, 0.4, 0.6, 3);
+        break;
     }
     this.geoCache[s] = g;
     return g;
@@ -894,8 +915,10 @@ export class VRHandLabEngine implements SceneControlApi {
       if (prev) this.addChainSegment(prev, pt);
     }
     this.addChainHandle(pt);
+    this.sceneVersion = (this.sceneVersion ?? 0) + 1;
     this.renderer.shadowMap.needsUpdate = true;
     this.requestRender?.();
+    if (this.opts) this.emit();
     this.toast(`line point ${this.activeChain.length} — Finish to end`);
   }
 
@@ -1193,6 +1216,7 @@ export class VRHandLabEngine implements SceneControlApi {
     const removed = this.chains.length;
     this.pushHistory();
     this.clearLinesSilent();
+    this.sceneVersion += 1;
     this.renderer.shadowMap.needsUpdate = true;
     this.requestRender?.();
     this.toastWithUndo(
@@ -1211,7 +1235,8 @@ export class VRHandLabEngine implements SceneControlApi {
     };
   }
 
-  importScene(data: VrSceneData): boolean {
+  importScene(data: VrSceneData, opts?: { silent?: boolean }): boolean {
+    const silent = opts?.silent ?? false;
     if (
       !isValidSceneData(data, {
         isValidShape: (s) => Boolean(vrShapeFor(s)),
@@ -1219,17 +1244,15 @@ export class VRHandLabEngine implements SceneControlApi {
         validateScale: false,
       })
     ) {
-      this.toast("scene data invalid — nothing loaded");
+      if (!silent) this.toast("scene data invalid — nothing loaded");
       return false;
     }
-    this.pushHistory(undefined, true);
+    if (!silent) this.pushHistory(undefined, true);
     this.clearObjectsSilent();
     this.clearLinesSilent();
-    let substituted = 0;
     const pos = new THREE.Vector3();
     for (const o of data.objects) {
       const shape = vrShapeFor(o.s)!;
-      if (shape !== o.s) substituted++;
       pos.set(o.p[0], o.p[1], o.p[2]);
       this.placeAt(pos, shape, o.c, o.r, o.k, true);
     }
@@ -1242,19 +1265,20 @@ export class VRHandLabEngine implements SceneControlApi {
     this.rebuildChains();
     this.sceneVersion += 1;
     this.setCount();
-    this.toastWithUndo(
-      `Scene loaded — ${data.objects.length} objects` +
-        (substituted ? ` (${substituted} as the nearest headset solid)` : ""),
-    );
+    if (!silent) {
+      this.toastWithUndo(`Scene loaded — ${data.objects.length} objects`);
+    }
     this.emit();
     return true;
   }
 
-  importSceneJson(text: string): boolean {
+  importSceneJson(text: string, opts?: { silent?: boolean }): boolean {
     return importSceneJsonText<VrSceneData>(
       text,
-      (data) => this.importScene(data),
-      (msg) => this.toast(msg),
+      (data) => this.importScene(data, opts),
+      (msg) => {
+        if (!opts?.silent) this.toast(msg);
+      },
     );
   }
 
