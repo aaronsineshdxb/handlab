@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearToast, showToast } from "./toast";
+import { clearToast, showToast, showToastWithUndo } from "./toast";
 
 describe("toast helper", () => {
   beforeEach(() => vi.useFakeTimers());
@@ -443,5 +443,42 @@ describe("toast helper", () => {
     vi.advanceTimersByTime(3000);
     expect(el.style.opacity).toBe("0");
     expect(announce).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a persistent Undo action toast via showToastWithUndo, forwards announce, and ignores null elements", () => {
+    const el = document.createElement("div");
+    document.body.append(el);
+    try {
+      const onUndo = vi.fn();
+      const announce = vi.fn();
+
+      showToastWithUndo(el, "Lines cleared · 1 chain removed", onUndo, {
+        announce,
+      });
+      expect(el.classList.contains("toast--action")).toBe(true);
+      expect(el.getAttribute("role")).toBe("region");
+      expect(el.getAttribute("aria-label")).toBe("Notification");
+      expect(announce).toHaveBeenCalledTimes(1);
+      expect(announce).toHaveBeenCalledWith(
+        "Lines cleared · 1 chain removed",
+        "polite",
+      );
+      const btn = el.querySelector(
+        "button.toast__action",
+      ) as HTMLButtonElement | null;
+      expect(btn?.textContent).toBe("Undo");
+
+      vi.advanceTimersByTime(15_000);
+      expect(el.style.opacity).toBe("1");
+
+      btn?.click();
+      expect(onUndo).toHaveBeenCalledTimes(1);
+      expect(el.style.opacity).toBe("0");
+
+      expect(() => showToastWithUndo(null, "No-op", onUndo)).not.toThrow();
+    } finally {
+      clearToast(el);
+      el.remove();
+    }
   });
 });

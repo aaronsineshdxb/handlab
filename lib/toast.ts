@@ -331,6 +331,16 @@ export function showToast(
   options?.announce?.(msg, "polite");
 }
 
+export function showToastWithUndo(
+  el: HTMLElement | null | undefined,
+  msg: string,
+  onUndo: () => void,
+  options?: ToastOptions,
+): void {
+  if (el)
+    showToast(el, msg, null, { label: "Undo", onAction: onUndo }, options);
+}
+
 export function clearToast(el: HTMLElement | null | undefined): void {
   if (!el) return;
   const state = states.get(el);
