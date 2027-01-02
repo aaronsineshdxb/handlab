@@ -136,8 +136,10 @@ describe("HandLabVR accessibility", () => {
     const gridBtn =
       markup.match(/<button[^>]*>Grid: (?:On|Off)<\/button>/)?.[0] ?? "";
     expect(gridBtn).toContain('aria-pressed="true"');
-    expect(elementById(markup, "toast")).toContain('role="status"');
-    expect(elementById(markup, "toast")).toContain('aria-live="polite"');
+    const toast = elementById(markup, "toast");
+    expect(toast).not.toContain('role="status"');
+    expect(toast).not.toContain("aria-live");
+    expect(toast).not.toContain("aria-atomic");
   });
 
   it("uses an aside for the VR palette, main-content target, and h3 under DISPLAY", () => {

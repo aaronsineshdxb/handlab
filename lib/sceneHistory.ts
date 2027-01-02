@@ -1,4 +1,4 @@
-import { showToast, showToastWithUndo } from "./toast";
+import { showToast, showToastWithUndo, type ToastOptions } from "./toast";
 
 /**
  * Bounded snapshot history stack for scene undo/redo.
@@ -146,13 +146,20 @@ export function stepHistory<T>(
   toastEl: HTMLElement | null | undefined,
   capture: () => T,
   apply: (snapshot: T) => void,
+  toastOptions?: ToastOptions,
 ): boolean {
   if (!history) return false;
   const target =
     direction === "undo" ? history.undo(capture()) : history.redo(capture());
   if (target === null) return false;
   apply(target);
-  showToast(toastEl, direction === "undo" ? "Undone" : "Redone", 1400);
+  showToast(
+    toastEl,
+    direction === "undo" ? "Undone" : "Redone",
+    1400,
+    undefined,
+    toastOptions,
+  );
   return true;
 }
 
@@ -170,10 +177,11 @@ export function clearWithUndo(
   onClear: () => void,
   onUndo: () => void,
   afterToast?: () => void,
+  toastOptions?: ToastOptions,
 ): boolean {
   const [empty, prefix, singular, plural] = CLEAR_COPY[kind];
   if (count === 0) {
-    showToast(toastEl, empty, 1400);
+    showToast(toastEl, empty, 1400, undefined, toastOptions);
     return false;
   }
   onClear();
@@ -181,6 +189,7 @@ export function clearWithUndo(
     toastEl,
     `${prefix} · ${count} ${count === 1 ? singular : plural} removed`,
     onUndo,
+    toastOptions,
   );
   afterToast?.();
   return true;

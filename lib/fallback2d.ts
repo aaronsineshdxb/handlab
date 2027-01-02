@@ -547,6 +547,7 @@ export class HandLabFallbackEngine {
       },
       () => this.undo(),
       () => this.emitMath(),
+      { announce: this.opts?.onAnnounce },
     );
   }
   private step(dir: "undo" | "redo"): void {
@@ -556,6 +557,7 @@ export class HandLabFallbackEngine {
       this.opts?.toast,
       () => this.captureSnapshot(),
       (snap) => this.applySceneSnapshot(snap),
+      { announce: this.opts?.onAnnounce },
     );
   }
   undo(): void {
@@ -576,6 +578,8 @@ export class HandLabFallbackEngine {
         this.setCount();
       },
       () => this.undo(),
+      undefined,
+      { announce: this.opts?.onAnnounce },
     );
   }
   recenter(): void {
@@ -764,11 +768,15 @@ export class HandLabFallbackEngine {
   }
 
   private toast(s: string): void {
-    showToast(this.opts.toast, s, 1400);
+    showToast(this.opts?.toast, s, 1400, undefined, {
+      announce: this.opts?.onAnnounce,
+    });
   }
 
   private toastWithUndo(s: string): void {
-    showToastWithUndo(this.opts?.toast, s, () => this.undo());
+    showToastWithUndo(this.opts?.toast, s, () => this.undo(), {
+      announce: this.opts?.onAnnounce,
+    });
   }
 
   private setText(id: keyof HudNodes, txt: string): void {

@@ -145,6 +145,7 @@ export interface VrEngineOpts {
   toast: HTMLElement;
   onCount?: (n: number) => void;
   emit: (s: VrUiState) => void;
+  onAnnounce?: (message: string, politeness?: "polite" | "assertive") => void;
   onFatal?: (msg: string) => void;
   shortcutsEnabled?: boolean;
 }
@@ -1223,6 +1224,7 @@ export class VRHandLabEngine implements SceneControlApi {
       this.opts?.toast,
       () => this.captureSnapshot(),
       (snap) => this.applySceneSnapshot(snap),
+      { announce: this.opts?.onAnnounce },
     );
   }
 
@@ -1268,6 +1270,7 @@ export class VRHandLabEngine implements SceneControlApi {
       },
       () => this.undo(),
       () => this.emit(),
+      { announce: this.opts?.onAnnounce },
     );
   }
   clearLines(): void {
@@ -1284,6 +1287,7 @@ export class VRHandLabEngine implements SceneControlApi {
       },
       () => this.undo(),
       () => this.emit(),
+      { announce: this.opts?.onAnnounce },
     );
   }
 
@@ -1667,11 +1671,15 @@ export class VRHandLabEngine implements SceneControlApi {
   }
 
   private toast(s: string): void {
-    showToast(this.opts.toast, s, 1400);
+    showToast(this.opts?.toast, s, 1400, undefined, {
+      announce: this.opts?.onAnnounce,
+    });
   }
 
   private toastWithUndo(s: string): void {
-    showToastWithUndo(this.opts?.toast, s, () => this.undo());
+    showToastWithUndo(this.opts?.toast, s, () => this.undo(), {
+      announce: this.opts?.onAnnounce,
+    });
   }
 
   private emit(hint?: string): void {

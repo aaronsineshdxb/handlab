@@ -129,13 +129,17 @@ export default function HandLabVR() {
   const toolsToggleRef = useRef<HTMLButtonElement>(null);
   const hintToggleRef = useRef<HTMLButtonElement>(null);
   const { announce } = useStatusAnnouncer();
+  const announceRef = useRef(announce);
+  announceRef.current = announce;
   const prevXrRef = useRef<string | null>(null);
   const prevModeRef = useRef<string | null>(null);
   const prevCountRef = useRef<number | null>(null);
   const prevHintRef = useRef<string>("");
 
   const showToast = (msg: string) => {
-    showToastEl(toastRef.current, msg, 2600);
+    showToastEl(toastRef.current, msg, 2600, undefined, {
+      announce: announceRef.current,
+    });
   };
 
   useEffect(() => {
@@ -236,6 +240,9 @@ export default function HandLabVR() {
         canvas: canvasRef.current,
         toast: toastEl,
         emit: setUi,
+        onAnnounce: (msg, politeness) => {
+          announceRef.current(msg, politeness);
+        },
         shortcutsEnabled: loadShortcutsEnabled(),
         // A fatal engine (lost WebGL context) is replaced by the fatal view:
         // stop its loop and listeners now rather than at unmount.
@@ -1010,13 +1017,7 @@ export default function HandLabVR() {
         </button>
       </div>
 
-      <div
-        id="toast"
-        ref={toastRef}
-        role="status"
-        aria-live="polite"
-        aria-atomic="true"
-      ></div>
+      <div id="toast" ref={toastRef}></div>
     </div>
   );
 }
