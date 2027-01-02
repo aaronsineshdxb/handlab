@@ -422,16 +422,29 @@ describe("ShowcaseLab SolidMath focus restoration", () => {
     const [basicBtn, studioBtn] = modeButtons;
     expect(container.querySelector("#solid-math-panel")).toBeNull();
 
-    // Switching to Studio opens SolidMath and reveals Studio sections.
+    // Switching to Studio opens SolidMath and reveals the Studio section tabs.
     await act(async () => {
       studioBtn.click();
       await Promise.resolve();
     });
     const panel = container.querySelector("#solid-math-panel");
     expect(panel).not.toBeNull();
+    expect(panel!.textContent).toContain("Math");
+    expect(panel!.textContent).toContain("Mesh");
+    expect(panel!.textContent).toContain("2D net");
+
+    const meshTabBtn = Array.from(
+      container.querySelectorAll<HTMLButtonElement>(
+        '#solid-math-panel [aria-label="Studio math section"] button',
+      ),
+    ).find((b) => normalizeText(b.textContent) === "Mesh");
+    expect(meshTabBtn).toBeDefined();
+    await act(async () => {
+      meshTabBtn!.click();
+      await Promise.resolve();
+    });
     expect(panel!.textContent).toContain("Mesh & material");
     expect(panel!.textContent).toContain("Cross-section slice");
-    expect(panel!.textContent).toContain("2D net");
 
     // Enable Wireframe and Y-axis cross-section slice.
     const findChip = (label: string) =>

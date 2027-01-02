@@ -367,6 +367,26 @@
 .sc-drawer.sc-drawer--compact {
   max-height: calc(100% - 64px);
 }
+.sc-drawer__scroll-fade {
+  position: sticky;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 36px;
+  margin: -36px -14px 0;
+  flex-shrink: 0;
+  pointer-events: none;
+  z-index: 2;
+  background: linear-gradient(to bottom, transparent, var(--color-paper-2) 85%);
+  opacity: 0;
+  transition: opacity var(--dur-short) var(--ease-out);
+}
+.solid-math .sc-drawer__scroll-fade {
+  margin: -44px -12px 0;
+}
+[data-scroll-more="true"] > .sc-drawer__scroll-fade {
+  opacity: 1;
+}
 @keyframes sc-drawer-enter {
   from {
     opacity: 0;
@@ -897,6 +917,14 @@
   text-transform: uppercase;
   color: var(--color-muted);
   margin: 6px 0 0;
+}
+.solid-math__tabs {
+  margin: 0 0 2px;
+}
+.solid-math__net {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 /* Spec-sheet metric cards: flat hairline-separated sections that match the
    drawer/teacher-card register — no nested bordered chips inside the HUD. */
@@ -1511,7 +1539,10 @@
   .sc-chip,
   .sc-shape,
   .sc-mode button,
-  .sc-drawer__head button {
+  .sc-drawer__head button,
+  .sc-drawer__scroll-fade,
+  .class-card__disclosure,
+  .class-card__collapse {
     transition: none;
   }
   .sc-fab:active,
@@ -1540,6 +1571,74 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+.class-card--collapsed {
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+}
+.class-card__disclosure {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-input);
+  background: var(--color-paper-2);
+  color: var(--color-ink);
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+  transition:
+    background-color var(--dur-micro) var(--ease-out),
+    border-color var(--dur-micro) var(--ease-out),
+    color var(--dur-micro) var(--ease-out);
+}
+.class-card__disclosure-hint {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--color-muted);
+}
+.class-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.class-card__collapse {
+  border: 0;
+  background: transparent;
+  color: var(--color-muted);
+  font-family: var(--font-body);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: var(--radius-chip);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-micro) var(--ease-out),
+    color var(--dur-micro) var(--ease-out);
+}
+.class-card__disclosure:focus-visible,
+.class-card__collapse:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--color-paper-2);
+}
+@media (hover: hover) and (pointer: fine) {
+  .class-card__disclosure:hover {
+    border-color: var(--color-control-active);
+    background: var(--color-paper-3);
+  }
+  .class-card__collapse:hover {
+    background: var(--color-paper-3);
+    color: var(--color-ink);
+  }
 }
 .class-card--joined {
   flex-direction: row;
@@ -1663,6 +1762,7 @@
   .sc-shape,
   .sc-chip,
   .class-card__input,
+  .class-card__disclosure,
   .solid-math__close {
     border-color: ButtonBorder;
   }

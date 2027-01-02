@@ -438,6 +438,7 @@ if (part === "all" || part === "lessons") {
       (await page.textContent("#sc-drawer-lessons .lesson-panel")) ?? "";
 
     await openLessons();
+    await page.click('#sc-drawer-lessons button:has-text("Join a class")');
     await page.fill('input[aria-label="Class code"]', hosted.code);
     await page.fill('input[aria-label="Your name"]', "Smoke");
     await page.click('#sc-drawer-lessons button:has-text("Join")');
@@ -502,7 +503,14 @@ if (part === "all" || part === "lessons") {
     await page.click('#sc-drawer-lessons button:has-text("Back")');
     await sleep(300);
     const onStep = /Step 2[\s\S]*Step two/.test(await panelText());
-    // Browse tab: Courses, then close + reopen.
+    await closeLessons();
+    await openLessons();
+    await joined();
+    await sleep(600); // let the mount re-join land: it used to restart the lesson
+    const stillStep2 = /Step 2[\s\S]*Step two/.test(await panelText());
+    // Browse tab: switch to All lessons, select Courses, then close + reopen.
+    await page.click('#sc-drawer-lessons button:has-text("All lessons")');
+    await sleep(200);
     const tabs = page.locator(
       '#sc-drawer-lessons [aria-label="Browse mode"] button',
     );
@@ -511,8 +519,7 @@ if (part === "all" || part === "lessons") {
     await closeLessons();
     await openLessons();
     await joined();
-    await sleep(600); // let the mount re-join land: it used to restart the lesson
-    const stillStep2 = /Step 2[\s\S]*Step two/.test(await panelText());
+    await sleep(400);
     const coursesKept =
       (await tabs.nth(1).getAttribute("aria-pressed")) === "true";
     check(
@@ -548,6 +555,7 @@ if (part === "all" || part === "lessons") {
       )})`,
     );
     await late.page.click(rail, { force: true });
+    await late.page.click('#sc-drawer-lessons button:has-text("Join a class")');
     await late.page.fill('input[aria-label="Class code"]', hosted.code);
     await late.page.fill('input[aria-label="Your name"]', "Zed");
     await late.page.click('#sc-drawer-lessons button:has-text("Join")');

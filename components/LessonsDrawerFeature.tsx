@@ -349,17 +349,22 @@ function LessonsDrawerFeature({
     [showToast],
   );
 
+  const showClassCard =
+    !lessonId || Boolean(classState) || Boolean(initialClassCode);
+
   if (!isOpen || !portalTarget) return null;
 
   return createPortal(
     <>
-      <ClassCard
-        classState={classState}
-        initialCode={initialClassCode}
-        autoFocusName={autoFocusJoinName}
-        onJoined={handleClassJoined}
-        onLeft={handleClassLeft}
-      />
+      {showClassCard && (
+        <ClassCard
+          classState={classState}
+          initialCode={initialClassCode}
+          autoFocusName={autoFocusJoinName}
+          onJoined={handleClassJoined}
+          onLeft={handleClassLeft}
+        />
+      )}
       <LessonPanel
         embedded
         lessons={rolledLessons}

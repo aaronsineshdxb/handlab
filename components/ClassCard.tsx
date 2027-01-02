@@ -42,10 +42,14 @@ export default function ClassCard({
   onLeft,
 }: ClassCardProps) {
   const errorId = useId();
+  const formId = useId();
   const normalizedInitialCode = (initialCode ?? "")
     .trim()
     .toUpperCase()
     .slice(0, CODE_LENGTH);
+  const [expanded, setExpanded] = useState(() =>
+    Boolean(normalizedInitialCode),
+  );
   const [name, setName] = useState(classState?.name ?? "");
   const [code, setCode] = useState(classState?.code ?? normalizedInitialCode);
   const [busy, setBusy] = useState(false);
@@ -53,6 +57,7 @@ export default function ClassCard({
   // Set by Leave: a re-join that is still in flight must not undo it.
   const leftRef = useRef(false);
   const cardRef = useRef<HTMLElement>(null);
+  const toggleBtnRef = useRef<HTMLButtonElement>(null);
   const leaveBtnRef = useRef<HTMLButtonElement>(null);
   const codeInputRef = useRef<HTMLInputElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
@@ -60,7 +65,14 @@ export default function ClassCard({
   const { announce } = useStatusAnnouncer();
 
   useEffect(() => {
+    if (normalizedInitialCode) {
+      setExpanded(true);
+    }
+  }, [normalizedInitialCode]);
+
+  useEffect(() => {
     if (autoFocusName && !classState) {
+      setExpanded(true);
       nameInputRef.current?.focus();
     }
   }, [autoFocusName, classState]);
@@ -112,6 +124,7 @@ export default function ClassCard({
           if (cardRef.current?.contains(document.activeElement)) {
             requestFocus(codeInputRef);
           }
+          setExpanded(true);
           clearJoinState();
           onLeft();
           setError("class ended — ask your teacher for a new code");
@@ -173,6 +186,7 @@ export default function ClassCard({
 
   const leave = (): void => {
     leftRef.current = true;
+    setExpanded(true);
     requestFocus(codeInputRef);
     clearJoinState();
     onLeft();
@@ -201,10 +215,61 @@ export default function ClassCard({
     );
   }
 
+  const isExpanded = expanded || Boolean(error);
+
+  if (!isExpanded) {
+    return (
+      <section
+        ref={cardRef}
+        className="class-card class-card--collapsed"
+        aria-label="Join a class"
+      >
+        <button
+          ref={toggleBtnRef}
+          type="button"
+          className="class-card__disclosure"
+          aria-expanded={false}
+          aria-controls={formId}
+          onClick={() => {
+            requestFocus(codeInputRef);
+            setExpanded(true);
+          }}
+        >
+          <span className="class-card__disclosure-label">Join a class</span>
+          <span className="class-card__disclosure-hint" aria-hidden="true">
+            Code +
+          </span>
+        </button>
+      </section>
+    );
+  }
+
   return (
     <section ref={cardRef} className="class-card" aria-label="Join a class">
-      <span className="class-card__label">Join your teacher&apos;s class</span>
-      <form className="class-card__form" onSubmit={handleSubmit} noValidate>
+      <div className="class-card__head">
+        <span className="class-card__label">
+          Join your teacher&apos;s class
+        </span>
+        <button
+          type="button"
+          className="class-card__collapse"
+          aria-expanded={true}
+          aria-controls={formId}
+          onClick={() => {
+            setError(null);
+            requestFocus(toggleBtnRef);
+            setExpanded(false);
+          }}
+        >
+          Hide
+        </button>
+      </div>
+      <form
+        id={formId}
+        className="class-card__form"
+        onSubmit={handleSubmit}
+        noValidate
+      >
         <div className="class-card__fields">
           <FormField
             label="Class code"
