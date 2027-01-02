@@ -149,6 +149,17 @@ describe("HandLabVR accessibility", () => {
     expect(markup).toContain('<h3 class="accent-title">Color scheme</h3>');
   });
 
+  it("renders header.hud-top and .vr-back-link before #main-content in DOM order", () => {
+    const headerIndex = markup.indexOf('<header class="hud-top">');
+    const backLinkIndex = markup.indexOf('class="vr-back-link"');
+    const mainIndex = markup.indexOf('<main id="main-content" tabindex="-1">');
+
+    expect(headerIndex).toBeGreaterThan(-1);
+    expect(backLinkIndex).toBeGreaterThan(headerIndex);
+    expect(mainIndex).toBeGreaterThan(headerIndex);
+    expect(backLinkIndex).toBeLessThan(mainIndex);
+  });
+
   it("renders symmetric workspace navigation links and ARIA tab semantics", () => {
     expect(markup).toContain('href="/"');
     expect(markup).toContain("Desktop lab");
@@ -159,17 +170,6 @@ describe("HandLabVR accessibility", () => {
     expect(markup).toContain('role="tab"');
     expect(markup).toContain('aria-selected="true"');
     expect(markup).toContain('role="tabpanel"');
-  });
-
-  it("renders header.hud-top and .vr-back-link before #main-content in DOM order", () => {
-    const headerIndex = markup.indexOf('<header class="hud-top">');
-    const backLinkIndex = markup.indexOf('class="vr-back-link"');
-    const mainIndex = markup.indexOf('<main id="main-content" tabindex="-1">');
-
-    expect(headerIndex).toBeGreaterThan(-1);
-    expect(backLinkIndex).toBeGreaterThan(headerIndex);
-    expect(mainIndex).toBeGreaterThan(headerIndex);
-    expect(backLinkIndex).toBeLessThan(mainIndex);
   });
 });
 
@@ -582,6 +582,12 @@ describe("HandLabVR lazy scene summaries and SceneController memoization", () =>
       toggleBtn!.click();
       await Promise.resolve();
     });
+
+    for (let i = 0; i < 60 && vrTestState.sceneControllerRenders === 0; i++) {
+      await act(async () => {
+        await new Promise<void>((resolve) => setTimeout(resolve, 10));
+      });
+    }
 
     expect(vrTestState.getSceneObjectsCalls).toBe(1);
     expect(vrTestState.sceneControllerRenders).toBe(1);

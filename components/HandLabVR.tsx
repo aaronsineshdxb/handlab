@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import {
   useCallback,
   useEffect,
@@ -28,7 +29,6 @@ import StatusBanner from "./bits/StatusBanner";
 import ThemeToggle from "./bits/ThemeToggle";
 import { AccentSection } from "./bits/AccentPicker";
 import Wordmark from "./bits/Wordmark";
-import SceneController from "./SceneController";
 import { useStatusAnnouncer } from "./LiveAnnouncer";
 import {
   ArrowLeftIcon,
@@ -39,6 +39,15 @@ import {
   ShapeGlyph,
   UploadIcon,
 } from "./icons";
+
+const SceneController = dynamic(() => import("./SceneController"), {
+  ssr: false,
+  loading: () => (
+    <p className="sc-note" role="status">
+      Loading scene controls…
+    </p>
+  ),
+});
 
 const EMPTY_SCENE_OBJECTS: SceneObjectSummary[] = [];
 

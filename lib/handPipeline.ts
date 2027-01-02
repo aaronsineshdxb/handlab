@@ -307,7 +307,11 @@ export class HandCameraPipeline {
         // retired the previous pipeline, so there is nothing to keep: release
         // this one too and hand input to the mouse (dispose() has already
         // done so if the engine is gone).
-        if (!this.disposed && req + 1 === this.camRequest) {
+        if (
+          !this.disposed &&
+          req + 1 === this.camRequest &&
+          this.stream === stream
+        ) {
           this.cameraLost();
           this.opts.toast("model load cancelled");
         }
@@ -376,6 +380,28 @@ export class HandCameraPipeline {
       this.opts.onCamStage?.("live");
       this.opts.emitCam("live");
     }
+  }
+
+  /**
+   * User-initiated camera shutoff: stop all MediaStream tracks, tear down the
+   * detector and Depth AI, and return cleanly to mouse mode without showing
+   * hardware-disconnect error copy.
+   */
+  stopWebcam(): void {
+    if (this.disposed) return;
+    if (!this._camLive && !this.camStarting && !this.stream) return;
+    this.camRequest++;
+    this.camStarting = false;
+    this.releaseResources();
+    this._camLive = false;
+    this.opts.onHandLost();
+    this.opts.onCamLost?.();
+    this.opts.setHudText("t-model", "Camera off");
+    this.opts.onCamStage?.("idle");
+    this.opts.setHudText("t-fps", "—" + this.opts.fpsSuffix);
+    this.opts.setHudText("t-detect", "— ms");
+    this.opts.emitCam("idle");
+    this.opts.toast("Camera off — mouse mode");
   }
 
   private releaseResources(): void {
