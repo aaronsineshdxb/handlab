@@ -199,4 +199,111 @@ describe("NetSvg", () => {
     expect(tetra.match(/<polygon/g)?.length).toBe(4);
     expect(tetra.match(/<line/g)?.length).toBe(3);
   });
+
+  it("renders consistent accessibility bindings, fold-line counts, and footers across all nine SVG shapes", () => {
+    const cases = [
+      {
+        shape: "cube" as const,
+        dims: { a: 4 },
+        title: "Cube net",
+        foldLines: 5,
+        totalLines: 5,
+        footer: "a = 4.00 cm",
+      },
+      {
+        shape: "cylinder" as const,
+        dims: { r: 2, h: 5 },
+        title: "Cylinder net",
+        foldLines: 2,
+        totalLines: 3, // 2 dashed fold lines + 1 radius guide
+        footer: null,
+      },
+      {
+        shape: "cone" as const,
+        dims: { r: 2, h: 5 },
+        title: "Cone net",
+        foldLines: 1,
+        totalLines: 1,
+        footer: "r = 2.00 cm · ℓ = 5.39 cm · 134°",
+      },
+      {
+        shape: "pyramid" as const,
+        dims: { a: 4, h: 3 },
+        title: "Pyramid net",
+        foldLines: 4,
+        totalLines: 4,
+        footer: "a = 4.00 cm · ℓ = 3.61 cm",
+      },
+      {
+        shape: "prism" as const,
+        dims: { w: 5, h: 3, d: 2 },
+        title: "Rectangular prism net",
+        foldLines: 5,
+        totalLines: 5,
+        footer: "w = 5.00 · h = 3.00 · d = 2.00 cm",
+      },
+      {
+        shape: "tetra" as const,
+        dims: { a: 4 },
+        title: "Tetrahedron net",
+        foldLines: 3,
+        totalLines: 3,
+        footer: "a = 4.00 cm",
+      },
+      {
+        shape: "octa" as const,
+        dims: { a: 4 },
+        title: "Octahedron net",
+        foldLines: 7,
+        totalLines: 7,
+        footer: "a = 4.00 cm",
+      },
+      {
+        shape: "triPrism" as const,
+        dims: { a: 3, h: 6 },
+        title: "Triangular prism net",
+        foldLines: 4,
+        totalLines: 4,
+        footer: "a = 3.00 cm · h = 6.00 cm",
+      },
+      {
+        shape: "hexPrism" as const,
+        dims: { a: 2, h: 5 },
+        title: "Hexagonal prism net",
+        foldLines: 7,
+        totalLines: 7,
+        footer: "a = 2.00 cm · h = 5.00 cm",
+      },
+    ];
+
+    for (const c of cases) {
+      const markup = renderToStaticMarkup(
+        <NetSvg shape={c.shape} dims={c.dims} spacing={0.5} />,
+      );
+
+      const labelledBy = markup.match(/aria-labelledby="([^"]+)"/)?.[1];
+      const describedBy = markup.match(/aria-describedby="([^"]+)"/)?.[1];
+      expect(labelledBy, `${c.shape} aria-labelledby`).toBeTruthy();
+      expect(describedBy, `${c.shape} aria-describedby`).toBeTruthy();
+      expect(markup).toContain(`<title id="${labelledBy}">${c.title}</title>`);
+      expect(markup).toContain(`<desc id="${describedBy}">`);
+
+      const lines = markup.match(/<line[^>]+>/g) ?? [];
+      expect(lines.length, `${c.shape} total <line> count`).toBe(c.totalLines);
+      const foldLines = lines.filter((tag) =>
+        tag.includes('stroke-dasharray="3 2.5"'),
+      );
+      expect(foldLines.length, `${c.shape} fold-line count`).toBe(c.foldLines);
+
+      const mutedFooter = markup.match(
+        /<text[^>]*fill="var\(--color-muted\)"[^>]*>([^<]+)<\/text>/,
+      );
+      if (c.footer === null) {
+        expect(mutedFooter, `${c.shape} should omit muted footer`).toBeNull();
+        expect(markup).toContain("2πr = 12.57 cm");
+      } else {
+        expect(mutedFooter?.[1], `${c.shape} muted footer`).toBe(c.footer);
+      }
+    }
+  });
 });
