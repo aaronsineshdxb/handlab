@@ -242,7 +242,9 @@ describe("DepthAnythingV2Provider worker backend", () => {
     void p.start(video);
     await flush();
     const w = FakeWorker.last!;
-    w.onmessage?.({ data: { type: "ready", device: "webgpu", dtype: "fp16" } });
+    w.onmessage?.({
+      data: { type: "ready", device: "webgpu", dtype: "q4f16" },
+    });
     await flush();
 
     expect(createCanvasCalls).toBe(0);
@@ -373,7 +375,9 @@ describe("DepthAnythingV2Provider worker backend", () => {
     void p.start(video);
     await flush();
     const w = FakeWorker.last!;
-    w.onmessage?.({ data: { type: "ready", device: "webgpu", dtype: "fp16" } });
+    w.onmessage?.({
+      data: { type: "ready", device: "webgpu", dtype: "q4f16" },
+    });
     await flush();
 
     expect(resolveBitmap).not.toBeNull();
@@ -691,10 +695,12 @@ describe("DepthAnythingV2Provider webgpu init and gzip fallback", () => {
     expect(w.posted[0]).toEqual({
       type: "init",
       webgpu: true,
-      dtype: "fp16",
+      dtype: "q4f16",
     });
 
-    w.onmessage?.({ data: { type: "ready", device: "webgpu", dtype: "fp16" } });
+    w.onmessage?.({
+      data: { type: "ready", device: "webgpu", dtype: "q4f16" },
+    });
     await flush();
     expect(p.status).toBe("live");
     expect(requestAdapter).toHaveBeenCalledTimes(1);
@@ -743,5 +749,122 @@ describe("DepthAnythingV2Provider webgpu init and gzip fallback", () => {
     expect(env.backends.onnx.wasm.wasmPaths).toEqual(ORT_WASM_PATHS);
     expect(env.localModelPath).toBe(DEPTH_LOCAL_MODEL_PATH);
     p2.stop();
+  });
+});
+
+describe("DepthAnythingV2Provider constrained device gating and stale-map invalidation", () => {
+  const constrainedCases: Array<[string, Record<string, unknown>]> = [
+    [
+      "iPadOS",
+      {
+        platform: "MacIntel",
+        maxTouchPoints: 5,
+        userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15)",
+      },
+    ],
+    ["Save-Data", { hardwareConcurrency: 8, connection: { saveData: true } }],
+    [
+      "2g network",
+      { hardwareConcurrency: 8, connection: { effectiveType: "2g" } },
+    ],
+    [
+      "slow-2g network",
+      { hardwareConcurrency: 8, connection: { effectiveType: "slow-2g" } },
+    ],
+    ["<= 2 CPU cores", { hardwareConcurrency: 2 }],
+    ["<= 2 GB RAM", { hardwareConcurrency: 8, deviceMemory: 2 }],
+  ];
+
+  it.each(constrainedCases)(
+    "skips worker spawn and model fetch silently on constrained device (%s)",
+    async (_label, navOverrides) => {
+      const requestAdapter = vi.fn().mockResolvedValue({ name: "mock-gpu" });
+      const fetchSpy = vi.fn();
+      vi.stubGlobal("fetch", fetchSpy);
+      stubNavigator({ ...navOverrides, gpu: { requestAdapter } });
+      (globalThis as { Worker?: unknown }).Worker = FakeWorker;
+
+      const p = new DepthAnythingV2Provider();
+      const statuses: DepthStatus[] = [];
+      p.setStatusListener((s) => statuses.push(s));
+
+      await p.start({ readyState: 4 } as unknown as HTMLVideoElement);
+
+      expect(FakeWorker.last).toBeNull();
+      expect(requestAdapter).not.toHaveBeenCalled();
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(p.status).toBe("off");
+      expect(statuses).toEqual([]);
+      expect(p.sample(0.5, 0.5)).toBeNull();
+    },
+  );
+
+  it("rejects stale depth maps before auto-anchoring on resume and clears map on resetAnchor(true)", async () => {
+    vi.useFakeTimers();
+    (globalThis as { Worker?: unknown }).Worker = FakeWorker;
+    globals.createImageBitmap = vi.fn(async () => ({ close: vi.fn() }));
+    stubNavigator({ hardwareConcurrency: 8 });
+
+    const p = new DepthAnythingV2Provider();
+    const video = {
+      readyState: 4,
+      videoWidth: 320,
+      videoHeight: 240,
+    } as unknown as HTMLVideoElement;
+
+    void p.start(video);
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    const w = FakeWorker.last!;
+    w.onmessage?.({ data: { type: "ready", device: "wasm", dtype: "q8" } });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Deliver an initial map with a high tip value (background/old hand pose).
+    const staleData = new Float32Array([1, 1, 10, 10]);
+    w.onmessage?.({
+      data: {
+        type: "map",
+        data: staleData,
+        w: 2,
+        h: 2,
+        median: 1,
+        std: 4.5,
+      },
+    });
+    expect(p.sample(0.5, 0.5)?.dzMeters).toBe(0);
+
+    // Pause and let the map expire past freshness bounds (> 4s), then resetAnchor().
+    p.setPaused(true);
+    p.resetAnchor();
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    // Must yield null (palm baseline) instead of auto-anchoring on the stale map.
+    expect(p.sample(0.5, 0.5)).toBeNull();
+
+    // A fresh post-resume map anchors cleanly at dzMeters === 0.
+    const freshData = new Float32Array([2, 2, 4, 4]);
+    w.onmessage?.({
+      data: {
+        type: "map",
+        data: freshData,
+        w: 2,
+        h: 2,
+        median: 2,
+        std: 1,
+      },
+    });
+    const anchored = p.sample(0.5, 0.5);
+    expect(anchored).not.toBeNull();
+    expect(anchored?.dzMeters).toBe(0);
+    expect(anchored?.confidence).toBe(1);
+
+    // resetAnchor(true) clears even a <1s old map so an empty-background map
+    // captured during a hand-loss grace window cannot anchor on resume.
+    p.resetAnchor(true);
+    expect(p.sample(0.5, 0.5)).toBeNull();
+
+    p.stop();
   });
 });

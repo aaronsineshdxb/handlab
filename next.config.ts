@@ -95,12 +95,6 @@ const nextConfig: NextConfig = {
   // otherwise infer the workspace root as ~ and run output file tracing from
   // there. Pin the root to this file's directory instead.
   outputFileTracingRoot: __dirname,
-  // motion/react is only imported inside the lazy lab/VR chunks, but without
-  // this the bundler keeps the whole barrel available per importer. Measured
-  // win is small (~KBs); the flag is free and cannot change behaviour.
-  experimental: {
-    optimizePackageImports: ["motion"],
-  },
   async headers() {
     return [
       // Order matters: these specific rules must precede the /(.*) catch-all.
@@ -145,7 +139,7 @@ const nextConfig: NextConfig = {
       // The vendored MediaPipe runtime (22MB: 11MB simd + 10MB nosimd;
       // module_internal duplicate removed — FilesetResolver uses the
       // non-module build by default), hand model (7.8MB), ORT
-      // runtime (26.8MB) and Depth Anything V2 weights (50MB fp16 / 27MB q8)
+      // runtime (26.8MB) and Depth Anything V2 weights (19MB q4f16 / 27MB q8)
       // are content-stable and never change in place, so they are safe to
       // cache immutably. Without this, every cold session pays a
       // revalidation round trip for tens of MB before the webcam can

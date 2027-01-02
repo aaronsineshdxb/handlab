@@ -745,3 +745,77 @@ export async function closeSession(
     return { ok: true };
   });
 }
+
+export type VerifyHostResult =
+  { ok: true; code: string } | { ok: false; status: number; error: string };
+
+/**
+ * Verify class code and host token before buffering a large request body.
+ * Returns 401 when the token is missing, 400 for malformed codes, uniform 404
+ * for unknown codes or wrong tokens, and 410 for closed sessions.
+ */
+export async function verifySessionHost(
+  code: unknown,
+  token: unknown,
+): Promise<VerifyHostResult> {
+  if (typeof token !== "string" || token.length === 0) {
+    return { ok: false, status: 401, error: "host token required" };
+  }
+  if (!isValidCode(code)) {
+    return { ok: false, status: 400, error: "invalid code or token" };
+  }
+  const session = await loadSession(code);
+  if (!session || !tokenMatches(session.token, token)) {
+    return { ok: false, status: 404, error: "class not found" };
+  }
+  if (session.closed) {
+    return { ok: false, status: 410, error: "this class has ended" };
+  }
+  return { ok: true, code };
+}
+
+export type UpdateLessonResult =
+  | { ok: true; lesson: ClassLessonMeta | null }
+  | { ok: false; status: number; error: string };
+
+/**
+ * Reassign the active lesson on an open class without interrupting the roster.
+ * Writes `<code>.lesson.json` atomically before updating `<code>.json`, and
+ * leaves every student's per-lesson `progress` map untouched so prior lesson
+ * scores remain exportable.
+ */
+export async function updateSessionLesson(
+  code: unknown,
+  token: unknown,
+  lesson: Lesson | null,
+): Promise<UpdateLessonResult> {
+  if (!isValidCode(code) || typeof token !== "string" || token.length === 0) {
+    return { ok: false, status: 400, error: "invalid code or token" };
+  }
+  return withClassLock(code, async () => {
+    const session = await loadSession(code);
+    if (!session || !tokenMatches(session.token, token)) {
+      return { ok: false, status: 404, error: "class not found" };
+    }
+    if (session.closed) {
+      return { ok: false, status: 410, error: "this class has ended" };
+    }
+    if (lesson !== null && !(await saveLesson(code, lesson))) {
+      return { ok: false, status: 500, error: "classroom storage unavailable" };
+    }
+    const nextMeta: ClassLessonMeta | null = lesson
+      ? { id: lesson.id, title: lesson.title }
+      : null;
+    session.lessonMeta = nextMeta;
+    if ("lesson" in session) {
+      delete session.lesson;
+    }
+    if (!(await saveSession(session))) {
+      return { ok: false, status: 500, error: "classroom storage unavailable" };
+    }
+    if (lesson === null) {
+      await unlinkIfExists(lessonPath(code));
+    }
+    return { ok: true, lesson: nextMeta };
+  });
+}

@@ -8,15 +8,17 @@ on:
 permissions:
   contents: read
 
-# Cancel superseded runs on the same ref so a force-push doesn't queue
-# several full builds behind each other.
+# Cancel superseded pull request runs immediately so force-pushes don't queue
+# full builds, while letting main pushes finish to preserve commit statuses and
+# post-job cache writes.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   ci:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,6 +34,8 @@ jobs:
       - run: npm run audit
 
       - run: npm run lint
+
+      - run: npm run format:check
 
       - name: Cache Next.js build cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -82,6 +86,7 @@ jobs:
 
   rust-wasm:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -93,6 +98,7 @@ jobs:
         with:
           toolchain: 1.99.1
           targets: wasm32-unknown-unknown
+          components: rustfmt, clippy
 
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -104,6 +110,14 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-
 
+      - name: Check Rust formatting
+        working-directory: rust/sw3d
+        run: cargo fmt --check
+
+      - name: Run Clippy lints
+        working-directory: rust/sw3d
+        run: cargo clippy --locked --all-targets -- -D warnings
+
       - name: Run Rust unit tests
         working-directory: rust/sw3d
         run: cargo test --locked
@@ -112,8 +126,8 @@ jobs:
         working-directory: rust/sw3d
         run: cargo build --locked --target wasm32-unknown-unknown --release
 
-      # Compare raw cargo release output without wasm-opt so parity matches
-      # scripts/build-wasm.sh when binaryen is not installed.
+      # Compare raw cargo release output so parity matches the default
+      # scripts/build-wasm.sh output.
       - name: Verify committed WASM binary parity
         run: |
           BUILT="rust/sw3d/target/wasm32-unknown-unknown/release/handlab_sw3d.wasm"
@@ -126,7 +140,7 @@ jobs:
             else
               echo "Committed SHA-256: missing"
             fi
-            echo "Run 'npm run build:wasm' locally (without wasm-opt) and commit the updated $COMMITTED."
+            echo "Run 'npm run build:wasm' locally and commit the updated $COMMITTED."
             exit 1
           fi
 
@@ -145,9 +159,43 @@ jobs:
 
       - run: npm ci
 
+      - name: Cache Next.js build cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .next/cache
+          key: ${{ runner.os }}-nextjs-${{ hashFiles('package-lock.json') }}-${{ hashFiles('app/**', 'components/**', 'lib/**', 'workers/**', 'next.config.ts', 'tokens.css', 'public/wasm/handlab_sw3d.wasm') }}
+          restore-keys: |
+            ${{ runner.os }}-nextjs-${{ hashFiles('package-lock.json') }}-
+
+      # Keyed strictly on scripts/compress-assets.mjs and its source inputs
+      # with no restore-keys so stale compressed assets are never reused.
+      - name: Cache precompressed static assets
+        id: gz-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            public/wasm/gz
+            public/models/gz
+            public/ort/gz
+          key: ${{ runner.os }}-gz-assets-${{ hashFiles('scripts/compress-assets.mjs', 'public/wasm/vision_wasm_internal.js', 'public/wasm/vision_wasm_internal.wasm', 'public/wasm/vision_wasm_nosimd_internal.js', 'public/wasm/vision_wasm_nosimd_internal.wasm', 'public/models/hand_landmarker.task', 'public/wasm/handlab_sw3d.wasm', 'public/ort/ort-wasm-simd-threaded.asyncify.wasm', 'public/models/onnx-community/depth-anything-v2-small/**') }}
+
+      # Restored archive timestamps are older than freshly checked-out sources,
+      # so refresh mtimes on an exact cache hit to satisfy compress-assets.mjs.
+      - name: Refresh restored compressed asset timestamps
+        if: steps.gz-cache.outputs.cache-hit == 'true'
+        run: |
+          for dir in public/wasm/gz public/models/gz public/ort/gz; do
+            if [ -d "$dir" ]; then
+              find "$dir" -type f -exec touch {} +
+            fi
+          done
+
+      # CI_SKIP_NEXT_CHECKS: "1" in e2e depends on `npm run lint` and
+      # `npm run typecheck` staying active in the parallel `ci` job.
       - run: npm run build
         env:
           NODE_ENV: production
+          CI_SKIP_NEXT_CHECKS: "1"
 
       - name: Get Playwright version
         id: playwright-version
@@ -156,13 +204,23 @@ jobs:
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
 
       - name: Cache Playwright browsers
+        id: playwright-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.playwright-version.outputs.version }}
 
       - name: Install Playwright Chromium and system dependencies
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: npx playwright install --with-deps chromium
+
+      - name: Verify cached Playwright Chromium dependencies
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        run: |
+          if ! node --input-type=module -e "import { chromium } from 'playwright'; const b = await chromium.launch({ headless: true }); await b.close();"; then
+            echo "Cached Chromium failed to launch; installing system dependencies..."
+            npx playwright install-deps chromium
+          fi
 
       - name: Start production server
         id: start-server

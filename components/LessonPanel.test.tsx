@@ -6,7 +6,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Lesson, Progress } from "../lib/lessons/types";
 import * as checks from "../lib/lessons/checks";
 import type { SceneSnap } from "../lib/lessons/checks";
-import LessonPanel, { getVisibleStepIndexes } from "./LessonPanel";
+import LessonPanel, {
+  getVisibleStepIndexes,
+  matchesLevelMode,
+  type LessonLevelMode,
+} from "./LessonPanel";
+import { LESSONS } from "../lib/lessons/lessons.geometry";
+import { PLAYLISTS } from "../lib/lessons/playlists";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -191,7 +197,7 @@ describe("LessonPanel progress", () => {
     expect(markup).not.toContain('role="progressbar"');
   });
 
-  it("shows the resume step and score", () => {
+  it("shows Completed when progress.done is true", () => {
     const markup = renderPanel({
       lessonId: lesson.id,
       stepIdx: 1,
@@ -200,10 +206,165 @@ describe("LessonPanel progress", () => {
       updatedAt: 1,
     });
 
-    expect(markup).toContain("Resume · Step 2");
+    expect(markup).toContain("Completed");
+    expect(markup).not.toContain("Resume · Step");
     expect(markup).toContain('role="progressbar"');
     expect(markup).toContain('aria-valuenow="75"');
     expect(markup).toContain("75%");
+  });
+
+  it("shows Step X of Y while actively working on the saved step", () => {
+    const markup = renderPanel({
+      lessonId: lesson.id,
+      stepIdx: 0,
+      done: false,
+      score: 0.33,
+      updatedAt: 1,
+    });
+
+    expect(markup).toContain("Step 1 of 3");
+    expect(markup).not.toContain("Resume · Step");
+    expect(markup).not.toContain("Completed");
+  });
+
+  it("shows Resume · Step N only when returning to a different saved step", () => {
+    const markup = renderPanel({
+      lessonId: lesson.id,
+      stepIdx: 1,
+      done: false,
+      score: 0.5,
+      updatedAt: 1,
+    });
+
+    expect(markup).toContain("Resume · Step 2");
+    expect(markup).not.toContain("Completed");
+  });
+});
+
+describe("LessonPanel completion summary card", () => {
+  const secondLesson: Lesson = {
+    id: "lesson-2",
+    title: "Measure & Close",
+    level: "intro",
+    objectives: ["Close a loop"],
+    steps: [
+      {
+        id: "m1",
+        title: "Close a triangle",
+        prompt: "Close a triangle.",
+        level: "intro",
+        checks: [],
+      },
+    ],
+  };
+
+  let root: Root | null = null;
+  let container: HTMLElement | null = null;
+
+  afterEach(() => {
+    act(() => {
+      root?.unmount();
+    });
+    container?.remove();
+    root = null;
+    container = null;
+  });
+
+  it("replaces disabled Next with a Lesson Complete summary card and invokes Next lesson / Back to lessons", () => {
+    const onSelect = vi.fn();
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+
+    act(() => {
+      root!.render(
+        <LessonPanel
+          lessons={[lesson, secondLesson]}
+          active={lesson.id}
+          stepIdx={2}
+          progress={{
+            lessonId: lesson.id,
+            stepIdx: 2,
+            done: true,
+            score: 1,
+            updatedAt: 1,
+          }}
+          progressAll={{
+            [lesson.id]: {
+              lessonId: lesson.id,
+              stepIdx: 2,
+              done: true,
+              score: 1,
+              updatedAt: 1,
+            },
+          }}
+          playlists={[
+            {
+              id: "core",
+              title: "Geometry Core",
+              lessonIds: [lesson.id, secondLesson.id],
+            },
+          ]}
+          onSelect={onSelect}
+          onNext={() => {}}
+          onBack={() => {}}
+        />,
+      );
+    });
+
+    const buttons = [...container.querySelectorAll("button")];
+    expect(buttons.find((b) => b.textContent === "Next")).toBeUndefined();
+    const summary = container.querySelector("section.lesson-complete");
+    expect(summary).not.toBeNull();
+    expect(summary?.textContent).toContain("Lesson 1 complete");
+    expect(summary?.textContent).toContain("100%");
+
+    const nextLessonBtn = buttons.find(
+      (b) => b.textContent === "Next lesson: Measure & Close",
+    ) as HTMLButtonElement;
+    expect(nextLessonBtn).toBeDefined();
+    expect(nextLessonBtn.disabled).toBe(false);
+
+    act(() => {
+      nextLessonBtn.click();
+    });
+    expect(onSelect).toHaveBeenCalledWith(secondLesson.id);
+
+    const backToLessonsBtn = buttons.find(
+      (b) => b.textContent === "Back to lessons",
+    ) as HTMLButtonElement;
+    expect(backToLessonsBtn).toBeDefined();
+    act(() => {
+      backToLessonsBtn.click();
+    });
+    expect(onSelect).toHaveBeenCalledWith(lesson.id);
+  });
+
+  it("gates Next lesson inside ordered courses when progressAll has not unlocked it", () => {
+    const markup = renderToStaticMarkup(
+      <LessonPanel
+        lessons={[lesson, secondLesson]}
+        active={lesson.id}
+        stepIdx={2}
+        progressAll={{}}
+        playlists={[
+          {
+            id: "core",
+            title: "Geometry Core",
+            lessonIds: [lesson.id, secondLesson.id],
+          },
+        ]}
+        onSelect={() => {}}
+        onNext={() => {}}
+        onBack={() => {}}
+      />,
+    );
+
+    const nextLessonBtn = markup.match(
+      /<button[^>]*>Next lesson: Measure &amp; Close<\/button>/,
+    )?.[0];
+    expect(nextLessonBtn).toBeDefined();
+    expect(nextLessonBtn).toContain('disabled=""');
   });
 });
 
@@ -319,7 +480,7 @@ describe("LessonPanel hint ladder", () => {
       container = null;
     });
 
-    it("moves focus to the revealed hint text after Show hint and to the ghost status banner after Show me", () => {
+    it("moves focus to the revealed hint text after Show hint and toggles Show me / Hide guide inline", () => {
       const ghostLesson: Lesson = {
         ...hintedLesson,
         steps: [
@@ -377,24 +538,212 @@ describe("LessonPanel hint ladder", () => {
       expect(hintParagraph.getAttribute("tabindex")).toBe("-1");
       expect(document.activeElement).toBe(hintParagraph);
 
-      const showMeBtn = [...container.querySelectorAll("button")].find(
+      const guideBtn = [...container.querySelectorAll("button")].find(
         (b) => b.textContent === "Show me",
       ) as HTMLButtonElement;
-      showMeBtn.focus();
-      expect(document.activeElement).toBe(showMeBtn);
+      guideBtn.focus();
+      expect(document.activeElement).toBe(guideBtn);
+      expect(guideBtn.getAttribute("aria-pressed")).toBe("false");
 
       act(() => {
-        showMeBtn.click();
+        guideBtn.click();
       });
 
       expect(onShowSolution).toHaveBeenCalledTimes(1);
-      const ghostBanner = container.querySelector(
-        'p[role="status"]',
-      ) as HTMLParagraphElement;
-      expect(ghostBanner).not.toBeNull();
-      expect(ghostBanner.textContent).toContain("Solution ghost showing");
-      expect(ghostBanner.getAttribute("tabindex")).toBe("-1");
-      expect(document.activeElement).toBe(ghostBanner);
+      expect(onShowSolution).toHaveBeenLastCalledWith(
+        JSON.stringify(ghostLesson.steps[0]!.solution),
+      );
+      expect(guideBtn.textContent).toBe("Hide guide");
+      expect(guideBtn.getAttribute("aria-pressed")).toBe("true");
+      expect(document.activeElement).toBe(guideBtn);
+      expect(container.textContent).not.toContain("Solution ghost showing");
+
+      act(() => {
+        guideBtn.click();
+      });
+
+      expect(onShowSolution).toHaveBeenCalledTimes(2);
+      expect(onShowSolution).toHaveBeenLastCalledWith(null);
+      expect(guideBtn.textContent).toBe("Show me");
+      expect(guideBtn.getAttribute("aria-pressed")).toBe("false");
+    });
+
+    it("moves focus from Back to Next when returning to an unblocked first step", () => {
+      function Harness() {
+        const [stepIdx, setStepIdx] = useState(1);
+        return (
+          <LessonPanel
+            lessons={[lesson]}
+            active={lesson.id}
+            stepIdx={stepIdx}
+            onSelect={() => {}}
+            onNext={setStepIdx}
+            onBack={setStepIdx}
+          />
+        );
+      }
+
+      container = document.createElement("div");
+      document.body.append(container);
+      root = createRoot(container);
+      act(() => {
+        root!.render(<Harness />);
+      });
+
+      const backBtn = [...container.querySelectorAll("button")].find(
+        (b) => b.textContent === "Back",
+      ) as HTMLButtonElement;
+
+      backBtn.focus();
+      expect(document.activeElement).toBe(backBtn);
+
+      act(() => {
+        backBtn.click();
+      });
+
+      const nextBtn = [...container.querySelectorAll("button")].find(
+        (b) => b.textContent === "Next",
+      ) as HTMLButtonElement;
+      expect(backBtn.disabled).toBe(true);
+      expect(nextBtn.disabled).toBe(false);
+      expect(document.activeElement).toBe(nextBtn);
+    });
+
+    it("falls back from Back to the step heading when returning to a blocked first step", () => {
+      function Harness() {
+        const [stepIdx, setStepIdx] = useState(1);
+        return (
+          <LessonPanel
+            lessons={[numericLesson]}
+            active={numericLesson.id}
+            stepIdx={stepIdx}
+            onSelect={() => {}}
+            onNext={setStepIdx}
+            onBack={setStepIdx}
+          />
+        );
+      }
+
+      container = document.createElement("div");
+      document.body.append(container);
+      root = createRoot(container);
+      act(() => {
+        root!.render(<Harness />);
+      });
+
+      const backBtn = [...container.querySelectorAll("button")].find(
+        (b) => b.textContent === "Back",
+      ) as HTMLButtonElement;
+
+      backBtn.focus();
+      act(() => {
+        backBtn.click();
+      });
+
+      const nextBtn = [...container.querySelectorAll("button")].find(
+        (b) => b.textContent === "Next",
+      ) as HTMLButtonElement;
+      const stepHeading = [...container.querySelectorAll("h3")].find(
+        (h) => h.textContent === "Step 1 of 2",
+      ) as HTMLHeadingElement;
+      expect(backBtn.disabled).toBe(true);
+      expect(nextBtn.disabled).toBe(true);
+      expect(stepHeading.getAttribute("tabindex")).toBe("-1");
+      expect(document.activeElement).toBe(stepHeading);
+    });
+
+    it("moves focus from Next to the step heading when advancing to a blocked or final step", () => {
+      const blockedSecondStepLesson: Lesson = {
+        id: "blocked-step-2",
+        title: "Blocked Step 2",
+        level: "intro",
+        objectives: [],
+        steps: [
+          {
+            id: "s1",
+            title: "Start",
+            prompt: "Continue.",
+            level: "intro",
+            checks: [],
+          },
+          {
+            id: "s2",
+            title: "Blocked middle",
+            prompt: "Place a cube.",
+            level: "intro",
+            checks: [{ kind: "place-count", shape: "cube", count: 1 }],
+          },
+          {
+            id: "s3",
+            title: "Final step",
+            prompt: "All done.",
+            level: "intro",
+            checks: [],
+          },
+        ],
+      };
+
+      function Harness({ startIdx }: { startIdx: number }) {
+        const [stepIdx, setStepIdx] = useState(startIdx);
+        return (
+          <LessonPanel
+            lessons={[blockedSecondStepLesson]}
+            active={blockedSecondStepLesson.id}
+            stepIdx={stepIdx}
+            onSelect={() => {}}
+            onNext={setStepIdx}
+            onBack={setStepIdx}
+            snap={startIdx === 1 ? undefined : emptySnap}
+          />
+        );
+      }
+
+      // Case 1: Next leads to a blocked step
+      container = document.createElement("div");
+      document.body.append(container);
+      root = createRoot(container);
+      act(() => {
+        root!.render(<Harness startIdx={0} />);
+      });
+
+      const nextBtn1 = [...container.querySelectorAll("button")].find(
+        (b) => b.textContent === "Next",
+      ) as HTMLButtonElement;
+      nextBtn1.focus();
+      act(() => {
+        nextBtn1.click();
+      });
+
+      const step2Heading = [...container.querySelectorAll("h3")].find(
+        (h) => h.textContent === "Step 2 of 3",
+      ) as HTMLHeadingElement;
+      expect(nextBtn1.disabled).toBe(true);
+      expect(step2Heading.getAttribute("tabindex")).toBe("-1");
+      expect(document.activeElement).toBe(step2Heading);
+
+      // Case 2: Next leads to the final step
+      act(() => {
+        root!.unmount();
+      });
+      root = createRoot(container);
+      act(() => {
+        root!.render(<Harness startIdx={1} />);
+      });
+
+      const nextBtn2 = [...container.querySelectorAll("button")].find(
+        (b) => b.textContent === "Next",
+      ) as HTMLButtonElement;
+      nextBtn2.focus();
+      act(() => {
+        nextBtn2.click();
+      });
+
+      const step3Heading = [...container.querySelectorAll("h3")].find(
+        (h) => h.textContent === "Step 3 of 3",
+      ) as HTMLHeadingElement;
+      expect(nextBtn2.isConnected).toBe(false);
+      expect(step3Heading.getAttribute("tabindex")).toBe("-1");
+      expect(document.activeElement).toBe(step3Heading);
     });
   });
 
@@ -459,5 +808,255 @@ describe("LessonPanel hint ladder", () => {
         host = null;
       }
     });
+  });
+});
+
+describe("LessonPanel level filtering and recovery", () => {
+  let root: Root | null = null;
+  let container: HTMLElement | null = null;
+
+  afterEach(() => {
+    act(() => {
+      root?.unmount();
+    });
+    container?.remove();
+    root = null;
+    container = null;
+  });
+
+  it("filters Lessons and Courses lists by levelMode and displays filtered counts", () => {
+    const easyLessonsMarkup = renderToStaticMarkup(
+      <LessonPanel
+        lessons={LESSONS}
+        active={null}
+        stepIdx={0}
+        levelMode="intro"
+        playlists={PLAYLISTS}
+        onSelect={() => {}}
+        onNext={() => {}}
+        onBack={() => {}}
+      />,
+    );
+    expect(easyLessonsMarkup).toContain("Showing 2 Easy lessons");
+    expect(easyLessonsMarkup).toContain("Shapes 101");
+    expect(easyLessonsMarkup).toContain("Measure &amp; Close");
+    expect(easyLessonsMarkup).not.toContain("Volume Thinking");
+    expect(easyLessonsMarkup).not.toContain("Angle Hunt");
+    expect(easyLessonsMarkup).not.toContain("Estimate Then Verify");
+
+    const easyCoursesMarkup = renderToStaticMarkup(
+      <LessonPanel
+        lessons={LESSONS}
+        active={null}
+        stepIdx={0}
+        view="courses"
+        levelMode="intro"
+        playlists={PLAYLISTS}
+        onSelect={() => {}}
+        onNext={() => {}}
+        onBack={() => {}}
+      />,
+    );
+    expect(easyCoursesMarkup).toContain("Showing 1 Easy course");
+    expect(easyCoursesMarkup).toContain("Geometry Core");
+    expect(easyCoursesMarkup).not.toContain("Geometry Advanced");
+
+    const advCoursesMarkup = renderToStaticMarkup(
+      <LessonPanel
+        lessons={LESSONS}
+        active={null}
+        stepIdx={0}
+        view="courses"
+        levelMode="advanced"
+        playlists={PLAYLISTS}
+        onSelect={() => {}}
+        onNext={() => {}}
+        onBack={() => {}}
+      />,
+    );
+    expect(advCoursesMarkup).toContain("Showing 1 Advanced course");
+    expect(advCoursesMarkup).toContain("Geometry Advanced");
+    expect(advCoursesMarkup).not.toContain("Geometry Core");
+
+    expect(matchesLevelMode(LESSONS[0]!, "intro")).toBe(true);
+    expect(matchesLevelMode(LESSONS[3]!, "intro")).toBe(false);
+    expect(matchesLevelMode(LESSONS[3]!, "both")).toBe(true);
+  });
+
+  it("preserves controlled levelMode across remounts", () => {
+    const modes: LessonLevelMode[] = [];
+    const onLevelModeChange = (mode: LessonLevelMode): void => {
+      modes.push(mode);
+    };
+
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+
+    act(() => {
+      root!.render(
+        <LessonPanel
+          lessons={LESSONS}
+          active={null}
+          stepIdx={0}
+          onSelect={() => {}}
+          onNext={() => {}}
+          onBack={() => {}}
+          onLevelModeChange={onLevelModeChange}
+        />,
+      );
+    });
+
+    const easyBtn = [
+      ...container.querySelectorAll<HTMLButtonElement>(
+        '[aria-label="Lesson level mode"] button',
+      ),
+    ].find((b) => b.textContent === "Easy");
+    expect(easyBtn).toBeDefined();
+    act(() => {
+      easyBtn!.click();
+    });
+    expect(modes).toEqual(["intro"]);
+
+    // Simulate drawer close (unmount) and reopen (remount) with lifted state.
+    act(() => {
+      root!.unmount();
+    });
+    root = createRoot(container);
+    act(() => {
+      root!.render(
+        <LessonPanel
+          lessons={LESSONS}
+          active={null}
+          stepIdx={0}
+          levelMode={modes[0]}
+          onLevelModeChange={onLevelModeChange}
+          onSelect={() => {}}
+          onNext={() => {}}
+          onBack={() => {}}
+        />,
+      );
+    });
+
+    const easyBtnAfter = [
+      ...container.querySelectorAll<HTMLButtonElement>(
+        '[aria-label="Lesson level mode"] button',
+      ),
+    ].find((b) => b.textContent === "Easy");
+    expect(easyBtnAfter?.getAttribute("aria-pressed")).toBe("true");
+    expect(container.textContent).toContain("Showing 2 Easy lessons");
+  });
+
+  it("matches progress header and step heading totals when filtered", () => {
+    const introMarkup = renderToStaticMarkup(
+      <LessonPanel
+        lessons={[lesson]}
+        active={lesson.id}
+        stepIdx={0}
+        levelMode="intro"
+        progress={{
+          lessonId: lesson.id,
+          stepIdx: 0,
+          done: false,
+          score: 0.5,
+          updatedAt: 1,
+        }}
+        onSelect={() => {}}
+        onNext={() => {}}
+        onBack={() => {}}
+      />,
+    );
+    expect(introMarkup.match(/Step 1 of 2/g)).toHaveLength(2);
+    expect(introMarkup).not.toContain("Step 1 of 3");
+
+    const advMarkup = renderToStaticMarkup(
+      <LessonPanel
+        lessons={[lesson]}
+        active={lesson.id}
+        stepIdx={2}
+        levelMode="advanced"
+        progress={{
+          lessonId: lesson.id,
+          stepIdx: 2,
+          done: false,
+          score: 0.5,
+          updatedAt: 1,
+        }}
+        onSelect={() => {}}
+        onNext={() => {}}
+        onBack={() => {}}
+      />,
+    );
+    expect(advMarkup.match(/Step 1 of 1/g)).toHaveLength(2);
+    expect(advMarkup).not.toContain("Step 1 of 3");
+  });
+
+  it("shows an inline recovery card with one-click actions when zero steps match", () => {
+    function Harness({ initialMode }: { initialMode: LessonLevelMode }) {
+      const [mode, setMode] = useState<LessonLevelMode>(initialMode);
+      const [stepIdx, setStepIdx] = useState(0);
+      return (
+        <LessonPanel
+          lessons={LESSONS}
+          active="angles-adv"
+          stepIdx={stepIdx}
+          levelMode={mode}
+          onLevelModeChange={setMode}
+          onSelect={() => {}}
+          onNext={setStepIdx}
+          onBack={setStepIdx}
+        />
+      );
+    }
+
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+
+    act(() => {
+      root!.render(<Harness initialMode="intro" />);
+    });
+
+    const recovery = container.querySelector("section.lesson-recovery");
+    expect(recovery).not.toBeNull();
+    expect(recovery?.textContent).toContain(
+      "Angle Hunt only has Advanced steps.",
+    );
+
+    const switchBothBtn = [...recovery!.querySelectorAll("button")].find(
+      (b) => b.textContent === "Switch to Both",
+    ) as HTMLButtonElement;
+    expect(switchBothBtn).toBeDefined();
+
+    act(() => {
+      switchBothBtn.click();
+    });
+
+    expect(container.querySelector("section.lesson-recovery")).toBeNull();
+    expect(container.textContent).toContain("Step 1 of 3");
+    expect(container.textContent).toContain("Make a right angle");
+
+    // Switch back to Easy and recover via "Show Advanced steps"
+    const easyBtn = [
+      ...container.querySelectorAll<HTMLButtonElement>(
+        '[aria-label="Lesson level mode"] button',
+      ),
+    ].find((b) => b.textContent === "Easy")!;
+    act(() => {
+      easyBtn.click();
+    });
+
+    const showAdvBtn = [
+      ...container.querySelectorAll<HTMLButtonElement>(
+        "section.lesson-recovery button",
+      ),
+    ].find((b) => b.textContent === "Show Advanced steps")!;
+    expect(showAdvBtn).toBeDefined();
+    act(() => {
+      showAdvBtn.click();
+    });
+
+    expect(container.querySelector("section.lesson-recovery")).toBeNull();
+    expect(container.textContent).toContain("Step 1 of 3");
   });
 });

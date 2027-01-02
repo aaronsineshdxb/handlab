@@ -87,22 +87,14 @@ describe("freshness", () => {
 });
 
 describe("gain sanity", () => {
-  it("maps the documented palm span onto the usable depth range", () => {
-    // The palm scale runs ~.12 (far) to ~.32 (near) — see lib/engine.ts.
-    // The whole span must reach the usable range without over-driving it:
-    // a gain that pushes past it pins the cursor against the scene box, and
-    // depth reads as a near/far switch instead of a slider.
-    const span = 0.32 - 0.12;
-    expect(span * PALM_GAIN).toBeCloseTo(DEPTH_RANGE, 6);
-    expect(span * PALM_GAIN).toBeLessThanOrEqual(DEPTH_RANGE);
-  });
-
-  it("maps a normal push to a usable fraction of the range", () => {
-    // A fingertip z-score rising by ~1.5 on a push toward the camera should
-    // travel about half the range — and must not reach the limit.
-    const dz = 1.5 * MONO_GAIN;
-    expect(dz).toBeGreaterThan(DEPTH_RANGE * 0.25);
-    expect(dz).toBeLessThan(DEPTH_RANGE);
+  it("moves the cursor most of the way, not past the limit, on a normal push", () => {
+    // From the middle of the palm span (~.22) to fully near (~.32), and a
+    // fingertip z-score rise of ~1.5. Reaching the limit would make depth
+    // read as a near/far switch; half the range felt sluggish.
+    for (const dz of [0.1 * PALM_GAIN, 1.5 * MONO_GAIN]) {
+      expect(dz).toBeGreaterThan(DEPTH_RANGE * 0.6);
+      expect(dz).toBeLessThan(DEPTH_RANGE);
+    }
   });
 
   it("clamps to the usable range", () => {

@@ -13,6 +13,9 @@
   font-family: var(--font-body);
   overflow: hidden;
 }
+.sc-root #toast {
+  bottom: calc(160px + env(safe-area-inset-bottom, 0px));
+}
 .sc-main {
   grid-row: 2;
   grid-column: 1;
@@ -30,6 +33,49 @@
 .sc-status-wrap {
   display: flex;
   pointer-events: none;
+}
+.sc-banner-wrap {
+  display: flex;
+  justify-content: center;
+  padding: 6px calc(18px + env(safe-area-inset-right, 0px)) 2px
+    calc(18px + env(safe-area-inset-left, 0px));
+  pointer-events: none;
+}
+.sc-depth-btn {
+  pointer-events: auto;
+  border: 1px solid var(--color-control-border);
+  background: transparent;
+  color: var(--color-ink-2);
+  border-radius: var(--radius-pill);
+  padding: 2px 8px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color var(--dur-micro) var(--ease-out),
+    border-color var(--dur-micro) var(--ease-out),
+    color var(--dur-micro) var(--ease-out);
+}
+.sc-depth-btn.is-on {
+  border-color: var(--color-accent);
+  color: var(--color-ink);
+}
+@media (hover: hover) and (pointer: fine) {
+  .sc-depth-btn:hover:not(:disabled) {
+    border-color: var(--color-ink);
+    background: var(--color-paper-3);
+  }
+}
+.sc-depth-btn:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+.sc-depth-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 .sc-canvas {
   width: 100%;
@@ -70,7 +116,7 @@
   z-index: var(--z-sticky-nav);
 }
 
-/* Row 1 of .sc-main: hosts side drawers and SolidMath panel without fixed top/height offsets */
+/* Row 1 of .sc-main: hosts left canvas actions/drawers and SolidMath panel without fixed top/height offsets */
 .sc-hud-body {
   grid-row: 1;
   grid-column: 1;
@@ -78,12 +124,68 @@
   min-height: 0;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: start;
+  align-items: stretch;
   gap: 12px;
   padding: 8px calc(16px + env(safe-area-inset-right, 0px)) 8px
     calc(16px + env(safe-area-inset-left, 0px));
   pointer-events: none;
   z-index: var(--z-raised);
+}
+.sc-left-hud {
+  grid-column: 1;
+  grid-row: 1;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  height: 100%;
+  min-height: 0;
+  pointer-events: none;
+}
+.sc-canvas-actions {
+  align-self: center;
+  flex-shrink: 0;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 5px;
+  border-radius: var(--radius-card);
+  background: var(--color-paper-2);
+  background: var(--surface-hud);
+  backdrop-filter: blur(14px) saturate(1.15);
+  -webkit-backdrop-filter: blur(14px) saturate(1.15);
+  border: 1px solid var(--color-rule);
+  box-shadow: var(--shadow-sm);
+  z-index: var(--z-raised);
+}
+.sc-canvas-btn {
+  width: 48px;
+  padding: 6px 4px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-input);
+  background: transparent;
+  color: var(--color-ink-2);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  font-family: var(--font-body);
+  font-size: 9.5px;
+  font-weight: 500;
+  line-height: 1.1;
+  transition:
+    background-color var(--dur-micro) var(--ease-out),
+    border-color var(--dur-micro) var(--ease-out),
+    color var(--dur-micro) var(--ease-out),
+    transform 100ms var(--ease-out);
+}
+.sc-canvas-btn.on {
+  background: var(--color-ink);
+  border-color: var(--color-ink);
+  color: var(--color-paper);
 }
 
 /* Row 2 of .sc-main: stacks dimension controls above the tool rail with wrapping instead of horizontal scroll */
@@ -148,19 +250,9 @@
 .sc-mode.seg .seg__thumb {
   background: var(--color-ink);
   border-color: var(--color-ink);
-  top: 0;
-  bottom: 0;
-}
-.sc-brand h1 {
-  font-size: 17px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  text-transform: lowercase;
-  line-height: 1.2;
-}
-.sc-brand h1 span {
-  color: var(--color-ink-2);
-  font-weight: 500;
+  top: 3px;
+  bottom: 3px;
+  width: calc((100% - 6px) / var(--seg-count, 2));
 }
 .sc-brand i {
   display: block;
@@ -173,40 +265,10 @@
   justify-self: end;
   pointer-events: auto;
   display: flex;
+  align-items: center;
   gap: 8px;
   flex-wrap: wrap;
   justify-content: flex-end;
-}
-.sc-btn {
-  background: var(--color-ink);
-  border: 1px solid var(--color-ink);
-  color: var(--color-paper);
-  border-radius: var(--radius-pill);
-  padding: 10px 18px;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
-  box-shadow: var(--shadow-sm);
-  transition:
-    background-color var(--dur-micro) var(--ease-out),
-    border-color var(--dur-micro) var(--ease-out),
-    color var(--dur-micro) var(--ease-out),
-    transform 100ms var(--ease-out),
-    box-shadow var(--dur-micro) var(--ease-out);
-}
-.sc-btn:not(.ghost) {
-  box-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.16),
-    inset 0 1px 0 rgba(255, 255, 255, 0.12);
-}
-.sc-btn.ghost {
-  background: var(--color-paper-2);
-  background: var(--surface-hud);
-  backdrop-filter: blur(14px) saturate(1.15);
-  -webkit-backdrop-filter: blur(14px) saturate(1.15);
-  color: var(--color-ink);
-  border: 1px solid var(--color-control-border);
 }
 
 /* Bottom horizontal dock (shapes/lines/camera/math/lessons/settings).
@@ -226,8 +288,10 @@
   overflow-x: visible;
 }
 .sc-fab {
-  width: 46px;
+  min-width: 58px;
+  width: auto;
   height: 46px;
+  padding: 0 8px;
   flex-shrink: 0;
   border-radius: var(--radius-input);
   background: var(--color-paper-2);
@@ -267,7 +331,7 @@
 .sc-fab i {
   display: block;
   font-style: normal;
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 500;
   letter-spacing: 0.03em;
   text-transform: uppercase;
@@ -275,12 +339,12 @@
   text-align: center;
   line-height: 1;
   margin-top: 2px;
+  white-space: nowrap;
 }
 
 /* Anchored symmetrically with .solid-math inside .sc-hud-body (no hardcoded top offset or translateY(-50%)) */
 .sc-drawer {
-  grid-column: 1;
-  grid-row: 1;
+  align-self: start;
   position: relative;
   width: 300px;
   max-width: 100%;
@@ -302,6 +366,80 @@
 }
 .sc-drawer.sc-drawer--compact {
   max-height: calc(100% - 64px);
+}
+@keyframes sc-drawer-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(-12px, 0, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+@keyframes sc-drawer-exit {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(-12px, 0, 0) scale(0.985);
+  }
+}
+@keyframes solid-math-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(14px, 0, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+@keyframes solid-math-exit {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(14px, 0, 0) scale(0.985);
+  }
+}
+@keyframes sc-sheet-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+@keyframes sc-sheet-exit {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0);
+  }
+}
+.sc-drawer[data-motion="enter"] {
+  animation: sc-drawer-enter 180ms var(--ease-out) both;
+}
+.sc-drawer[data-motion="exit"] {
+  animation: sc-drawer-exit 180ms var(--ease-out) both;
+  pointer-events: none;
+}
+.solid-math[data-motion="enter"] {
+  animation: solid-math-enter 180ms var(--ease-out) both;
+}
+.solid-math[data-motion="exit"] {
+  animation: solid-math-exit 180ms var(--ease-out) both;
+  pointer-events: none;
 }
 .sc-drawer__head {
   display: flex;
@@ -577,11 +715,30 @@
   color: var(--color-paper);
   border-color: var(--color-ink);
 }
+.sc-chip--danger {
+  color: var(--color-bad);
+  border-color: color-mix(
+    in oklch,
+    var(--color-bad) 50%,
+    var(--color-control-border)
+  );
+}
+@media (hover: hover) and (pointer: fine) {
+  .sc-chip--danger:not(:disabled):hover {
+    border-color: var(--color-bad);
+    background: color-mix(in oklch, var(--color-bad) 10%, var(--color-paper-2));
+  }
+}
 .sc-chips {
   display: flex;
   gap: 7px;
   flex-wrap: wrap;
   margin: 8px 0 4px;
+}
+.sc-chips--danger {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-rule);
 }
 .sc-chips--lessons {
   margin-top: 8px;
@@ -670,6 +827,7 @@
 .solid-math {
   grid-column: 3;
   grid-row: 1;
+  align-self: start;
   position: relative;
   max-height: 100%;
   z-index: var(--z-raised);
@@ -814,6 +972,86 @@
   color: var(--color-ink);
   font-variant-numeric: tabular-nums;
 }
+.sc-status [hidden],
+.sc-params__depth[hidden],
+.video-dock .bar [hidden] {
+  display: none;
+}
+
+/* Top-center non-blocking workspace cues (first-run mouse hint + active line mode chip) */
+.sc-stage-cues {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 2px calc(16px + env(safe-area-inset-right, 0px)) 4px
+    calc(16px + env(safe-area-inset-left, 0px));
+  max-width: 100%;
+  pointer-events: none;
+}
+.sc-hint-pill,
+.sc-line-pill {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(100%, 540px);
+  background: var(--color-paper-2);
+  background: var(--surface-hud);
+  backdrop-filter: blur(14px) saturate(1.15);
+  -webkit-backdrop-filter: blur(14px) saturate(1.15);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-pill);
+  padding: 6px 10px 6px 14px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--color-ink-2);
+  box-shadow: var(--shadow-sm);
+}
+.sc-hint-pill__close {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--color-muted);
+  font-size: 15px;
+  line-height: 1;
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-micro) var(--ease-out),
+    color var(--dur-micro) var(--ease-out);
+}
+.sc-line-pill {
+  border-color: var(--color-accent);
+  color: var(--color-ink);
+  font-weight: 600;
+  padding: 5px 8px 5px 12px;
+}
+.sc-line-pill__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-accent);
+  flex-shrink: 0;
+}
+.sc-line-pill__exit {
+  border: 1px solid var(--color-control-border);
+  background: var(--color-paper-2);
+  color: var(--color-ink);
+  border-radius: var(--radius-pill);
+  padding: 3px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-micro) var(--ease-out),
+    border-color var(--dur-micro) var(--ease-out),
+    color var(--dur-micro) var(--ease-out);
+}
 .sc-fallback-badge {
   display: inline-flex;
   align-items: center;
@@ -848,6 +1086,29 @@
 }
 .video-dock.sc-viddock #cam {
   height: 86px;
+}
+.video-dock__idle {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px;
+  background: var(--color-paper-3);
+  text-align: center;
+}
+.video-dock__idle-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-ink-2);
+  line-height: 1.2;
+}
+.video-dock__idle-btn {
+  padding: 5px 10px;
+  font-size: 11px;
+  line-height: 1.2;
 }
 
 .sc-brand {
@@ -922,27 +1183,29 @@
 
 /* states — every interactive element: hover · focus · active · disabled */
 .sc-mode button:focus-visible,
-.sc-btn:focus-visible,
 .sc-fab:focus-visible,
+.sc-canvas-btn:focus-visible,
 .sc-chip:focus-visible,
 .sc-shape:focus-visible,
 .sc-drawer__head button:focus-visible,
-.solid-math__close:focus-visible {
+.solid-math__close:focus-visible,
+.sc-hint-pill__close:focus-visible,
+.sc-line-pill__exit:focus-visible {
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
   box-shadow: 0 0 0 2px var(--color-paper-2);
 }
 .sc-mode button:disabled,
-.sc-btn:disabled,
 .sc-fab:disabled,
+.sc-canvas-btn:disabled,
 .sc-chip:disabled,
 .sc-shape:disabled,
 .sc-slider input:disabled {
   opacity: 0.55;
   cursor: not-allowed;
 }
-.sc-btn:active,
 .sc-fab:active,
+.sc-canvas-btn:active,
 .sc-chip:active,
 .sc-shape:active,
 .sc-mode button:active,
@@ -950,19 +1213,21 @@
   transform: scale(0.97);
 }
 @media (hover: hover) and (pointer: fine) {
-  .sc-btn:not(.ghost):hover {
-    background: var(--color-ink-2);
-    border-color: var(--color-ink-2);
-  }
   .sc-fab:hover,
+  .sc-canvas-btn:hover,
   .sc-chip:hover,
   .sc-shape:hover,
-  .sc-btn.ghost:hover,
-  .sc-drawer__head button:hover {
+  .sc-drawer__head button:hover,
+  .sc-line-pill__exit:hover {
     border-color: var(--color-control-active);
     background: var(--color-paper-3);
     color: var(--color-ink);
   }
+  .sc-hint-pill__close:hover {
+    background: var(--color-paper-3);
+    color: var(--color-ink);
+  }
+  .sc-canvas-btn.on:hover,
   .sc-chip.on:hover,
   .sc-shape.on:hover {
     background: var(--color-ink-2);
@@ -1019,9 +1284,37 @@
 @media (max-width: 900px) {
   .sc-hud-body {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
     align-items: end;
+    gap: 8px;
     padding: 8px calc(8px + env(safe-area-inset-right, 0px)) 8px
       calc(8px + env(safe-area-inset-left, 0px));
+  }
+  .sc-stage-cues {
+    padding: 6px calc(10px + env(safe-area-inset-right, 0px)) 0
+      calc(10px + env(safe-area-inset-left, 0px));
+  }
+  .sc-hint-pill {
+    border-radius: var(--radius-card);
+    padding: 6px 10px;
+    font-size: 11px;
+  }
+  .sc-left-hud {
+    display: contents;
+  }
+  .sc-canvas-actions {
+    grid-column: 1;
+    grid-row: 1;
+    align-self: start;
+    justify-self: start;
+    flex-direction: row;
+    padding: 4px;
+    gap: 2px;
+  }
+  .sc-canvas-btn {
+    width: auto;
+    min-width: 44px;
+    padding: 5px 8px;
   }
   .sc-bottom-stack {
     padding: 4px calc(8px + env(safe-area-inset-right, 0px))
@@ -1049,11 +1342,20 @@
   .sc-drawer.sc-drawer--compact,
   .solid-math {
     grid-column: 1;
-    grid-row: 1;
+    grid-row: 2;
+    align-self: end;
     width: 100%;
     max-width: 100%;
     max-height: min(100%, 42vh);
     max-height: min(100%, 42dvh);
+  }
+  .sc-drawer[data-motion="enter"],
+  .solid-math[data-motion="enter"] {
+    animation-name: sc-sheet-enter;
+  }
+  .sc-drawer[data-motion="exit"],
+  .solid-math[data-motion="exit"] {
+    animation-name: sc-sheet-exit;
   }
   /* Status pill flows naturally inside .sc-top-stack below header, zero magic top offsets */
   .sc-status {
@@ -1100,6 +1402,21 @@
   }
 }
 
+@media (max-width: 600px) {
+  .sc-rail {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    width: 100%;
+    padding: 0;
+    gap: 6px;
+  }
+  .sc-fab {
+    width: 100%;
+    min-width: 0;
+    padding: 0 4px;
+  }
+}
+
 @media (max-width: 480px) {
   .sc-params__depth {
     border-left: 0;
@@ -1141,6 +1458,13 @@
     align-items: stretch;
     gap: 8px;
   }
+  .sc-left-hud {
+    display: contents;
+  }
+  .sc-canvas-actions {
+    align-self: flex-start;
+    flex-direction: row;
+  }
   .sc-drawer,
   .sc-drawer.sc-drawer--compact,
   .solid-math {
@@ -1159,7 +1483,7 @@
 }
 
 @media (pointer: coarse) {
-  .sc-btn,
+  .sc-canvas-btn,
   .sc-chip,
   .sc-mode button,
   .sc-shape,
@@ -1183,26 +1507,32 @@
 
 @media (prefers-reduced-motion: reduce) {
   .sc-fab,
+  .sc-canvas-btn,
   .sc-chip,
   .sc-shape,
   .sc-mode button,
-  .sc-btn,
   .sc-drawer__head button {
     transition: none;
   }
-  .sc-btn:active,
   .sc-fab:active,
+  .sc-canvas-btn:active,
   .sc-chip:active,
   .sc-shape:active,
   .sc-mode button:active,
   .sc-drawer__head button:active {
     transform: none;
   }
+  .sc-drawer[data-motion="enter"],
+  .sc-drawer[data-motion="exit"],
+  .solid-math[data-motion="enter"],
+  .solid-math[data-motion="exit"] {
+    animation: none;
+  }
 }
 
 /* ---------- classroom (#13): student join card in the lessons drawer ---------- */
 .class-card {
-  margin-top: 10px;
+  margin: 0 0 10px;
   padding: 10px 12px;
   border: 1px solid var(--color-rule);
   border-radius: var(--radius-input);
@@ -1326,8 +1656,9 @@
 
 @media (forced-colors: active) {
   .sc-mode.seg,
-  .sc-btn.ghost,
   .sc-fab,
+  .sc-canvas-actions,
+  .sc-canvas-btn,
   .sc-drawer__head button,
   .sc-shape,
   .sc-chip,
@@ -1343,6 +1674,7 @@
     color: ButtonText;
   }
   .sc-fab.active,
+  .sc-canvas-btn.on,
   .sc-shape.on,
   .sc-chip.on {
     border-color: Highlight;

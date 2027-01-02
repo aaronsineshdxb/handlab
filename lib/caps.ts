@@ -17,6 +17,7 @@ export interface DeviceSignals {
 
 /** Read the signals this browser exposes. Missing APIs stay undefined. */
 export function readDeviceSignals(): DeviceSignals {
+  if (typeof navigator === "undefined") return {};
   const nav = navigator as Navigator & {
     deviceMemory?: number;
     connection?: { saveData?: boolean; effectiveType?: string };
@@ -70,14 +71,15 @@ export function isConstrainedDevice(s: DeviceSignals): boolean {
   return false;
 }
 
-export type DepthDtype = "fp16" | "q8";
+export type DepthDtype = "q4f16" | "q8";
 
 /**
  * Choose the depth model precision.
  *
- * WebGPU => fp16 (~50MB). A WebGPU adapter means the device has a GPU that can
- * run fp16 matmuls, so it is not the weak hardware we are optimising for, and
- * q8 on the WebGPU execution provider is both less accurate and less reliable.
+ * WebGPU => q4f16 (~19MB: 4-bit weights, fp16 maths). A WebGPU adapter means
+ * the device has a GPU that can run fp16 matmuls, so it is not the weak
+ * hardware we are optimising for, and q8 on the WebGPU execution provider is
+ * both less accurate and less reliable.
  * `constrained` must NOT override this: hardwareConcurrency is a poor proxy
  * (a capable M-series Mac reports 2 in some configurations), and letting it
  * force q8 here pushed an int8 graph onto the WebGPU EP.
@@ -91,6 +93,6 @@ export function pickDepthDtype(opts: {
   hasWebGPU: boolean;
   constrained: boolean;
 }): DepthDtype {
-  if (opts.hasWebGPU) return "fp16";
+  if (opts.hasWebGPU) return "q4f16";
   return "q8";
 }

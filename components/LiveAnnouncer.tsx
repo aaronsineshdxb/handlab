@@ -1,27 +1,24 @@
 "use client";
 
 import {
-  createContext,
   useCallback,
-  useContext,
   useEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
+import {
+  LiveAnnouncerContext,
+  type AnnouncementPoliteness,
+  type StatusAnnouncer,
+} from "./liveAnnouncerContext";
 
-export type AnnouncementPoliteness = "polite" | "assertive";
-
-export interface StatusAnnouncer {
-  announce: (message: string, politeness?: AnnouncementPoliteness) => void;
-}
-
-const NOOP_ANNOUNCER: StatusAnnouncer = {
-  announce: () => {},
-};
-
-const LiveAnnouncerContext = createContext<StatusAnnouncer>(NOOP_ANNOUNCER);
+export {
+  useStatusAnnouncer,
+  type AnnouncementPoliteness,
+  type StatusAnnouncer,
+} from "./liveAnnouncerContext";
 
 const REQUEUE_DELAY_MS = 30;
 
@@ -125,8 +122,4 @@ export function LiveAnnouncerProvider({ children }: { children: ReactNode }) {
       </div>
     </LiveAnnouncerContext.Provider>
   );
-}
-
-export function useStatusAnnouncer(): StatusAnnouncer {
-  return useContext(LiveAnnouncerContext);
 }

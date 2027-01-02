@@ -11,7 +11,8 @@ export const LESSONS: Lesson[] = [
       {
         id: "s1",
         title: "Place 3 cubes",
-        prompt: "Press 1, pinch-tap 3x to place 3 cubes.",
+        prompt:
+          "Select Cube from the Shapes toolbar (or press 1), then click, tap, or pinch-tap the canvas 3 times to place 3 cubes.",
         level: "intro",
         checks: [{ kind: "place-count", shape: "cube", count: 3 }],
       },
@@ -40,7 +41,8 @@ export const LESSONS: Lesson[] = [
       {
         id: "m1",
         title: "Close a triangle",
-        prompt: "Press L, tap 4 points to close triangle (snap green ring).",
+        prompt:
+          "Open Measure in the bottom toolbar and turn Line on (or press L), then click, tap, or pinch-tap 4 points to close a triangle (snap to the green ring).",
         level: "intro",
         hint: "Endpoints snap when close.",
         checks: [{ kind: "chain-closed", minPoints: 3 }],
@@ -83,7 +85,7 @@ export const LESSONS: Lesson[] = [
         id: "right",
         title: "Make a right angle",
         prompt:
-          "Press L, tap 3 points forming an L-shape. The middle angle label shows live — get it between 88° and 92°.",
+          "Open Measure in the bottom toolbar and turn Line on (or press L), then click, tap, or pinch-tap 3 points forming an L-shape. The middle angle label shows live — get it between 88° and 92°.",
         level: "advanced",
         hint: "Snap (green ring) keeps segments honest; the angle updates as you drag points.",
         checks: [{ kind: "angle-at", min: 88, max: 92 }],

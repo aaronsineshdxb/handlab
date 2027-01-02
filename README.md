@@ -215,12 +215,12 @@ The toolbar's SCENE section:
   vendored under
   `/public/models/onnx-community/depth-anything-v2-small`, so there is no
   Hugging Face download: it works offline and `connect-src` is `'self'` only.
-  The device picks ~50MB via WebGPU (fp16) or ~27MB on the WASM fallback (q8).
+  The device picks ~19MB via WebGPU (q4f16) or ~27MB on the WASM fallback (q8).
   fp32 is never used — the WASM backend has no fp16 acceleration, so it would
-  cost 99MB for nothing. A WebGPU adapter always gets fp16; no-WebGPU always
+  cost 99MB for nothing. A WebGPU adapter always gets q4f16; no-WebGPU always
   gets q8. To re-vendor after a version bump:
   `curl -L https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/main/{config.json,preprocessor_config.json,quantize_config.json}`
-  plus `onnx/model_fp16.onnx` and `onnx/model_quantized.onnx`, then update the
+  plus `onnx/model_q4f16.onnx` and `onnx/model_quantized.onnx`, then update the
   sha256 pins in `lib/depthAssets.test.ts` in the same commit.
   The ONNX Runtime WASM build is vendored under `/public/ort` and loaded
   same-origin, because transformers.js otherwise rewrites `wasmPaths` to
@@ -245,11 +245,11 @@ The toolbar's SCENE section:
   top-down canvas path stays 2D by design); mouse placement always lands on
   the z=0 plane.
   Both inputs are scaled to the same usable range (`DEPTH_RANGE` = ±4 world
-  units, the depth of the scene box): the palm baseline maps the documented
-  palm span (~.12 far … .32 near) onto that whole range, and the second
-  hand's height maps its 0..1 frame position onto it. A gain that
-  over-drives the range only pins the cursor against the box, so depth reads
-  as a near/far switch instead of a slider.
+  units, the depth of the scene box): a normal push from the middle of the
+  palm span (~.12 far … .32 near) travels about three quarters of the way to
+  the limit, and the second hand's height maps its 0..1 frame position onto
+  the whole range. A gain that reaches the limit on a normal push makes depth
+  read as a near/far switch instead of a slider.
 - Hand tracking: MediaPipe HandLandmarker, loaded on demand when you click
   Enable webcam. MediaPipe inference runs in a dedicated Web Worker
   (`workers/handDetector.worker.ts`, client `lib/handTracker.ts`) so the main
