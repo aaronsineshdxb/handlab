@@ -178,16 +178,24 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          RELEASE_ARGS=(
-            "$RELEASE_TAG"
+          ASSETS=(
             release-artifacts/handlab_sw3d.wasm
             release-artifacts/SHA256SUMS.txt
-            --repo "$REPO"
-            --title "$RELEASE_TAG"
-            --generate-notes
-            --verify-tag
           )
-          if [[ "$RELEASE_TAG" == *-* ]]; then
-            RELEASE_ARGS+=(--prerelease)
+          if gh release view "$RELEASE_TAG" --repo "$REPO" >/dev/null 2>&1; then
+            echo "Release $RELEASE_TAG already exists; uploading assets with --clobber."
+            gh release upload "$RELEASE_TAG" "${ASSETS[@]}" --repo "$REPO" --clobber
+          else
+            RELEASE_ARGS=(
+              "$RELEASE_TAG"
+              "${ASSETS[@]}"
+              --repo "$REPO"
+              --title "$RELEASE_TAG"
+              --generate-notes
+              --verify-tag
+            )
+            if [[ "$RELEASE_TAG" == *-* ]]; then
+              RELEASE_ARGS+=(--prerelease)
+            fi
+            gh release create "${RELEASE_ARGS[@]}"
           fi
-          gh release create "${RELEASE_ARGS[@]}"

@@ -223,8 +223,28 @@ describe(".github/workflows/release.yml", () => {
     expect(publishSection).toMatch(
       /actions\/attest-build-provenance@[0-9a-f]{40}/,
     );
+    expect(publishSection).toContain(
+      'gh release view "$RELEASE_TAG" --repo "$REPO"',
+    );
+    expect(publishSection).toContain("gh release upload");
+    expect(publishSection).toContain("--clobber");
     expect(publishSection).toContain("gh release create");
     expect(publishSection).toContain("--generate-notes");
+    expect(publishSection).toContain("--verify-tag");
+    expect(publishSection).toContain("--prerelease");
+
+    const checksumIdx = publishSection.indexOf("sha256sum -c SHA256SUMS.txt");
+    const attestIdx = publishSection.indexOf("actions/attest-build-provenance");
+    const viewIdx = publishSection.indexOf(
+      'gh release view "$RELEASE_TAG" --repo "$REPO"',
+    );
+    const uploadIdx = publishSection.indexOf("gh release upload");
+    const createIdx = publishSection.indexOf("gh release create");
+
+    expect(checksumIdx).toBeLessThan(attestIdx);
+    expect(attestIdx).toBeLessThan(viewIdx);
+    expect(viewIdx).toBeLessThan(uploadIdx);
+    expect(viewIdx).toBeLessThan(createIdx);
   });
 
   it("never interpolates untrusted GitHub context expressions inside run blocks", () => {
