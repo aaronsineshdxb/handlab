@@ -47,6 +47,13 @@ describe("Button", () => {
     expect(compactActive).toBe(
       '<button type="button" class="hl-btn hl-btn--compact is-active" aria-pressed="true">Shapes 101 · intro</button>',
     );
+
+    const danger = renderToStaticMarkup(
+      <Button variant="danger">Turn off camera</Button>,
+    );
+    expect(danger).toBe(
+      '<button type="button" class="hl-btn hl-btn--danger">Turn off camera</button>',
+    );
   });
 
   it("renders a plain anchor when href is provided", () => {

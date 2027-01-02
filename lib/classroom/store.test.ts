@@ -23,6 +23,7 @@ import {
   pruneExpired,
   recordProgress,
   sanitizeName,
+  studentState,
   teacherState,
   updateSessionLesson,
 } from "./store";
@@ -1160,6 +1161,79 @@ describe("recordProgress no-op disk write suppression", () => {
     } finally {
       nowSpy.mockRestore();
     }
+  });
+});
+
+describe("studentState", () => {
+  const nextLesson = {
+    id: "next-lesson",
+    title: "Next Lesson",
+    level: "intro" as const,
+    objectives: ["Next objective"],
+    steps: [
+      {
+        id: "s1",
+        title: "Step 1",
+        prompt: "Do it",
+        level: "intro" as const,
+        checks: [],
+      },
+    ],
+  };
+
+  it("returns { closed, lessonMeta, lesson } without roster or token, and supports 304 without reading .lesson.json", async () => {
+    const hosted = await hostSession(minimalLesson);
+    if ("error" in hosted) return unreachable();
+    expect((await joinSession(hosted.code, "abcd1234abcd", "Ada")).ok).toBe(
+      true,
+    );
+
+    const first = await studentState(hosted.code);
+    expect(first.ok).toBe(true);
+    if (!first.ok || !first.modified) return unreachable();
+    expect(first.state).toEqual({
+      closed: false,
+      lessonMeta: { id: minimalLesson.id, title: minimalLesson.title },
+      lesson: minimalLesson,
+    });
+    expect("students" in first.state).toBe(false);
+    expect("token" in first.state).toBe(false);
+
+    // Corrupting .lesson.json proves an unchanged 304 poll does not read it.
+    writeFileSync(join(dir, `${hosted.code}.lesson.json`), "{not-json");
+    const unchanged = await studentState(hosted.code, first.etag);
+    expect(unchanged).toEqual({ ok: true, modified: false, etag: first.etag });
+
+    // Switching lessons changes the ETag and returns the new lesson payload.
+    expect(
+      (await updateSessionLesson(hosted.code, hosted.token, nextLesson)).ok,
+    ).toBe(true);
+    const switched = await studentState(hosted.code, first.etag);
+    expect(switched.ok).toBe(true);
+    if (!switched.ok || !switched.modified) return unreachable();
+    expect(switched.etag).not.toBe(first.etag);
+    expect(switched.state).toEqual({
+      closed: false,
+      lessonMeta: { id: nextLesson.id, title: nextLesson.title },
+      lesson: nextLesson,
+    });
+
+    // Closing the class changes the ETag and returns closed: true with lesson: null.
+    expect((await closeSession(hosted.code, hosted.token)).ok).toBe(true);
+    const closed = await studentState(hosted.code, switched.etag);
+    expect(closed.ok).toBe(true);
+    if (!closed.ok || !closed.modified) return unreachable();
+    expect(closed.etag).not.toBe(switched.etag);
+    expect(closed.state.closed).toBe(true);
+    expect(closed.state.lesson).toBeNull();
+  });
+
+  it("rejects invalid and unknown codes", async () => {
+    expect(await studentState("BAD")).toMatchObject({ ok: false, status: 400 });
+    expect(await studentState(newCode())).toMatchObject({
+      ok: false,
+      status: 404,
+    });
   });
 });
 

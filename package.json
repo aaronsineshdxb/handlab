@@ -1,6 +1,6 @@
 {
   "name": "handlab",
-  "version": "0.8.0",
+  "version": "0.9.1",
   "private": true,
   "description": "HANDLAB — 3D hand-tracked cursor (Next.js + React + TypeScript + Three.js)",
   "scripts": {

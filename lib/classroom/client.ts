@@ -5,6 +5,7 @@ import type {
   ClassState,
   HostResponse,
   JoinResponse,
+  StudentClassState,
 } from "./types";
 
 /**
@@ -131,23 +132,102 @@ export async function joinClass(
 /** Waits between upload attempts: rides out a Wi-Fi blip of under a minute. */
 const PROGRESS_RETRY_MS = [2_000, 10_000, 30_000];
 
+export interface ProgressResponse {
+  ok: true;
+  lessonId?: string | null;
+  closed?: boolean;
+}
+
+export interface PostProgressCallbacks {
+  /** Called when the server definitively rejects the upload with 404 or 410,
+   *  or reports `closed: true` in the response payload. */
+  onClassEnded?: (status: number) => void;
+  /** Called when the server reports a different active lessonId than the
+   *  uploaded entry's lessonId (including null when the lesson was cleared). */
+  onLessonMismatch?: (serverLessonId: string | null) => void;
+}
+
 /** Fire-and-forget progress upload. A dropped connection or a server error is
  *  retried, since each step is only uploaded once; the server keeps the best
- *  record, so a late retry cannot undo a newer one. Failures stay silent. */
+ *  record, so a late retry cannot undo a newer one. Definitive 404/410
+ *  responses and piggybacked lesson mismatches notify optional callbacks. */
 export function postProgress(
   code: string,
   studentId: string,
   entry: ClassProgressEntry,
+  callbacks?: PostProgressCallbacks,
   attempt = 0,
 ): void {
-  postJson("/api/class/progress", { code, studentId, entry }).catch(
-    (err: { status?: number }) => {
+  postJson<ProgressResponse>("/api/class/progress", {
+    code,
+    studentId,
+    entry,
+  })
+    .then((res) => {
+      if (!res || typeof res !== "object") return;
+      if (res.closed === true) {
+        callbacks?.onClassEnded?.(410);
+        return;
+      }
+      if (
+        "lessonId" in res &&
+        res.lessonId !== undefined &&
+        res.lessonId !== entry.lessonId
+      ) {
+        callbacks?.onLessonMismatch?.(res.lessonId);
+      }
+    })
+    .catch((err: { status?: number }) => {
+      if (err.status === 404 || err.status === 410) {
+        callbacks?.onClassEnded?.(err.status);
+        return;
+      }
       const refused = err.status !== undefined && err.status < 500;
       const wait = PROGRESS_RETRY_MS[attempt];
       if (refused || wait === undefined) return;
-      setTimeout(() => postProgress(code, studentId, entry, attempt + 1), wait);
+      setTimeout(
+        () => postProgress(code, studentId, entry, callbacks, attempt + 1),
+        wait,
+      );
+    });
+}
+
+export type StudentStateFetchResult =
+  | { modified: true; state: StudentClassState; etag: string | null }
+  | { modified: false; etag: string | null };
+
+export async function fetchStudentState(
+  code: string,
+  etag?: string | null,
+  signal?: AbortSignal,
+): Promise<StudentStateFetchResult> {
+  const headers: Record<string, string> = {};
+  if (etag) headers["if-none-match"] = etag;
+  const res = await fetch(
+    `/api/class/student-state?code=${encodeURIComponent(code)}`,
+    {
+      headers,
+      cache: "no-store",
+      ...(signal ? { signal } : {}),
     },
   );
+  const responseEtag = res.headers.get("etag");
+  if (res.status === 304) {
+    return { modified: false, etag: responseEtag ?? etag ?? null };
+  }
+  const data: unknown = await res.json().catch(() => null);
+  if (!res.ok) {
+    const message =
+      data && typeof data === "object" && "error" in data
+        ? String((data as { error: unknown }).error)
+        : `request failed (${res.status})`;
+    throw Object.assign(new Error(message), { status: res.status });
+  }
+  return {
+    modified: true,
+    state: data as StudentClassState,
+    etag: responseEtag,
+  };
 }
 
 export type ClassStateFetchResult =
@@ -200,9 +280,9 @@ export async function updateClassLesson(
   token: string,
   lesson: Lesson | null,
 ): Promise<UpdateLessonResponse> {
-  return postJson<UpdateLessonResponse>("/api/class/lesson", {
-    code,
-    token,
-    lesson,
-  });
+  return postJson<UpdateLessonResponse>(
+    `/api/class/lesson?code=${encodeURIComponent(code)}`,
+    { lesson },
+    { "x-host-token": token },
+  );
 }

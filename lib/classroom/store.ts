@@ -28,6 +28,7 @@ import {
   type ClassSession,
   type ClassState,
   type ClassStudent,
+  type StudentClassState,
 } from "./types";
 
 /**
@@ -269,7 +270,7 @@ async function loadLesson(code: string): Promise<Lesson | null> {
   }
 }
 
-function getLessonMeta(session: ClassSession): ClassLessonMeta | null {
+export function getLessonMeta(session: ClassSession): ClassLessonMeta | null {
   if (session.lessonMeta !== undefined) return session.lessonMeta;
   if (session.lesson) {
     return { id: session.lesson.id, title: session.lesson.title };
@@ -734,6 +735,53 @@ export async function teacherState(
   };
 }
 
+export type StudentStateResult =
+  | { ok: true; modified: false; etag: string }
+  | { ok: true; modified: true; etag: string; state: StudentClassState }
+  | { ok: false; status: number; error: string };
+
+/** Read-only student sync snapshot. Computes ETag strictly from `code`,
+ *  `closed`, and `lessonMeta` so unchanged 304 polls never read
+ *  `<code>.lesson.json` from disk. Never returns roster or teacher data. */
+export async function studentState(
+  code: unknown,
+  ifNoneMatch?: string | null,
+): Promise<StudentStateResult> {
+  if (!isValidCode(code)) {
+    return { ok: false, status: 400, error: "invalid class code" };
+  }
+  const session = await loadSession(code);
+  if (!session) {
+    return {
+      ok: false,
+      status: 404,
+      error: "no class with that code is live",
+    };
+  }
+  const lessonMeta = getLessonMeta(session);
+  const etag = computeStateEtag(
+    JSON.stringify({
+      code: session.code,
+      closed: session.closed,
+      lessonMeta,
+    }),
+  );
+  if (etagMatches(ifNoneMatch ?? null, etag)) {
+    return { ok: true, modified: false, etag };
+  }
+  const lesson = session.closed ? null : await resolveSessionLesson(session);
+  return {
+    ok: true,
+    modified: true,
+    etag,
+    state: {
+      closed: session.closed,
+      lessonMeta,
+      lesson,
+    },
+  };
+}
+
 export type CloseResult =
   { ok: true } | { ok: false; status: number; error: string };
 
@@ -759,6 +807,34 @@ export async function closeSession(
     }
     return { ok: true };
   });
+}
+
+export type VerifyHostResult =
+  { ok: true; code: string } | { ok: false; status: number; error: string };
+
+/**
+ * Verify class code and host token before buffering a large request body.
+ * Returns 401 when the token is missing, 400 for malformed codes, uniform 404
+ * for unknown codes or wrong tokens, and 410 for closed sessions.
+ */
+export async function verifySessionHost(
+  code: unknown,
+  token: unknown,
+): Promise<VerifyHostResult> {
+  if (typeof token !== "string" || token.length === 0) {
+    return { ok: false, status: 401, error: "host token required" };
+  }
+  if (!isValidCode(code)) {
+    return { ok: false, status: 400, error: "invalid code or token" };
+  }
+  const session = await loadSession(code);
+  if (!session || !tokenMatches(session.token, token)) {
+    return { ok: false, status: 404, error: "class not found" };
+  }
+  if (session.closed) {
+    return { ok: false, status: 410, error: "this class has ended" };
+  }
+  return { ok: true, code };
 }
 
 export type UpdateLessonResult =

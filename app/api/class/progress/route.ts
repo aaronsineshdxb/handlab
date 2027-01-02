@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { recordProgress } from "@/lib/classroom/store";
+import { getLessonMeta, recordProgress } from "@/lib/classroom/store";
 import { readSmallBody } from "@/lib/classroom/http";
 import {
   getClientIp,
@@ -37,7 +37,9 @@ function rateLimitResponse(retryAfterSec: number): NextResponse {
 }
 
 /** Student progress upload: POST { code, studentId, entry }. Best-effort
- *  from the client; still validated and rate-limited here. */
+ *  from the client; still validated and rate-limited here. Piggybacks the
+ *  current assigned lessonId and closed status so clients detect switches
+ *  immediately. */
 export async function POST(req: Request): Promise<NextResponse> {
   const ip = getClientIp(req);
   const ipPeek = ipLimiter.peek(ip);
@@ -84,5 +86,10 @@ export async function POST(req: Request): Promise<NextResponse> {
       { status: result.status },
     );
   }
-  return NextResponse.json({ ok: true });
+  const lessonId = getLessonMeta(result.session)?.id ?? null;
+  return NextResponse.json({
+    ok: true,
+    lessonId,
+    closed: result.session.closed,
+  });
 }

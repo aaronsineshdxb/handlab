@@ -67,7 +67,11 @@ describe("POST /api/class/progress rate limiting and no-op suppression", () => {
         ),
       );
       expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({ ok: true });
+      expect(await res.json()).toEqual({
+        ok: true,
+        lessonId: null,
+        closed: false,
+      });
     }
 
     const session = await loadSession(hosted.code);
