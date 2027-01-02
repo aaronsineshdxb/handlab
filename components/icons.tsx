@@ -57,6 +57,16 @@ export function CameraIcon({ size = 18, ...props }: IconProps) {
   );
 }
 
+export function CameraOffIcon({ size = 16, ...props }: IconProps) {
+  return (
+    <svg {...base(size, props)}>
+      <path d="M13 12.5A2 2 0 0 1 11 14.5H4.5A2 2 0 0 1 2.5 12.5V7.5A2 2 0 0 1 4.5 5.5H5.5" />
+      <path d="M9 5.5H11A2 2 0 0 1 13 7.5V8.5L17.5 6.25V13.75L14.5 12.25" />
+      <path d="M2.5 2.5L17.5 17.5" />
+    </svg>
+  );
+}
+
 export function MathSigmaIcon({ size = 18, ...props }: IconProps) {
   return (
     <svg {...base(size, props)}>
@@ -137,6 +147,24 @@ export function CloseXIcon({ size = 14, ...props }: IconProps) {
   );
 }
 
+export function MenuIcon({ size = 16, ...props }: IconProps) {
+  return (
+    <svg {...base(size, props)}>
+      <line x1="3.5" y1="6" x2="16.5" y2="6" />
+      <line x1="3.5" y1="10" x2="16.5" y2="10" />
+      <line x1="3.5" y1="14" x2="16.5" y2="14" />
+    </svg>
+  );
+}
+
+export function ChevronUpIcon({ size = 15, ...props }: IconProps) {
+  return (
+    <svg {...base(size, props)}>
+      <path d="M5.5 12.25L10 7.75L14.5 12.25" />
+    </svg>
+  );
+}
+
 export function DownloadIcon({ size = 14, ...props }: IconProps) {
   return (
     <svg {...base(size, props)}>
@@ -153,6 +181,24 @@ export function UploadIcon({ size = 14, ...props }: IconProps) {
       <path d="M10 13V4" />
       <path d="M6.5 7L10 3.5L13.5 7" />
       <path d="M4 15.5H16" />
+    </svg>
+  );
+}
+
+export function UndoIcon({ size = 14, ...props }: IconProps) {
+  return (
+    <svg {...base(size, props)}>
+      <path d="M6.5 6.5L3.5 9.5L6.5 12.5" />
+      <path d="M4 9.5H12.25A3.75 3.75 0 1 1 12.25 17H9.5" />
+    </svg>
+  );
+}
+
+export function RedoIcon({ size = 14, ...props }: IconProps) {
+  return (
+    <svg {...base(size, props)}>
+      <path d="M13.5 6.5L16.5 9.5L13.5 12.5" />
+      <path d="M16 9.5H7.75A3.75 3.75 0 1 0 7.75 17H10.5" />
     </svg>
   );
 }

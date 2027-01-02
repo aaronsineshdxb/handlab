@@ -19,10 +19,13 @@ import {
   joinSession,
   loadSession,
   newCode,
+  PROGRESS_NOOP_DEBOUNCE_MS,
   pruneExpired,
   recordProgress,
   sanitizeName,
+  studentState,
   teacherState,
+  updateSessionLesson,
 } from "./store";
 import { CODE_ALPHABET, CODE_LENGTH } from "./constants";
 import { MAX_PROGRESS_ENTRIES, MAX_SESSIONS, type ClassSession } from "./types";
@@ -392,6 +395,10 @@ describe("storage failure and TTL", () => {
     process.env.HANDLAB_CLASSROOM_DIR = blocker; // mkdir under a file fails
     const result = await hostSession(null);
     expect("error" in result).toBe(true);
+    if ("error" in result) {
+      expect(result.error).not.toContain("npm start");
+      expect(result.error).not.toContain("npm run dev");
+    }
   });
 
   it("rejects joins, progress and teacher state on expired (not yet pruned) sessions", async () => {
@@ -925,6 +932,312 @@ describe("closed-session eviction and disk cap", () => {
     expect("error" in result).toBe(true);
     if (!("error" in result)) return unreachable();
     expect(result.error).toContain(`limit ${MAX_SESSIONS}`);
+  });
+});
+
+describe("updateSessionLesson", () => {
+  const secondLesson = {
+    id: "second-lesson",
+    title: "Second Lesson",
+    level: "intro" as const,
+    objectives: ["Switch cleanly"],
+    steps: [
+      {
+        id: "s1",
+        title: "Step 1",
+        prompt: "Do step 1.",
+        level: "intro" as const,
+        checks: [],
+      },
+    ],
+  };
+
+  it("updates the active lesson atomically, preserves student progress, and delivers the new lesson on re-join", async () => {
+    const hosted = await hostSession(minimalLesson);
+    if ("error" in hosted) return unreachable();
+
+    const joined1 = await joinSession(hosted.code, "abcd1234abcd", "Ada");
+    expect(joined1.ok).toBe(true);
+    expect(
+      (
+        await recordProgress(hosted.code, "abcd1234abcd", {
+          lessonId: minimalLesson.id,
+          stepIdx: 1,
+          done: true,
+          score: 0.9,
+          updatedAt: Date.now(),
+          hintsUsed: 1,
+        })
+      ).ok,
+    ).toBe(true);
+
+    const updated = await updateSessionLesson(
+      hosted.code,
+      hosted.token,
+      secondLesson,
+    );
+    expect(updated).toEqual({
+      ok: true,
+      lesson: { id: "second-lesson", title: "Second Lesson" },
+    });
+
+    // Student progress for the prior lesson remains intact on disk.
+    const rawSession = await loadSession(hosted.code);
+    expect(rawSession?.lessonMeta).toEqual({
+      id: "second-lesson",
+      title: "Second Lesson",
+    });
+    expect(
+      rawSession?.students["abcd1234abcd"]?.progress[minimalLesson.id]?.score,
+    ).toBe(0.9);
+
+    // Re-joining delivers the new lesson without losing the student or prior progress.
+    const joined2 = await joinSession(hosted.code, "abcd1234abcd", "Ada");
+    expect(joined2.ok).toBe(true);
+    if (!joined2.ok) return unreachable();
+    expect(joined2.lesson?.id).toBe("second-lesson");
+    expect(joined2.student.progress[minimalLesson.id]?.score).toBe(0.9);
+
+    // Switching back to the prior lesson exposes the preserved score in teacherState.
+    const switchedBack = await updateSessionLesson(
+      hosted.code,
+      hosted.token,
+      minimalLesson,
+    );
+    expect(switchedBack.ok).toBe(true);
+    const state = await teacherState(hosted.code, hosted.token);
+    expect(state.ok).toBe(true);
+    if (!state.ok) return unreachable();
+    expect(state.state.students[0]?.progress[minimalLesson.id]?.score).toBe(
+      0.9,
+    );
+  });
+
+  it("rejects invalid code, wrong token, and closed classes", async () => {
+    const hosted = await hostSession(minimalLesson);
+    if ("error" in hosted) return unreachable();
+
+    expect(
+      await updateSessionLesson("BAD", hosted.token, secondLesson),
+    ).toMatchObject({ ok: false, status: 400 });
+    expect(
+      await updateSessionLesson(hosted.code, "wrong-token", secondLesson),
+    ).toMatchObject({ ok: false, status: 404 });
+
+    expect((await closeSession(hosted.code, hosted.token)).ok).toBe(true);
+    expect(
+      await updateSessionLesson(hosted.code, hosted.token, secondLesson),
+    ).toMatchObject({ ok: false, status: 410 });
+  });
+});
+
+describe("recordProgress no-op disk write suppression", () => {
+  it("skips redundant atomic rewrites for identical rapid uploads within the debounce window", async () => {
+    const hosted = await hostSession(null);
+    if ("error" in hosted) return unreachable();
+    expect((await joinSession(hosted.code, "abcd1234abcd", "Ada")).ok).toBe(
+      true,
+    );
+
+    const sessionFile = join(dir, `${hosted.code}.json`);
+    const payload = {
+      lessonId: "inert-lesson",
+      stepIdx: 0,
+      done: false,
+      score: 0,
+      updatedAt: 0,
+    };
+
+    // First upload creates the progress entry and writes <CODE>.json.
+    expect(
+      (await recordProgress(hosted.code, "abcd1234abcd", payload)).ok,
+    ).toBe(true);
+    const afterFirstIno = statSync(sessionFile).ino;
+
+    // Repeated identical uploads within PROGRESS_NOOP_DEBOUNCE_MS must not
+    // rewrite <CODE>.json.
+    for (let i = 0; i < 10; i++) {
+      expect(
+        (await recordProgress(hosted.code, "abcd1234abcd", payload)).ok,
+      ).toBe(true);
+      expect(statSync(sessionFile).ino).toBe(afterFirstIno);
+    }
+
+    // Any monotonic increase (stepIdx, score, hintsUsed, done) must persist
+    // immediately even within the debounce window.
+    expect(
+      (
+        await recordProgress(hosted.code, "abcd1234abcd", {
+          ...payload,
+          stepIdx: 1,
+        })
+      ).ok,
+    ).toBe(true);
+    const afterStepIno = statSync(sessionFile).ino;
+    expect(afterStepIno).not.toBe(afterFirstIno);
+
+    expect(
+      (
+        await recordProgress(hosted.code, "abcd1234abcd", {
+          ...payload,
+          stepIdx: 1,
+          score: 0.5,
+        })
+      ).ok,
+    ).toBe(true);
+    const afterScoreIno = statSync(sessionFile).ino;
+    expect(afterScoreIno).not.toBe(afterStepIno);
+
+    expect(
+      (
+        await recordProgress(hosted.code, "abcd1234abcd", {
+          ...payload,
+          stepIdx: 1,
+          score: 0.5,
+          hintsUsed: 1,
+        })
+      ).ok,
+    ).toBe(true);
+    const afterHintIno = statSync(sessionFile).ino;
+    expect(afterHintIno).not.toBe(afterScoreIno);
+
+    expect(
+      (
+        await recordProgress(hosted.code, "abcd1234abcd", {
+          ...payload,
+          stepIdx: 1,
+          score: 0.5,
+          hintsUsed: 1,
+          done: true,
+        })
+      ).ok,
+    ).toBe(true);
+    const afterDoneIno = statSync(sessionFile).ino;
+    expect(afterDoneIno).not.toBe(afterHintIno);
+  });
+
+  it("refreshes updatedAt on disk once the debounce window has elapsed", async () => {
+    const hosted = await hostSession(null);
+    if ("error" in hosted) return unreachable();
+    expect((await joinSession(hosted.code, "abcd1234abcd", "Ada")).ok).toBe(
+      true,
+    );
+
+    const sessionFile = join(dir, `${hosted.code}.json`);
+    const payload = {
+      lessonId: "debounce-lesson",
+      stepIdx: 1,
+      done: false,
+      score: 0.25,
+      updatedAt: 0,
+      hintsUsed: 0,
+    };
+
+    const baseNow = Date.now();
+    const nowSpy = vi.spyOn(Date, "now");
+    try {
+      nowSpy.mockReturnValue(baseNow);
+      expect(
+        (await recordProgress(hosted.code, "abcd1234abcd", payload)).ok,
+      ).toBe(true);
+      const firstIno = statSync(sessionFile).ino;
+
+      // Within the debounce window: skipped.
+      nowSpy.mockReturnValue(baseNow + PROGRESS_NOOP_DEBOUNCE_MS - 1);
+      expect(
+        (await recordProgress(hosted.code, "abcd1234abcd", payload)).ok,
+      ).toBe(true);
+      expect(statSync(sessionFile).ino).toBe(firstIno);
+
+      // At/after the debounce window: persisted with refreshed timestamp.
+      const later = baseNow + PROGRESS_NOOP_DEBOUNCE_MS;
+      nowSpy.mockReturnValue(later);
+      expect(
+        (await recordProgress(hosted.code, "abcd1234abcd", payload)).ok,
+      ).toBe(true);
+      expect(statSync(sessionFile).ino).not.toBe(firstIno);
+
+      const saved = await loadSession(hosted.code);
+      expect(saved?.students["abcd1234abcd"]?.updatedAt).toBe(later);
+      expect(
+        saved?.students["abcd1234abcd"]?.progress["debounce-lesson"]?.updatedAt,
+      ).toBe(later);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+});
+
+describe("studentState", () => {
+  const nextLesson = {
+    id: "next-lesson",
+    title: "Next Lesson",
+    level: "intro" as const,
+    objectives: ["Next objective"],
+    steps: [
+      {
+        id: "s1",
+        title: "Step 1",
+        prompt: "Do it",
+        level: "intro" as const,
+        checks: [],
+      },
+    ],
+  };
+
+  it("returns { closed, lessonMeta, lesson } without roster or token, and supports 304 without reading .lesson.json", async () => {
+    const hosted = await hostSession(minimalLesson);
+    if ("error" in hosted) return unreachable();
+    expect((await joinSession(hosted.code, "abcd1234abcd", "Ada")).ok).toBe(
+      true,
+    );
+
+    const first = await studentState(hosted.code);
+    expect(first.ok).toBe(true);
+    if (!first.ok || !first.modified) return unreachable();
+    expect(first.state).toEqual({
+      closed: false,
+      lessonMeta: { id: minimalLesson.id, title: minimalLesson.title },
+      lesson: minimalLesson,
+    });
+    expect("students" in first.state).toBe(false);
+    expect("token" in first.state).toBe(false);
+
+    // Corrupting .lesson.json proves an unchanged 304 poll does not read it.
+    writeFileSync(join(dir, `${hosted.code}.lesson.json`), "{not-json");
+    const unchanged = await studentState(hosted.code, first.etag);
+    expect(unchanged).toEqual({ ok: true, modified: false, etag: first.etag });
+
+    // Switching lessons changes the ETag and returns the new lesson payload.
+    expect(
+      (await updateSessionLesson(hosted.code, hosted.token, nextLesson)).ok,
+    ).toBe(true);
+    const switched = await studentState(hosted.code, first.etag);
+    expect(switched.ok).toBe(true);
+    if (!switched.ok || !switched.modified) return unreachable();
+    expect(switched.etag).not.toBe(first.etag);
+    expect(switched.state).toEqual({
+      closed: false,
+      lessonMeta: { id: nextLesson.id, title: nextLesson.title },
+      lesson: nextLesson,
+    });
+
+    // Closing the class changes the ETag and returns closed: true with lesson: null.
+    expect((await closeSession(hosted.code, hosted.token)).ok).toBe(true);
+    const closed = await studentState(hosted.code, switched.etag);
+    expect(closed.ok).toBe(true);
+    if (!closed.ok || !closed.modified) return unreachable();
+    expect(closed.etag).not.toBe(switched.etag);
+    expect(closed.state.closed).toBe(true);
+    expect(closed.state.lesson).toBeNull();
+  });
+
+  it("rejects invalid and unknown codes", async () => {
+    expect(await studentState("BAD")).toMatchObject({ ok: false, status: 400 });
+    expect(await studentState(newCode())).toMatchObject({
+      ok: false,
+      status: 404,
+    });
   });
 });
 

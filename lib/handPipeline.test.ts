@@ -685,4 +685,98 @@ describe("HandCameraPipeline", () => {
     expect(closeMock).toHaveBeenCalledTimes(1);
     expect(cancelledRafs.length).toBeGreaterThan(0);
   });
+
+  it("stopWebcam() releases tracks, resets HUD to Camera off, invokes onHandLost and onCamLost, and allows clean re-enable", async () => {
+    const first = makeFakeStream();
+    const second = makeFakeStream();
+    const tracker1 = makeFakeTracker();
+    const tracker2 = makeFakeTracker();
+    const streams = [first.stream, second.stream];
+    const trackers = [tracker1, tracker2];
+    const stages: string[] = [];
+
+    const {
+      pipeline,
+      video,
+      hud,
+      states,
+      toasts,
+      onHandLost,
+      onCamLost,
+      onCamLive,
+    } = setup({
+      trackerFactory: () => trackers.shift() ?? null,
+      acquireCameraFn: () => Promise.resolve(streams.shift()!),
+      onCamStage: (s) => stages.push(s),
+    });
+
+    await pipeline.enableWebcam();
+    expect(pipeline.isLive).toBe(true);
+    expect(video.srcObject).toBe(first.stream);
+
+    pipeline.stopWebcam();
+
+    expect(pipeline.isLive).toBe(false);
+    expect(first.track.stop).toHaveBeenCalledTimes(1);
+    expect(first.track.removeEventListener).toHaveBeenCalledWith(
+      "ended",
+      expect.any(Function),
+    );
+    expect(video.srcObject).toBeNull();
+    expect(tracker1.disposeMock).toHaveBeenCalledTimes(1);
+    expect(onHandLost).toHaveBeenCalledTimes(1);
+    expect(onCamLost).toHaveBeenCalledTimes(1);
+    expect(hud["t-model"]).toBe("Camera off");
+    expect(hud["t-model"]).not.toContain("mouse fallback");
+    expect(hud["t-fps"]).toBe("— fps");
+    expect(hud["t-detect"]).toBe("— ms");
+    expect(stages.at(-1)).toBe("idle");
+    expect(states).toEqual(["loading", "live", "idle"]);
+    expect(toasts.at(-1)).toBe("Camera off — mouse mode");
+
+    // Calling stopWebcam() again when already idle is a no-op.
+    pipeline.stopWebcam();
+    expect(onCamLost).toHaveBeenCalledTimes(1);
+
+    // Re-enabling immediately starts cleanly on a new stream.
+    await pipeline.enableWebcam();
+    expect(pipeline.isLive).toBe(true);
+    expect(video.srcObject).toBe(second.stream);
+    expect(onCamLive).toHaveBeenCalledTimes(2);
+    expect(states).toEqual(["loading", "live", "idle", "loading", "live"]);
+
+    pipeline.dispose();
+  });
+
+  it("stopWebcam() during pending video.play() does not overwrite Camera off with mouse fallback", async () => {
+    const playDef = deferred<void>();
+    const video = makeFakeVideo(() => playDef.promise);
+    const { stream, track } = makeFakeStream();
+    const tracker = makeFakeTracker();
+
+    const { pipeline, hud, states, toasts, onCamLost } = setup({
+      video,
+      trackerFactory: () => tracker,
+      acquireCameraFn: () => Promise.resolve(stream),
+    });
+
+    const run = pipeline.enableWebcam();
+    await flush();
+
+    pipeline.stopWebcam();
+    expect(track.stop).toHaveBeenCalledTimes(1);
+    expect(video.srcObject).toBeNull();
+    expect(hud["t-model"]).toBe("Camera off");
+    expect(onCamLost).toHaveBeenCalledTimes(1);
+
+    // Resolving video.play() after manual stop must not call cameraLost().
+    playDef.resolve();
+    await run;
+
+    expect(pipeline.isLive).toBe(false);
+    expect(hud["t-model"]).toBe("Camera off");
+    expect(toasts).not.toContain("model load cancelled");
+    expect(states).toEqual(["loading", "idle"]);
+    pipeline.dispose();
+  });
 });

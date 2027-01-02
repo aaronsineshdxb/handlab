@@ -20,8 +20,10 @@ const vrTestState = vi.hoisted(() => ({
 vi.mock("../lib/vr-engine", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../lib/vr-engine")>();
   class MockVRHandLabEngine {
+    static lastOnFatal: ((msg: string) => void) | null = null;
     constructor(opts?: VrEngineOpts) {
       vrTestState.emit = opts?.emit ?? null;
+      MockVRHandLabEngine.lastOnFatal = opts?.onFatal ?? null;
     }
     dispose = vi.fn();
     enterVR = vi.fn();
@@ -51,6 +53,7 @@ vi.mock("../lib/vr-engine", async (importOriginal) => {
     exportScene = vi.fn(() => ({ objects: [], chains: [] }));
     importSceneJson = vi.fn(() => true);
     toggleGrid = vi.fn();
+    setShortcutsEnabled = vi.fn();
   }
   return {
     ...actual,
@@ -133,8 +136,10 @@ describe("HandLabVR accessibility", () => {
     const gridBtn =
       markup.match(/<button[^>]*>Grid: (?:On|Off)<\/button>/)?.[0] ?? "";
     expect(gridBtn).toContain('aria-pressed="true"');
-    expect(elementById(markup, "toast")).toContain('role="status"');
-    expect(elementById(markup, "toast")).toContain('aria-live="polite"');
+    const toast = elementById(markup, "toast");
+    expect(toast).not.toContain('role="status"');
+    expect(toast).not.toContain("aria-live");
+    expect(toast).not.toContain("aria-atomic");
   });
 
   it("uses an aside for the VR palette, main-content target, and h3 under DISPLAY", () => {
@@ -144,6 +149,29 @@ describe("HandLabVR accessibility", () => {
     expect(toolbar).toContain('aria-label="VR palette"');
     expect(toolbar).toContain('tabindex="-1"');
     expect(markup).toContain('<h3 class="accent-title">Color scheme</h3>');
+  });
+
+  it("renders header.hud-top and .vr-back-link before #main-content in DOM order", () => {
+    const headerIndex = markup.indexOf('<header class="hud-top">');
+    const backLinkIndex = markup.indexOf('class="vr-back-link"');
+    const mainIndex = markup.indexOf('<main id="main-content" tabindex="-1">');
+
+    expect(headerIndex).toBeGreaterThan(-1);
+    expect(backLinkIndex).toBeGreaterThan(headerIndex);
+    expect(mainIndex).toBeGreaterThan(headerIndex);
+    expect(backLinkIndex).toBeLessThan(mainIndex);
+  });
+
+  it("renders symmetric workspace navigation links and ARIA tab semantics", () => {
+    expect(markup).toContain('href="/"');
+    expect(markup).toContain("Desktop lab");
+    expect(markup).toContain('href="/teacher"');
+    expect(markup).toContain("Teacher desk");
+    expect(markup).toContain("Synced with desktop lab");
+    expect(markup).toContain('role="tablist"');
+    expect(markup).toContain('role="tab"');
+    expect(markup).toContain('aria-selected="true"');
+    expect(markup).toContain('role="tabpanel"');
   });
 });
 
@@ -279,6 +307,197 @@ describe("HandLabVR mobile drawer focus and Escape handling", () => {
 
     expect(document.activeElement).toBe(canvas);
   });
+
+  it("shows resolved unsupported banner with Check again and VR unavailable button instead of checking headset…", async () => {
+    mockViewport(1280);
+    Object.defineProperty(navigator, "xr", {
+      value: { isSessionSupported: vi.fn().mockResolvedValue(false) },
+      configurable: true,
+    });
+    const container = await mountVr();
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const banner = container.querySelector("#vr-status-banner");
+    expect(banner).not.toBeNull();
+    expect(banner?.getAttribute("role")).toBe("status");
+    expect(banner?.textContent).toContain(
+      "No VR headset detected. Desktop orbit preview is active.",
+    );
+    expect(banner?.textContent).toContain("Check again");
+    expect(container.textContent?.toLowerCase()).not.toContain(
+      "checking headset",
+    );
+
+    const vrBtn = container.querySelector<HTMLButtonElement>(".shape-btn--vr");
+    expect(vrBtn?.disabled).toBe(true);
+    expect(vrBtn?.textContent).toContain("VR unavailable");
+
+    delete (navigator as Navigator & { xr?: unknown }).xr;
+  });
+
+  it("places header back link and status banner actions before #main-content in mounted DOM order", async () => {
+    mockViewport(390);
+    Object.defineProperty(navigator, "xr", {
+      value: { isSessionSupported: vi.fn().mockResolvedValue(false) },
+      configurable: true,
+    });
+    const container = await mountVr();
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const header = container.querySelector("header.hud-top");
+    const backLink = container.querySelector(".vr-back-link");
+    const bannerButtons = container.querySelectorAll(
+      "#vr-status-banner button",
+    );
+    const main = container.querySelector("#main-content");
+
+    expect(header).not.toBeNull();
+    expect(backLink).not.toBeNull();
+    expect(bannerButtons.length).toBeGreaterThanOrEqual(2);
+    expect(main).not.toBeNull();
+
+    expect(
+      header!.compareDocumentPosition(main!) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      backLink!.compareDocumentPosition(main!) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    for (const btn of bannerButtons) {
+      expect(
+        btn.compareDocumentPosition(main!) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    }
+
+    delete (navigator as Navigator & { xr?: unknown }).xr;
+  });
+
+  it("renders both Retry and Back to desktop lab on WebGL context loss (.vr-fatal)", async () => {
+    mockViewport(1280);
+    const container = await mountVr();
+    const mod = await import("../lib/vr-engine");
+    const MockCtor = mod.VRHandLabEngine as unknown as {
+      lastOnFatal: ((msg: string) => void) | null;
+    };
+
+    await act(async () => {
+      MockCtor.lastOnFatal?.("The GPU (WebGL) context was lost");
+      await Promise.resolve();
+    });
+
+    const fatal = container.querySelector(".vr-fatal");
+    expect(fatal).not.toBeNull();
+    const retryBtn = fatal?.querySelector("button");
+    const backLink = fatal?.querySelector("a");
+    expect(retryBtn?.textContent).toBe("Retry");
+    expect(backLink?.textContent).toBe("Back to desktop lab");
+    expect(backLink?.getAttribute("href")).toBe("/");
+  });
+
+  it("toggles Single-key shortcuts in #vr-controls-hint, persists state, and hides gated keys when off", async () => {
+    localStorage.clear();
+    mockViewport(1280);
+    const container = await mountVr();
+
+    const hint = container.querySelector<HTMLElement>("#vr-controls-hint");
+    const toggle = container.querySelector<HTMLButtonElement>(
+      ".vr-shortcut-toggle",
+    );
+    expect(hint).not.toBeNull();
+    expect(toggle).not.toBeNull();
+    expect(toggle!.textContent).toBe("Single-key shortcuts: On");
+    expect(toggle!.getAttribute("aria-pressed")).toBe("true");
+    expect(hint!.textContent).toContain("orbit");
+
+    await act(async () => {
+      toggle!.click();
+      await Promise.resolve();
+    });
+
+    expect(toggle!.textContent).toBe("Single-key shortcuts: Off");
+    expect(toggle!.getAttribute("aria-pressed")).toBe("false");
+    expect(localStorage.getItem("handlab-single-key-shortcuts")).toBe("false");
+    expect(hint!.textContent).toContain(
+      "Single-key shortcuts are off. Use Scene controller or navigation keys.",
+    );
+    expect(hint!.textContent).not.toContain("orbit");
+    expect(hint!.textContent).toContain("Tab");
+    expect(hint!.textContent).toContain("Space");
+    expect(hint!.textContent).toContain("Arrows");
+    localStorage.clear();
+  });
+
+  it("switches Build/Scene/Display tabs via click and Arrow/Home/End keys", async () => {
+    mockViewport(1280);
+    const container = await mountVr();
+
+    const tabs = Array.from(
+      container.querySelectorAll<HTMLButtonElement>(
+        '#vr-toolbar [role="tablist"] [role="tab"]',
+      ),
+    );
+    expect(tabs.map((t) => t.textContent?.trim())).toEqual([
+      "Build",
+      "Scene",
+      "Display",
+    ]);
+    expect(tabs[0].getAttribute("aria-selected")).toBe("true");
+    expect(
+      container.querySelector("#vr-panel-build")?.hasAttribute("hidden"),
+    ).toBe(false);
+    expect(
+      container.querySelector("#vr-panel-scene")?.hasAttribute("hidden"),
+    ).toBe(true);
+    expect(
+      container.querySelector("#vr-panel-display")?.hasAttribute("hidden"),
+    ).toBe(true);
+
+    // ArrowRight moves to Scene tab.
+    await act(async () => {
+      tabs[0].focus();
+      tabs[0].dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
+      );
+      await Promise.resolve();
+    });
+    expect(tabs[1].getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tabs[1]);
+    expect(
+      container.querySelector("#vr-panel-scene")?.hasAttribute("hidden"),
+    ).toBe(false);
+    expect(
+      container.querySelector("#vr-panel-build")?.hasAttribute("hidden"),
+    ).toBe(true);
+
+    // End moves to Display tab.
+    await act(async () => {
+      tabs[1].dispatchEvent(
+        new KeyboardEvent("keydown", { key: "End", bubbles: true }),
+      );
+      await Promise.resolve();
+    });
+    expect(tabs[2].getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tabs[2]);
+    expect(
+      container.querySelector("#vr-panel-display")?.hasAttribute("hidden"),
+    ).toBe(false);
+
+    // Home moves back to Build tab.
+    await act(async () => {
+      tabs[2].dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Home", bubbles: true }),
+      );
+      await Promise.resolve();
+    });
+    expect(tabs[0].getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tabs[0]);
+  });
 });
 
 describe("HandLabVR lazy scene summaries and SceneController memoization", () => {
@@ -332,6 +551,8 @@ describe("HandLabVR lazy scene summaries and SceneController memoization", () =>
       count: 500,
       hint: "",
       sceneVersion: 1,
+      canUndo: false,
+      canRedo: false,
     };
 
     const emitState = async (patch: Partial<VrUiState>) => {
@@ -363,6 +584,12 @@ describe("HandLabVR lazy scene summaries and SceneController memoization", () =>
       toggleBtn!.click();
       await Promise.resolve();
     });
+
+    for (let i = 0; i < 60 && vrTestState.sceneControllerRenders === 0; i++) {
+      await act(async () => {
+        await new Promise<void>((resolve) => setTimeout(resolve, 10));
+      });
+    }
 
     expect(vrTestState.getSceneObjectsCalls).toBe(1);
     expect(vrTestState.sceneControllerRenders).toBe(1);

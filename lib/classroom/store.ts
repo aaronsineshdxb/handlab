@@ -28,6 +28,7 @@ import {
   type ClassSession,
   type ClassState,
   type ClassStudent,
+  type StudentClassState,
 } from "./types";
 
 /**
@@ -44,6 +45,10 @@ import {
 
 /** Sessions expire 12 h after creation; prune runs opportunistically on host. */
 export const CLASS_TTL_MS = 12 * 60 * 60 * 1000;
+
+/** Debounce window for suppressing redundant disk rewrites when a progress
+ *  upload leaves every stored progress field unchanged. */
+export const PROGRESS_NOOP_DEBOUNCE_MS = 5_000;
 
 /** Bound concurrent file reads during pruneExpired so large directories do not
  *  exhaust file descriptors. */
@@ -265,7 +270,7 @@ async function loadLesson(code: string): Promise<Lesson | null> {
   }
 }
 
-function getLessonMeta(session: ClassSession): ClassLessonMeta | null {
+export function getLessonMeta(session: ClassSession): ClassLessonMeta | null {
   if (session.lessonMeta !== undefined) return session.lessonMeta;
   if (session.lesson) {
     return { id: session.lesson.id, title: session.lesson.title };
@@ -427,7 +432,7 @@ export async function hostSession(
   } catch {
     return {
       error:
-        "hosting needs a persistent server — run `npm start` (or `npm run dev`) on the teacher machine, then students join over the classroom network",
+        "Class hosting is unavailable because this server cannot save class records. Host from a computer running the app with local storage enabled, or ask your IT administrator for help.",
     };
   }
   // Host is the only unauthenticated write endpoint; without a cap, a
@@ -592,6 +597,7 @@ export async function recordProgress(
     if (!student) {
       return { ok: false, status: 404, error: "join the class first" };
     }
+    const now = Date.now();
     // Built field by field. A spread would copy every extra key the client
     // sent into the session file (isEntry only checks the known ones), and
     // the numbers are clamped so one upload cannot put 1e308 on the roster.
@@ -602,7 +608,7 @@ export async function recordProgress(
       score: Math.min(Math.max(entry.score, 0), 1),
       // Server clock — the teacher's "last activity" column must not depend
       // on each student's device clock being right.
-      updatedAt: Date.now(),
+      updatedAt: now,
     };
     if (entry.hintsUsed !== undefined) {
       cleanEntry.hintsUsed = boundedInt(entry.hintsUsed, MAX_HINTS);
@@ -610,6 +616,33 @@ export async function recordProgress(
     const prev = Object.hasOwn(student.progress, cleanEntry.lessonId)
       ? student.progress[cleanEntry.lessonId]
       : undefined;
+    // Merge, don't replace: hint/ghost events ride the same endpoint as
+    // completions, and a step-0 hint must never regress a completed record.
+    // Completion is monotonic (best attempt so far); only hints + timestamp
+    // are taken unconditionally.
+    const merged: ClassProgressEntry = prev
+      ? {
+          lessonId: cleanEntry.lessonId,
+          stepIdx: Math.max(prev.stepIdx, cleanEntry.stepIdx),
+          done: prev.done || cleanEntry.done,
+          score: Math.max(prev.score, cleanEntry.score),
+          updatedAt: cleanEntry.updatedAt,
+          hintsUsed: Math.max(prev.hintsUsed ?? 0, cleanEntry.hintsUsed ?? 0),
+        }
+      : cleanEntry;
+    // Skip redundant atomic rewrites when no progress field changed and the
+    // student's last-activity timestamp was refreshed recently.
+    if (
+      prev &&
+      merged.stepIdx === prev.stepIdx &&
+      merged.done === prev.done &&
+      merged.score === prev.score &&
+      (merged.hintsUsed ?? 0) === (prev.hintsUsed ?? 0) &&
+      now - student.updatedAt >= 0 &&
+      now - student.updatedAt < PROGRESS_NOOP_DEBOUNCE_MS
+    ) {
+      return { ok: true, session };
+    }
     // Keep the map bounded: a client may post an entry for any lesson id, so
     // without a ceiling one student could grow the session file without limit
     // (and every later write re-reads and rewrites the whole file).
@@ -624,25 +657,8 @@ export async function recordProgress(
       }
       if (oldestId !== null) delete student.progress[oldestId];
     }
-    // Merge, don't replace: hint/ghost events ride the same endpoint as
-    // completions, and a step-0 hint must never regress a completed record.
-    // Completion is monotonic (best attempt so far); only hints + timestamp
-    // are taken unconditionally.
-    setOwn(
-      student.progress,
-      cleanEntry.lessonId,
-      prev
-        ? {
-            lessonId: cleanEntry.lessonId,
-            stepIdx: Math.max(prev.stepIdx, cleanEntry.stepIdx),
-            done: prev.done || cleanEntry.done,
-            score: Math.max(prev.score, cleanEntry.score),
-            updatedAt: cleanEntry.updatedAt,
-            hintsUsed: Math.max(prev.hintsUsed ?? 0, cleanEntry.hintsUsed ?? 0),
-          }
-        : cleanEntry,
-    );
-    student.updatedAt = Date.now();
+    setOwn(student.progress, cleanEntry.lessonId, merged);
+    student.updatedAt = now;
     if (!(await saveSession(session))) {
       return { ok: false, status: 500, error: "classroom storage unavailable" };
     }
@@ -719,6 +735,53 @@ export async function teacherState(
   };
 }
 
+export type StudentStateResult =
+  | { ok: true; modified: false; etag: string }
+  | { ok: true; modified: true; etag: string; state: StudentClassState }
+  | { ok: false; status: number; error: string };
+
+/** Read-only student sync snapshot. Computes ETag strictly from `code`,
+ *  `closed`, and `lessonMeta` so unchanged 304 polls never read
+ *  `<code>.lesson.json` from disk. Never returns roster or teacher data. */
+export async function studentState(
+  code: unknown,
+  ifNoneMatch?: string | null,
+): Promise<StudentStateResult> {
+  if (!isValidCode(code)) {
+    return { ok: false, status: 400, error: "invalid class code" };
+  }
+  const session = await loadSession(code);
+  if (!session) {
+    return {
+      ok: false,
+      status: 404,
+      error: "no class with that code is live",
+    };
+  }
+  const lessonMeta = getLessonMeta(session);
+  const etag = computeStateEtag(
+    JSON.stringify({
+      code: session.code,
+      closed: session.closed,
+      lessonMeta,
+    }),
+  );
+  if (etagMatches(ifNoneMatch ?? null, etag)) {
+    return { ok: true, modified: false, etag };
+  }
+  const lesson = session.closed ? null : await resolveSessionLesson(session);
+  return {
+    ok: true,
+    modified: true,
+    etag,
+    state: {
+      closed: session.closed,
+      lessonMeta,
+      lesson,
+    },
+  };
+}
+
 export type CloseResult =
   { ok: true } | { ok: false; status: number; error: string };
 
@@ -743,5 +806,79 @@ export async function closeSession(
       return { ok: false, status: 500, error: "classroom storage unavailable" };
     }
     return { ok: true };
+  });
+}
+
+export type VerifyHostResult =
+  { ok: true; code: string } | { ok: false; status: number; error: string };
+
+/**
+ * Verify class code and host token before buffering a large request body.
+ * Returns 401 when the token is missing, 400 for malformed codes, uniform 404
+ * for unknown codes or wrong tokens, and 410 for closed sessions.
+ */
+export async function verifySessionHost(
+  code: unknown,
+  token: unknown,
+): Promise<VerifyHostResult> {
+  if (typeof token !== "string" || token.length === 0) {
+    return { ok: false, status: 401, error: "host token required" };
+  }
+  if (!isValidCode(code)) {
+    return { ok: false, status: 400, error: "invalid code or token" };
+  }
+  const session = await loadSession(code);
+  if (!session || !tokenMatches(session.token, token)) {
+    return { ok: false, status: 404, error: "class not found" };
+  }
+  if (session.closed) {
+    return { ok: false, status: 410, error: "this class has ended" };
+  }
+  return { ok: true, code };
+}
+
+export type UpdateLessonResult =
+  | { ok: true; lesson: ClassLessonMeta | null }
+  | { ok: false; status: number; error: string };
+
+/**
+ * Reassign the active lesson on an open class without interrupting the roster.
+ * Writes `<code>.lesson.json` atomically before updating `<code>.json`, and
+ * leaves every student's per-lesson `progress` map untouched so prior lesson
+ * scores remain exportable.
+ */
+export async function updateSessionLesson(
+  code: unknown,
+  token: unknown,
+  lesson: Lesson | null,
+): Promise<UpdateLessonResult> {
+  if (!isValidCode(code) || typeof token !== "string" || token.length === 0) {
+    return { ok: false, status: 400, error: "invalid code or token" };
+  }
+  return withClassLock(code, async () => {
+    const session = await loadSession(code);
+    if (!session || !tokenMatches(session.token, token)) {
+      return { ok: false, status: 404, error: "class not found" };
+    }
+    if (session.closed) {
+      return { ok: false, status: 410, error: "this class has ended" };
+    }
+    if (lesson !== null && !(await saveLesson(code, lesson))) {
+      return { ok: false, status: 500, error: "classroom storage unavailable" };
+    }
+    const nextMeta: ClassLessonMeta | null = lesson
+      ? { id: lesson.id, title: lesson.title }
+      : null;
+    session.lessonMeta = nextMeta;
+    if ("lesson" in session) {
+      delete session.lesson;
+    }
+    if (!(await saveSession(session))) {
+      return { ok: false, status: 500, error: "classroom storage unavailable" };
+    }
+    if (lesson === null) {
+      await unlinkIfExists(lessonPath(code));
+    }
+    return { ok: true, lesson: nextMeta };
   });
 }

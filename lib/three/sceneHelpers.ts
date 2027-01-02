@@ -1,12 +1,18 @@
 import type * as THREE from "three";
 import type { ShapeName } from "../engine";
-import { formatCoords, type SceneObjectSummary } from "../sceneControl";
+import {
+  cycleSelectionIndex,
+  formatCoords,
+  type SceneObjectSummary,
+} from "../sceneControl";
+
+export const ORBIT_CONTROLS_EPSILON = 1e-10;
 
 export interface OrbitCameraControls {
   target: THREE.Vector3;
   minDistance?: number;
   maxDistance?: number;
-  update: () => void;
+  update: () => boolean | void;
 }
 
 export interface SelectMeshCallbacks {
@@ -59,6 +65,48 @@ export function selectMeshByIndex(
   const p = target.position;
   callbacks.toast(
     `selected #${index + 1} ${shape} at ${formatCoords(p.x, p.y, p.z)}`,
+  );
+}
+
+export function cycleMeshSelection(
+  spawnables: readonly THREE.Mesh[],
+  selected: THREE.Mesh | null,
+  delta: number,
+  selectByIndex: (index: number) => void,
+  toast: (message: string) => void,
+): void {
+  const next = cycleSelectionIndex(
+    spawnables.length,
+    selected ? spawnables.indexOf(selected) : -1,
+    delta,
+  );
+  if (next === null) toast("no placed solids to select");
+  else selectByIndex(next);
+}
+
+export function updateOrbitControlsDirty(
+  camera: Pick<THREE.Camera, "position" | "quaternion">,
+  controls: Pick<OrbitCameraControls, "target" | "update">,
+  setInTick: (inTick: boolean) => void,
+  epsilon = ORBIT_CONTROLS_EPSILON,
+): boolean {
+  const { x: px, y: py, z: pz } = camera.position;
+  const { x: qx, y: qy, z: qz, w: qw } = camera.quaternion;
+  const { x: tx, y: ty, z: tz } = controls.target;
+  setInTick(true);
+  let updated = false;
+  try {
+    updated = Boolean(controls.update());
+  } finally {
+    setInTick(false);
+  }
+  const { position: p, quaternion: q } = camera;
+  const t = controls.target;
+  return (
+    updated ||
+    (p.x - px) ** 2 + (p.y - py) ** 2 + (p.z - pz) ** 2 > epsilon ||
+    (t.x - tx) ** 2 + (t.y - ty) ** 2 + (t.z - tz) ** 2 > epsilon ||
+    1 - Math.abs(q.x * qx + q.y * qy + q.z * qz + q.w * qw) > epsilon
   );
 }
 

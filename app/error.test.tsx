@@ -26,19 +26,26 @@ describe("Route titles and error boundary", () => {
     expect(teacherMetadata.title).toBe("Teacher desk | HANDLAB");
   });
 
-  it("sets document.title in ErrorBoundary and restores it on unmount", () => {
+  it("sets document.title in ErrorBoundary, hides raw exception text, preserves digest, and restores title on unmount", () => {
     document.title = "HANDLAB — 3D Hand Cursor";
     container = document.createElement("div");
     document.body.append(container);
     root = createRoot(container);
 
-    act(() => {
-      root?.render(
-        <ErrorBoundary error={new Error("boom")} reset={() => {}} />,
-      );
+    const err = Object.assign(new Error("raw secret stack boom"), {
+      digest: "DIGEST-99",
     });
 
-    expect(document.title).toBe("500 — Tracking interrupted | HANDLAB");
+    act(() => {
+      root?.render(<ErrorBoundary error={err} reset={() => {}} />);
+    });
+
+    expect(document.title).toBe("Workspace paused | HANDLAB");
+    expect(document.title).not.toContain("500");
+    expect(container.textContent).not.toContain("500");
+    expect(container.textContent).not.toContain("raw secret stack boom");
+    expect(container.textContent).toContain("Workspace paused");
+    expect(container.textContent).toContain("DIGEST-99");
     const main = container.querySelector("main#main-content");
     expect(main).not.toBeNull();
     expect(main?.getAttribute("tabindex")).toBe("-1");

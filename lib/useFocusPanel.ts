@@ -14,6 +14,9 @@ function handleWindowKeyDown(e: KeyboardEvent): void {
 
   const activeEl =
     typeof document !== "undefined" ? document.activeElement : null;
+  if (activeEl instanceof Element && activeEl.closest(".toast--action")) {
+    return;
+  }
   let target: ActivePanel | undefined;
 
   if (activeEl) {

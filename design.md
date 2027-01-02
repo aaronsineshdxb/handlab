@@ -119,9 +119,10 @@ tokens (`var(--space-md)`), never raw values.
 
 ## Motion
 
-- Library: motion 13.x (`motion/react`) — motion-on project as of the visual overhaul.
+- Runtime: native CSS transitions, CSS `@keyframes`, and Web Animations backed by
+  `lib/motion.ts` / `lib/useReducedMotion.ts` (zero third-party animation runtime).
 - Allowlist (max 3 primitives per view): static Dock (entrance fade + press
-  tick only — no hover magnification) · Magnet pull ≤0.3 (fine pointers only) · layoutId sliding indicator (tabs, domain pill)
+  tick only — no hover magnification) · Magnet pull ≤0.3 (fine pointers only) · transform-only sliding indicator (tabs, domain pill)
   · one-shot list stagger (AnimatedList)
   · 404 turbulence + conic border (content page only).
 - Everything else stays CSS: easings cubic-bezier(0.16, 1, 0.3, 1) `--ease-out`,

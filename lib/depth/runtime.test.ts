@@ -108,7 +108,7 @@ describe("loadDepthEstimator", () => {
 
     const result = await loadDepthEstimator({
       webgpu: true,
-      dtype: "fp16",
+      dtype: "q4f16",
       wasmPaths: customPaths,
     });
 
@@ -119,12 +119,12 @@ describe("loadDepthEstimator", () => {
     expect(pipelineMock).toHaveBeenCalledWith(
       "depth-estimation",
       DA_V2_MODEL_ID,
-      { device: "webgpu", dtype: "fp16" },
+      { device: "webgpu", dtype: "q4f16" },
     );
     expect(result).toEqual({
       estimator: fakeEstimator,
       device: "webgpu",
-      dtype: "fp16",
+      dtype: "q4f16",
     });
   });
 
@@ -139,7 +139,7 @@ describe("loadDepthEstimator", () => {
 
     const result = await loadDepthEstimator({
       webgpu: true,
-      dtype: "fp16",
+      dtype: "q4f16",
       wasmPaths: { mjs: "/ort/a.mjs", wasm: "/ort/a.wasm" },
       onFallbackToWasm,
     });
@@ -150,7 +150,7 @@ describe("loadDepthEstimator", () => {
       1,
       "depth-estimation",
       DA_V2_MODEL_ID,
-      { device: "webgpu", dtype: "fp16" },
+      { device: "webgpu", dtype: "q4f16" },
     );
     expect(pipelineMock).toHaveBeenNthCalledWith(
       2,
@@ -192,7 +192,7 @@ describe("loadDepthEstimator", () => {
     await expect(
       loadDepthEstimator({
         webgpu: true,
-        dtype: "fp16",
+        dtype: "q4f16",
         wasmPaths: { mjs: "/ort/a.mjs", wasm: "/ort/a.wasm" },
         onFallbackToWasm,
       }),

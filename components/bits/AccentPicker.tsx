@@ -5,6 +5,7 @@ import {
   ACCENTS,
   ACCENT_IDS,
   DEFAULT_CUSTOM_HEX,
+  DEFAULT_SCHEME,
   accentSwatchFor,
   applyAccent,
   currentCustomHex,
@@ -20,17 +21,9 @@ import {
  *  follow) and persists to localStorage. Swatch dots adapt to the active theme
  *  so each dot matches the rendered UI accent in both light and dark modes. */
 function AccentPicker() {
-  const [theme, setTheme] = useState<ThemeName>(() =>
-    typeof window !== "undefined" ? currentTheme() : "light",
-  );
-  const [scheme, setScheme] = useState<AccentName>(() =>
-    typeof window !== "undefined" ? currentScheme() : "teal",
-  );
-  const [custom, setCustom] = useState<string>(() =>
-    typeof window !== "undefined"
-      ? (currentCustomHex() ?? DEFAULT_CUSTOM_HEX)
-      : DEFAULT_CUSTOM_HEX,
-  );
+  const [theme, setTheme] = useState<ThemeName>("light");
+  const [scheme, setScheme] = useState<AccentName>(DEFAULT_SCHEME);
+  const [custom, setCustom] = useState<string>(DEFAULT_CUSTOM_HEX);
   useEffect(() => {
     setTheme(currentTheme());
     setScheme(currentScheme());
@@ -47,6 +40,12 @@ function AccentPicker() {
     setScheme(id);
     if (id === "custom" && hex && isValidCustomHex(hex)) setCustom(hex);
   };
+
+  const activeLabel =
+    scheme === "custom"
+      ? `Custom (${custom})`
+      : ACCENTS[scheme].label.charAt(0).toUpperCase() +
+        ACCENTS[scheme].label.slice(1);
 
   return (
     <div className="accent-picker" role="group" aria-label="Color scheme">
@@ -93,7 +92,7 @@ function AccentPicker() {
         </label>
       </div>
       <div className="m-sub accent-picker__label" aria-live="polite">
-        scheme: {scheme === "custom" ? custom : scheme}
+        Color: {activeLabel}
       </div>
     </div>
   );

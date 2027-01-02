@@ -4,7 +4,7 @@ Instructions for developers and coding agents working in `handlab` (Next.js + Re
 
 ## Prerequisites
 
-- Node.js 22 (matches `.github/workflows/ci.yml`)
+- Node.js 26 (matches `.github/workflows/ci.yml`)
 - Install dependencies:
 
 ```bash
@@ -118,6 +118,53 @@ node scripts/e2e/smoke.mjs touch --out e2e-out
 ```
 
 When debugging a failed run, inspect `e2e-out/results.json`, `e2e-out/e2e-fallback-shapes.png`, and `e2e-out/e2e-touch.png` (uploaded as the `e2e-artifacts` workflow artifact on CI failures).
+
+## Release Checklist
+
+Follow this checklist before pushing a release tag so `.github/workflows/release.yml` passes both `verify` and `verify-rust-wasm` and publishes `handlab_sw3d.wasm`, `SHA256SUMS.txt`, and build provenance attestations.
+
+### Supported tag formats
+
+- `vX.Y` — minor releases where `package.json` is `X.Y.0` (normalized to `X.Y.0` by `scripts/verify-release-tag.mjs`).
+- `vX.Y.Z` — patch releases or explicit three-part releases matching `package.json` (`X.Y.Z`).
+- `vX.Y.Z-<prerelease>` — prerelease tags (for example, `v0.10.0-rc.1`) matching `package.json` exactly; GitHub Releases marks tags containing `-` as prereleases.
+
+### Steps
+
+1. **Bump the version in both manifests** so `package.json` and `package-lock.json` stay in sync:
+
+   ```bash
+   npm version <X.Y.Z> --no-git-tag-version
+   ```
+
+2. **Verify tag parity locally** before tagging (replace `vX.Y.Z` with `vX.Y` or `vX.Y.Z`):
+
+   ```bash
+   EVENT_NAME=push REF_NAME=vX.Y.Z REF_TYPE=tag node scripts/verify-release-tag.mjs
+   ```
+
+3. **Run the full Node/Next.js CI suite**:
+
+   ```bash
+   npm ci
+   npm run audit
+   npm run lint
+   npm run format:check
+   NODE_ENV=production npm run build
+   npm run typecheck
+   npm test
+   ```
+
+4. **Verify Rust WASM build and byte-for-byte parity** (mirrors `verify-rust-wasm`):
+
+   ```bash
+   (cd rust/sw3d && cargo test --locked && cargo build --locked --target wasm32-unknown-unknown --release)
+   cmp -s rust/sw3d/target/wasm32-unknown-unknown/release/handlab_sw3d.wasm public/wasm/handlab_sw3d.wasm
+   ```
+
+5. **Optional dry run before tagging**: Trigger `.github/workflows/release.yml` manually via **Actions -> Release -> Run workflow** (`workflow_dispatch`, optionally passing a `tag` input) to confirm `verify` and `verify-rust-wasm` pass without publishing a release.
+
+6. **Commit, tag, and push**: Commit the version bump to `main`, then create and push the release tag (`git tag vX.Y.Z && git push origin vX.Y.Z`).
 
 ## Pre-commit Hooks
 

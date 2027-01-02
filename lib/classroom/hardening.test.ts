@@ -4,9 +4,21 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as hostPost } from "../../app/api/class/host/route";
 import { POST as joinPost } from "../../app/api/class/join/route";
-import { joinSession, hostSession, loadSession, recordProgress } from "./store";
+import { POST as lessonPost } from "../../app/api/class/lesson/route";
+import * as lessonValidation from "../lessons/validation";
+import {
+  closeSession,
+  hostSession,
+  joinSession,
+  loadSession,
+  recordProgress,
+} from "./store";
 import { MAX_HINTS, MAX_PROGRESS_STEP } from "./types";
-import { MAX_SMALL_BODY_BYTES, readSmallBody } from "./http";
+import {
+  MAX_LESSON_BODY_BYTES,
+  MAX_SMALL_BODY_BYTES,
+  readSmallBody,
+} from "./http";
 
 const unreachable = (): never => {
   throw new Error("unreachable");
@@ -461,5 +473,250 @@ describe("hosted lessons strip unknown fields before persistence and join", () =
         },
       ],
     });
+  });
+});
+
+describe("POST /api/class/lesson hardening", () => {
+  const lessonBaseUrl = "http://127.0.0.1:3000/api/class/lesson";
+  let lessonIpCounter = 1;
+
+  const validLesson = {
+    id: "switched-lesson",
+    title: "Switched Lesson",
+    level: "intro" as const,
+    objectives: ["Switch live"],
+    steps: [
+      {
+        id: "s1",
+        title: "Step 1",
+        prompt: "Place a cube.",
+        level: "intro" as const,
+        checks: [],
+      },
+    ],
+  };
+
+  function makeLessonRequest(
+    options: {
+      code?: string;
+      headers?: Record<string, string>;
+      body?: BodyInit;
+    } = {},
+  ): Request {
+    const url = options.code
+      ? `${lessonBaseUrl}?code=${encodeURIComponent(options.code)}`
+      : lessonBaseUrl;
+    const headers: Record<string, string> = {
+      host: "127.0.0.1:3000",
+      origin: "http://127.0.0.1:3000",
+      "sec-fetch-site": "same-origin",
+      "content-type": "application/json",
+      "x-forwarded-for": `198.51.101.${lessonIpCounter++}`,
+      ...options.headers,
+    };
+    return new Request(url, {
+      method: "POST",
+      headers,
+      body: options.body ?? JSON.stringify({ lesson: validLesson }),
+    });
+  }
+
+  it("rejects cross-origin and missing-origin requests with 403 before reading the body", async () => {
+    const sanitizeSpy = vi.spyOn(lessonValidation, "sanitizeLesson");
+    try {
+      const noOrigin = new Request(`${lessonBaseUrl}?code=AB2CD`, {
+        method: "POST",
+        headers: {
+          host: "127.0.0.1:3000",
+          "content-type": "text/plain",
+          "x-forwarded-for": `198.51.101.${lessonIpCounter++}`,
+        },
+        body: '{"lesson":{}}',
+      });
+      const res1 = await lessonPost(noOrigin);
+      expect(res1.status).toBe(403);
+      expect(noOrigin.bodyUsed).toBe(false);
+
+      const crossOrigin = makeLessonRequest({
+        code: "AB2CD",
+        headers: {
+          origin: "http://evil.example",
+          "sec-fetch-site": "cross-site",
+        },
+        body: '{"lesson":{}}',
+      });
+      expect((await lessonPost(crossOrigin)).status).toBe(403);
+      expect(crossOrigin.bodyUsed).toBe(false);
+      expect(sanitizeSpy).not.toHaveBeenCalled();
+    } finally {
+      sanitizeSpy.mockRestore();
+    }
+  });
+
+  it("rejects non-JSON Content-Type with 415 before reading or validating the body", async () => {
+    const sanitizeSpy = vi.spyOn(lessonValidation, "sanitizeLesson");
+    try {
+      const req = makeLessonRequest({
+        code: "AB2CD",
+        headers: {
+          "content-type": "text/plain",
+          "x-host-token": "not-a-valid-token",
+        },
+        body: '{"lesson":{}}',
+      });
+      const res = await lessonPost(req);
+      expect(res.status).toBe(415);
+      const body = (await res.json()) as { error: string };
+      expect(body.error).not.toContain(
+        "assigned lesson JSON failed validation",
+      );
+      expect(req.bodyUsed).toBe(false);
+      expect(sanitizeSpy).not.toHaveBeenCalled();
+    } finally {
+      sanitizeSpy.mockRestore();
+    }
+  });
+
+  it("rejects unauthenticated requests missing x-host-token with 401 before reading the body", async () => {
+    const sanitizeSpy = vi.spyOn(lessonValidation, "sanitizeLesson");
+    try {
+      const req = makeLessonRequest({
+        code: "AB2CD",
+        headers: {
+          "content-length": String(MAX_LESSON_BODY_BYTES + 1),
+        },
+        body: '{"lesson":{}}',
+      });
+      const res = await lessonPost(req);
+      expect(res.status).toBe(401);
+      expect(req.bodyUsed).toBe(false);
+      expect(sanitizeSpy).not.toHaveBeenCalled();
+    } finally {
+      sanitizeSpy.mockRestore();
+    }
+  });
+
+  it("returns uniform 404 for unknown codes or wrong tokens and 410 for closed sessions before reading the body", async () => {
+    const hosted = await hostSession(null);
+    if ("error" in hosted) return unreachable();
+
+    const sanitizeSpy = vi.spyOn(lessonValidation, "sanitizeLesson");
+    try {
+      const unknownReq = makeLessonRequest({
+        code: "ZZZZZ",
+        headers: { "x-host-token": hosted.token },
+        body: '{"lesson":{}}',
+      });
+      const unknownRes = await lessonPost(unknownReq);
+      expect(unknownRes.status).toBe(404);
+      expect(await unknownRes.json()).toEqual({ error: "class not found" });
+      expect(unknownReq.bodyUsed).toBe(false);
+
+      const wrongTokenReq = makeLessonRequest({
+        code: hosted.code,
+        headers: { "x-host-token": "wrong-token" },
+        body: '{"lesson":{}}',
+      });
+      const wrongTokenRes = await lessonPost(wrongTokenReq);
+      expect(wrongTokenRes.status).toBe(404);
+      expect(await wrongTokenRes.json()).toEqual({ error: "class not found" });
+      expect(wrongTokenReq.bodyUsed).toBe(false);
+
+      expect((await closeSession(hosted.code, hosted.token)).ok).toBe(true);
+      const closedReq = makeLessonRequest({
+        code: hosted.code,
+        headers: { "x-host-token": hosted.token },
+        body: '{"lesson":{}}',
+      });
+      const closedRes = await lessonPost(closedReq);
+      expect(closedRes.status).toBe(410);
+      expect(await closedRes.json()).toEqual({ error: "this class has ended" });
+      expect(closedReq.bodyUsed).toBe(false);
+      expect(sanitizeSpy).not.toHaveBeenCalled();
+    } finally {
+      sanitizeSpy.mockRestore();
+    }
+  });
+
+  it("rate-limits burst requests from the same client IP with 429 and retry-after", async () => {
+    const hosted = await hostSession(null);
+    if ("error" in hosted) return unreachable();
+    const ip = "203.0.113.88";
+
+    for (let i = 0; i < 10; i++) {
+      const req = makeLessonRequest({
+        code: hosted.code,
+        headers: { "x-forwarded-for": ip },
+        body: '{"lesson":{}}',
+      });
+      expect((await lessonPost(req)).status).toBe(401);
+      expect(req.bodyUsed).toBe(false);
+    }
+
+    const throttled = makeLessonRequest({
+      code: hosted.code,
+      headers: {
+        "x-forwarded-for": ip,
+        "x-host-token": hosted.token,
+      },
+      body: '{"lesson":{}}',
+    });
+    const res = await lessonPost(throttled);
+    expect(res.status).toBe(429);
+    expect(Number(res.headers.get("retry-after"))).toBeGreaterThanOrEqual(1);
+    expect(throttled.bodyUsed).toBe(false);
+  });
+
+  it("enforces MAX_LESSON_BODY_BYTES, validates once, accepts x-class-code, and updates or clears atomically", async () => {
+    const hosted = await hostSession(null);
+    if ("error" in hosted) return unreachable();
+
+    const oversize = makeLessonRequest({
+      code: hosted.code,
+      headers: {
+        "x-host-token": hosted.token,
+        "content-length": String(MAX_LESSON_BODY_BYTES + 1),
+      },
+      body: "{}",
+    });
+    expect((await lessonPost(oversize)).status).toBe(413);
+
+    const invalidPayload = makeLessonRequest({
+      code: hosted.code,
+      headers: { "x-host-token": hosted.token },
+      body: JSON.stringify({
+        lesson: { id: "bad-lesson", steps: [] },
+      }),
+    });
+    expect((await lessonPost(invalidPayload)).status).toBe(400);
+
+    const sanitizeSpy = vi.spyOn(lessonValidation, "sanitizeLesson");
+    try {
+      const okReq = makeLessonRequest({
+        code: hosted.code,
+        headers: { "x-host-token": hosted.token },
+        body: JSON.stringify({ lesson: validLesson }),
+      });
+      const okRes = await lessonPost(okReq);
+      expect(okRes.status).toBe(200);
+      expect(await okRes.json()).toEqual({
+        ok: true,
+        lesson: { id: "switched-lesson", title: "Switched Lesson" },
+      });
+      expect(sanitizeSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      sanitizeSpy.mockRestore();
+    }
+
+    const clearReq = makeLessonRequest({
+      headers: {
+        "x-class-code": hosted.code,
+        "x-host-token": hosted.token,
+      },
+      body: JSON.stringify({ lesson: null }),
+    });
+    const clearRes = await lessonPost(clearReq);
+    expect(clearRes.status).toBe(200);
+    expect(await clearRes.json()).toEqual({ ok: true, lesson: null });
   });
 });

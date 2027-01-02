@@ -5,14 +5,17 @@ import NumericCard from "./NumericCard";
 import QuizCard from "./QuizCard";
 import SegmentedControl from "./bits/SegmentedControl";
 import AnimatedList from "./bits/AnimatedList";
-import { CheckIcon } from "./icons";
+import Button from "./bits/Button";
+import { ArrowLeftIcon, CheckIcon, SHAPE_LABELS } from "./icons";
 import { useStatusAnnouncer } from "./LiveAnnouncer";
-import type {
-  CheckKind,
-  Lesson,
-  NumericCheck,
-  Progress,
-  QuizCheck,
+import type { ShapeName } from "../lib/engine";
+import {
+  LEVEL_LABELS,
+  type CheckKind,
+  type Lesson,
+  type NumericCheck,
+  type Progress,
+  type QuizCheck,
 } from "../lib/lessons/types";
 import { evalCheck, type SceneSnap } from "../lib/lessons/checks";
 import {
@@ -31,8 +34,12 @@ export type LessonPanelView = "lessons" | "courses";
  *  a blocked step explains what the student still has to do. */
 export function describeCheck(check: CheckKind): string {
   switch (check.kind) {
-    case "place-count":
-      return `Place ${check.count} × ${check.shape}`;
+    case "place-count": {
+      const shapeLabel = Object.hasOwn(SHAPE_LABELS, check.shape)
+        ? SHAPE_LABELS[check.shape as ShapeName]
+        : check.shape;
+      return `Place ${check.count} × ${shapeLabel}`;
+    }
     case "chain-closed":
       return `Close a loop of ${check.minPoints}+ points`;
     case "area-gt":
@@ -60,6 +67,26 @@ export function getVisibleStepIndexes(
     if (levelMode === "both" || step.level === levelMode) indexes.push(index);
     return indexes;
   }, []);
+}
+
+export function matchesLevelMode(
+  lesson: Lesson,
+  levelMode: LessonLevelMode,
+): boolean {
+  return (
+    levelMode === "both" || getVisibleStepIndexes(lesson, levelMode).length > 0
+  );
+}
+
+function levelModeLabel(levelMode: LessonLevelMode): string {
+  switch (levelMode) {
+    case "intro":
+      return "Easy";
+    case "advanced":
+      return "Advanced";
+    default:
+      return "Both";
+  }
 }
 
 interface NextLessonCandidate {
@@ -140,6 +167,11 @@ export interface LessonPanelProps {
    *  otherwise reset the tab to "lessons" every time it reopens. */
   view?: LessonPanelView;
   onViewChange?: (view: LessonPanelView) => void;
+  /** Difficulty level filter. Uncontrolled unless `levelMode` is given: the
+   *  lab owns it because closing its drawer unmounts this panel, which would
+   *  otherwise reset the filter to "both" every time it reopens. */
+  levelMode?: LessonLevelMode;
+  onLevelModeChange?: (levelMode: LessonLevelMode) => void;
 }
 
 function LessonPanel({
@@ -162,9 +194,16 @@ function LessonPanel({
   onHintUsed,
   view: viewProp,
   onViewChange,
+  levelMode: levelModeProp,
+  onLevelModeChange,
 }: LessonPanelProps) {
   const lesson = lessons.find(({ id }) => id === active);
-  const [levelMode, setLevelMode] = useState<LessonLevelMode>("both");
+  const [ownLevelMode, setOwnLevelMode] = useState<LessonLevelMode>("both");
+  const levelMode = levelModeProp ?? ownLevelMode;
+  const setLevelMode = (next: LessonLevelMode) => {
+    if (levelModeProp === undefined) setOwnLevelMode(next);
+    onLevelModeChange?.(next);
+  };
   const [ownView, setOwnView] = useState<LessonPanelView>("lessons");
   const view = viewProp ?? ownView;
   const setView = onViewChange ?? setOwnView;
@@ -182,6 +221,12 @@ function LessonPanel({
   const stepHeadingRef = useRef<HTMLHeadingElement>(null);
   const backBtnRef = useRef<HTMLButtonElement>(null);
   const nextBtnRef = useRef<HTMLButtonElement>(null);
+  const allLessonsBtnRef = useRef<HTMLButtonElement>(null);
+  const returnLessonIdRef = useRef<string | null>(null);
+  const returnLessonBtnRef = useRef<HTMLButtonElement>(null);
+  const lessonBtnMapRef = useRef(new Map<string, HTMLButtonElement>());
+  const activeLessonBtnRef = useRef<HTMLButtonElement | null>(null);
+  const firstLessonBtnRef = useRef<HTMLButtonElement | null>(null);
   const requestFocus = useFocusTransition();
   const { announce } = useStatusAnnouncer();
   const visibleStepIndexes = lesson
@@ -324,22 +369,75 @@ function LessonPanel({
   const isFinalStepComplete = Boolean(
     lesson && step && nextStepIdx === undefined && !stepBlocked,
   );
+  const filteredLessons = lessons.filter((entry) =>
+    matchesLevelMode(entry, levelMode),
+  );
+  const visiblePlaylists = (playlists ?? [])
+    .map((playlist) => {
+      const entries = playlist.lessonIds.flatMap((id, index) => {
+        const entry = lessons.find(({ id: lid }) => lid === id);
+        if (!entry || !matchesLevelMode(entry, levelMode)) return [];
+        return [{ id, entry, index }];
+      });
+      return { playlist, entries };
+    })
+    .filter(({ entries }) => entries.length > 0);
   const nextLessonCandidate =
     lesson && isFinalStepComplete
-      ? getNextLessonCandidate(lesson, lessons, playlists, progressAll, view)
+      ? getNextLessonCandidate(
+          lesson,
+          filteredLessons,
+          playlists,
+          progressAll,
+          view,
+        )
       : null;
-  const totalVisibleSteps = Math.max(
-    visibleStepIndexes.length,
-    lesson?.steps.length ?? 1,
-  );
+  const totalVisibleSteps = visibleStepIndexes.length;
   const activeStepNumber =
     activeStepPosition >= 0 ? activeStepPosition + 1 : stepIdx + 1;
+  const resumeVisiblePosition = visibleStepIndexes.indexOf(resumeStepIdx);
   const progressLabel = progress?.done
     ? "Completed"
-    : resumeStepIdx !== stepIdx
-      ? `Resume · Step ${resumeStepIdx + 1}`
-      : `Step ${activeStepNumber} of ${totalVisibleSteps}`;
+    : totalVisibleSteps === 0
+      ? "0 steps at this level"
+      : resumeVisiblePosition >= 0 && resumeStepIdx !== stepIdx
+        ? `Resume · Step ${resumeVisiblePosition + 1}`
+        : `Step ${activeStepNumber} of ${totalVisibleSteps}`;
+  const hasIntroSteps = lesson?.steps.some((s) => s.level === "intro") ?? false;
+  const hasAdvancedSteps =
+    lesson?.steps.some((s) => s.level === "advanced") ?? false;
+  const availableLevel: LessonLevelMode | null =
+    hasIntroSteps && !hasAdvancedSteps
+      ? "intro"
+      : !hasIntroSteps && hasAdvancedSteps
+        ? "advanced"
+        : hasIntroSteps && hasAdvancedSteps
+          ? "both"
+          : null;
   const completionScorePercent = progress ? scorePercent : 100;
+  const prevFinalStepCompleteRef = useRef(isFinalStepComplete);
+
+  useEffect(() => {
+    if (isFinalStepComplete && !prevFinalStepCompleteRef.current && lesson) {
+      announce(
+        `${lesson.title} complete. Score: ${completionScorePercent}%.`,
+        "polite",
+      );
+    }
+    prevFinalStepCompleteRef.current = isFinalStepComplete;
+  }, [announce, completionScorePercent, isFinalStepComplete, lesson]);
+
+  const primeLessonListRefs = (targetLessonId: string): void => {
+    activeLessonBtnRef.current =
+      lessonBtnMapRef.current.get(targetLessonId) ?? null;
+    firstLessonBtnRef.current = null;
+    for (const el of lessonBtnMapRef.current.values()) {
+      if (el.isConnected && !el.disabled) {
+        firstLessonBtnRef.current = el;
+        break;
+      }
+    }
+  };
 
   const resetQuiz = () => {
     setCompletedQuizKey(null);
@@ -353,6 +451,45 @@ function LessonPanel({
   const hintShown = hintRevealed || fails >= 1;
   const ghostAvailable = fails >= 1 || hintRevealed;
   const hasVars = !!lesson?.vars && Object.keys(lesson.vars).length > 0;
+  const focusedEmbedded = embedded && Boolean(lesson);
+  const showBrowseView = !focusedEmbedded;
+
+  const bindLessonBtnRef =
+    (id: string) =>
+    (el: HTMLButtonElement | null): void => {
+      if (el) lessonBtnMapRef.current.set(id, el);
+      else lessonBtnMapRef.current.delete(id);
+      if (el && id === returnLessonIdRef.current) {
+        returnLessonBtnRef.current = el;
+      } else if (!el && id === returnLessonIdRef.current) {
+        returnLessonBtnRef.current = null;
+      }
+    };
+
+  const handleSelectLesson = (id: string) => {
+    if (embedded && id !== active) {
+      requestFocus([stepHeadingRef, allLessonsBtnRef]);
+    }
+    onSelect(id);
+  };
+
+  const handleBackToLessons = () => {
+    if (!lesson) return;
+    if (embedded) {
+      returnLessonIdRef.current = lesson.id;
+      requestFocus(returnLessonBtnRef);
+    } else {
+      primeLessonListRefs(lesson.id);
+      requestFocus([
+        activeLessonBtnRef,
+        firstLessonBtnRef,
+        stepHeadingRef,
+        backBtnRef,
+      ]);
+    }
+    resetQuiz();
+    onSelect(lesson.id);
+  };
 
   const Container = embedded ? "div" : "aside";
   const containerProps = embedded
@@ -362,140 +499,242 @@ function LessonPanel({
   return (
     <Container {...containerProps}>
       {!embedded && <h2>LESSONS</h2>}
-      <div className="lesson-panel__seg">
-        <SegmentedControl
-          label="Lesson level mode"
-          value={levelMode}
-          onChange={setLevelMode}
-          options={[
-            { id: "intro", label: "Easy" },
-            { id: "advanced", label: "Advanced" },
-            { id: "both", label: "Both" },
-          ]}
-        />
-      </div>
-      {playlists && playlists.length > 0 && (
-        <div className="lesson-panel__seg">
-          <SegmentedControl
-            label="Browse mode"
-            value={view}
-            onChange={setView}
-            options={[
-              { id: "lessons", label: "Lessons" },
-              { id: "courses", label: "Courses" },
-            ]}
-          />
-        </div>
-      )}
-      {showReroll && hasVars && (
-        <div className="lesson-panel__seg">
-          <button type="button" className="btn ghost" onClick={onReroll}>
-            New numbers
-          </button>
-        </div>
-      )}
-      {lesson && progress && (
-        <div className="lesson-panel__progress">
-          <span className="m-sub">
-            {progress.done ? (
-              <>
-                Completed · <strong>{lesson.title}</strong>
-              </>
-            ) : (
-              progressLabel
+
+      {focusedEmbedded && lesson && (
+        <div className="lesson-panel__active-top">
+          <div className="lesson-panel__active-bar">
+            <Button
+              ref={allLessonsBtnRef}
+              variant="secondary"
+              className="lesson-panel__all-btn"
+              onClick={handleBackToLessons}
+            >
+              <ArrowLeftIcon size={13} />
+              <span>All lessons</span>
+            </Button>
+            <span
+              role="progressbar"
+              aria-label="Lesson score"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={scorePercent}
+              className="lesson-panel__ring"
+              style={{
+                background: `conic-gradient(var(--color-good) ${scorePercent}%, var(--color-rule) 0)`,
+              }}
+            >
+              <span className="lesson-panel__ring-inner">{scorePercent}%</span>
+            </span>
+          </div>
+          <div className="lesson-panel__active-head">
+            <h3 className="lesson-panel__active-title">{lesson.title}</h3>
+            <span className="lesson-panel__level-badge">{lesson.level}</span>
+            {showReroll && hasVars && (
+              <Button
+                variant="compact"
+                className="lesson-panel__reroll-btn"
+                onClick={onReroll}
+              >
+                New numbers
+              </Button>
             )}
-          </span>
-          <span
-            role="progressbar"
-            aria-label="Lesson score"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={scorePercent}
-            className="lesson-panel__ring"
-            style={{
-              background: `conic-gradient(var(--color-good) ${scorePercent}%, var(--color-rule) 0)`,
-            }}
-          >
-            <span className="lesson-panel__ring-inner">{scorePercent}%</span>
-          </span>
+          </div>
         </div>
       )}
-      {view === "lessons" ? (
-        <nav aria-label="Lesson list">
-          <AnimatedList>
-            {lessons.map(({ id, title, level }) => (
-              <button
-                key={id}
-                type="button"
-                className={"mini" + (active === id ? " active" : "")}
-                aria-pressed={active === id}
-                onClick={() => onSelect(id)}
+
+      {showBrowseView && (
+        <>
+          <div className="lesson-panel__seg">
+            <SegmentedControl
+              label="Lesson level mode"
+              value={levelMode}
+              onChange={setLevelMode}
+              options={[
+                { id: "intro", label: "Easy" },
+                { id: "advanced", label: "Advanced" },
+                { id: "both", label: "Both" },
+              ]}
+            />
+          </div>
+          {playlists && playlists.length > 0 && (
+            <div className="lesson-panel__seg">
+              <SegmentedControl
+                label="Browse mode"
+                value={view}
+                onChange={setView}
+                options={[
+                  { id: "lessons", label: "Lessons" },
+                  { id: "courses", label: "Courses" },
+                ]}
+              />
+            </div>
+          )}
+          {showReroll && hasVars && (
+            <div className="lesson-panel__seg">
+              <Button variant="secondary" onClick={onReroll}>
+                New numbers
+              </Button>
+            </div>
+          )}
+          {lesson && progress && (
+            <div className="lesson-panel__progress">
+              <span className="m-sub">
+                {progress.done ? (
+                  <>
+                    Completed · <strong>{lesson.title}</strong>
+                  </>
+                ) : (
+                  progressLabel
+                )}
+              </span>
+              <span
+                role="progressbar"
+                aria-label="Lesson score"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={scorePercent}
+                className="lesson-panel__ring"
+                style={{
+                  background: `conic-gradient(var(--color-good) ${scorePercent}%, var(--color-rule) 0)`,
+                }}
               >
-                {title} · {level}
-              </button>
-            ))}
-          </AnimatedList>
-        </nav>
-      ) : (
-        <div className="lesson-playlists">
-          {(playlists ?? []).map((playlist) => {
-            const unlockedUpTo = firstLockedIndex(
-              playlist,
-              lessons,
-              progressAll ?? {},
-            );
-            const complete = isPlaylistComplete(
-              playlist,
-              lessons,
-              progressAll ?? {},
-            );
-            return (
-              <section
-                key={playlist.id}
-                className="lesson-playlist"
-                aria-label={playlist.title}
-              >
-                <h3 className="solid-math__h lesson-playlist__title">
-                  {playlist.title}
-                  {complete && (
-                    <span className="lesson-playlist__badge">
-                      <CheckIcon size={13} aria-hidden="true" />
-                      <span className="sr-only">Course complete</span>
-                    </span>
-                  )}
-                </h3>
-                <ol className="lesson-playlist__list">
-                  {playlist.lessonIds.map((id, index) => {
-                    const entry = lessons.find(({ id: lid }) => lid === id);
-                    if (!entry) return null;
-                    const locked = index >= unlockedUpTo;
-                    const done = progressAll?.[id]?.done === true;
-                    return (
-                      <li key={id}>
-                        <button
-                          type="button"
-                          className={"mini" + (active === id ? " active" : "")}
-                          aria-pressed={active === id}
-                          disabled={locked}
-                          title={
-                            locked
-                              ? "Finish the previous lesson to unlock"
-                              : undefined
-                          }
-                          onClick={() => onSelect(id)}
-                        >
-                          {done ? "✓ " : ""}
-                          {entry.title}
-                          {locked ? " · locked" : ""}
-                        </button>
-                      </li>
+                <span className="lesson-panel__ring-inner">
+                  {scorePercent}%
+                </span>
+              </span>
+            </div>
+          )}
+          {view === "lessons" ? (
+            <nav aria-label="Lesson list">
+              {levelMode !== "both" && (
+                <p
+                  className="m-sub lesson-panel__filter-count"
+                  aria-live="polite"
+                >
+                  Showing {filteredLessons.length} {levelModeLabel(levelMode)}{" "}
+                  {filteredLessons.length === 1 ? "lesson" : "lessons"}
+                </p>
+              )}
+              {filteredLessons.length > 0 ? (
+                <AnimatedList>
+                  {filteredLessons.map(({ id, title, level }) => (
+                    <Button
+                      key={id}
+                      ref={bindLessonBtnRef(id)}
+                      variant="compact"
+                      active={active === id}
+                      aria-pressed={active === id}
+                      onClick={() => handleSelectLesson(id)}
+                    >
+                      {title} · {LEVEL_LABELS[level]}
+                    </Button>
+                  ))}
+                </AnimatedList>
+              ) : (
+                levelMode !== "both" && (
+                  <div className="lesson-recovery" role="status">
+                    <p className="m-sub lesson-recovery__text">
+                      No {levelModeLabel(levelMode)} lessons match this filter.
+                    </p>
+                    <div className="lesson-recovery__actions">
+                      <Button
+                        variant="primary"
+                        onClick={() => setLevelMode("both")}
+                      >
+                        Switch to Both
+                      </Button>
+                    </div>
+                  </div>
+                )
+              )}
+            </nav>
+          ) : (
+            <div className="lesson-playlists">
+              {levelMode !== "both" && (
+                <p
+                  className="m-sub lesson-panel__filter-count"
+                  aria-live="polite"
+                >
+                  Showing {visiblePlaylists.length} {levelModeLabel(levelMode)}{" "}
+                  {visiblePlaylists.length === 1 ? "course" : "courses"}
+                </p>
+              )}
+              {visiblePlaylists.length > 0
+                ? visiblePlaylists.map(({ playlist, entries }) => {
+                    const unlockedUpTo = firstLockedIndex(
+                      playlist,
+                      lessons,
+                      progressAll ?? {},
                     );
-                  })}
-                </ol>
-              </section>
-            );
-          })}
-        </div>
+                    const complete = isPlaylistComplete(
+                      playlist,
+                      lessons,
+                      progressAll ?? {},
+                    );
+                    return (
+                      <section
+                        key={playlist.id}
+                        className="lesson-playlist"
+                        aria-label={playlist.title}
+                      >
+                        <h3 className="solid-math__h lesson-playlist__title">
+                          {playlist.title}
+                          {complete && (
+                            <span className="lesson-playlist__badge">
+                              <CheckIcon size={13} aria-hidden="true" />
+                              <span className="sr-only">Course complete</span>
+                            </span>
+                          )}
+                        </h3>
+                        <ol className="lesson-playlist__list">
+                          {entries.map(({ id, entry, index }) => {
+                            const locked = index >= unlockedUpTo;
+                            const done = progressAll?.[id]?.done === true;
+                            return (
+                              <li key={id}>
+                                <Button
+                                  ref={bindLessonBtnRef(id)}
+                                  variant="compact"
+                                  active={active === id}
+                                  aria-pressed={active === id}
+                                  disabled={locked}
+                                  title={
+                                    locked
+                                      ? "Finish the previous lesson to unlock"
+                                      : undefined
+                                  }
+                                  onClick={() => handleSelectLesson(id)}
+                                >
+                                  {done ? "✓ " : ""}
+                                  {entry.title}
+                                  {locked ? " · locked" : ""}
+                                </Button>
+                              </li>
+                            );
+                          })}
+                        </ol>
+                      </section>
+                    );
+                  })
+                : levelMode !== "both" && (
+                    <div className="lesson-recovery" role="status">
+                      <p className="m-sub lesson-recovery__text">
+                        No {levelModeLabel(levelMode)} courses match this
+                        filter.
+                      </p>
+                      <div className="lesson-recovery__actions">
+                        <Button
+                          variant="primary"
+                          onClick={() => setLevelMode("both")}
+                        >
+                          Switch to Both
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+            </div>
+          )}
+        </>
       )}
 
       {/* Persistent live region mounted before text updates */}
@@ -518,11 +757,41 @@ function LessonPanel({
             ))}
           </ul>
 
-          {visibleStepIndexes.length === 0 && (
-            <p className="m-sub" role="status">
-              No steps are available for this lesson at the selected level.
-            </p>
-          )}
+          {visibleStepIndexes.length === 0 &&
+            (lesson.steps.length === 0 ? (
+              <p className="m-sub" role="status">
+                No steps are available for this lesson at the selected level.
+              </p>
+            ) : (
+              <section
+                className="lesson-recovery"
+                role="status"
+                aria-label="No matching steps"
+              >
+                <p className="lesson-recovery__text">
+                  {availableLevel === "intro" || availableLevel === "advanced"
+                    ? `${lesson.title} only has ${levelModeLabel(availableLevel)} steps.`
+                    : `${lesson.title} has no steps at the ${levelModeLabel(levelMode)} level.`}
+                </p>
+                <div className="lesson-recovery__actions">
+                  <Button
+                    variant="primary"
+                    onClick={() => setLevelMode("both")}
+                  >
+                    Switch to Both
+                  </Button>
+                  {(availableLevel === "intro" ||
+                    availableLevel === "advanced") && (
+                    <Button
+                      variant="secondary"
+                      onClick={() => setLevelMode(availableLevel)}
+                    >
+                      Show {levelModeLabel(availableLevel)} steps
+                    </Button>
+                  )}
+                </div>
+              </section>
+            ))}
 
           {step && (
             <>
@@ -534,15 +803,15 @@ function LessonPanel({
                 >
                   Step {activeStepPosition + 1} of {visibleStepIndexes.length}
                 </h3>
-                <p>{step.title}</p>
+                <p className="lesson-panel__step-title">{step.title}</p>
               </div>
               <p className="lesson-panel__prompt lesson-panel__text">
                 {step.prompt}
               </p>
               {step.hint && !hintShown && (
-                <button
-                  type="button"
-                  className="btn ghost lesson-panel__ladder-btn"
+                <Button
+                  variant="secondary"
+                  className="lesson-panel__ladder-btn"
                   onClick={() => {
                     requestFocus(hintTextRef);
                     setHintRevealed(true);
@@ -551,7 +820,7 @@ function LessonPanel({
                   }}
                 >
                   Show hint
-                </button>
+                </Button>
               )}
               {step.hint && hintShown && (
                 <p
@@ -563,9 +832,9 @@ function LessonPanel({
                 </p>
               )}
               {step.solution && ghostAvailable && (
-                <button
-                  type="button"
-                  className="btn ghost lesson-panel__ladder-btn"
+                <Button
+                  variant="secondary"
+                  className="lesson-panel__ladder-btn"
                   aria-pressed={ghostOn}
                   onClick={() => {
                     if (ghostOn) {
@@ -586,7 +855,7 @@ function LessonPanel({
                   }}
                 >
                   {ghostOn ? "Hide guide" : "Show me"}
-                </button>
+                </Button>
               )}
               {checkStatus.length > 0 && (
                 <ul
@@ -636,45 +905,44 @@ function LessonPanel({
             </>
           )}
 
-          {(!isFinalStepComplete || previousStepIdx !== undefined) && (
-            <div className="tool-row lesson-panel__nav">
-              <button
-                ref={backBtnRef}
-                type="button"
-                className="btn ghost"
-                disabled={previousStepIdx === undefined}
-                onClick={() => {
-                  if (previousStepIdx === undefined) return;
-                  requestFocus([nextBtnRef, stepHeadingRef]);
-                  resetQuiz();
-                  onBack(previousStepIdx);
-                }}
-              >
-                Back
-              </button>
-              {!isFinalStepComplete && (
-                <button
-                  ref={nextBtnRef}
-                  type="button"
-                  className="btn"
-                  disabled={nextStepIdx === undefined || stepBlocked}
-                  aria-describedby={
-                    nextStepIdx !== undefined && stepBlocked
-                      ? "next-blocked"
-                      : undefined
-                  }
+          {!(visibleStepIndexes.length === 0 && lesson.steps.length > 0) &&
+            (!isFinalStepComplete || previousStepIdx !== undefined) && (
+              <div className="tool-row lesson-panel__nav">
+                <Button
+                  ref={backBtnRef}
+                  variant="secondary"
+                  disabled={previousStepIdx === undefined}
                   onClick={() => {
-                    if (nextStepIdx === undefined) return;
-                    requestFocus([stepHeadingRef, backBtnRef]);
+                    if (previousStepIdx === undefined) return;
+                    requestFocus([nextBtnRef, stepHeadingRef]);
                     resetQuiz();
-                    onNext(nextStepIdx);
+                    onBack(previousStepIdx);
                   }}
                 >
-                  Next
-                </button>
-              )}
-            </div>
-          )}
+                  Back
+                </Button>
+                {!isFinalStepComplete && (
+                  <Button
+                    ref={nextBtnRef}
+                    variant="primary"
+                    disabled={nextStepIdx === undefined || stepBlocked}
+                    aria-describedby={
+                      nextStepIdx !== undefined && stepBlocked
+                        ? "next-blocked"
+                        : undefined
+                    }
+                    onClick={() => {
+                      if (nextStepIdx === undefined) return;
+                      requestFocus([stepHeadingRef, backBtnRef]);
+                      resetQuiz();
+                      onNext(nextStepIdx);
+                    }}
+                  >
+                    Next
+                  </Button>
+                )}
+              </div>
+            )}
           {isFinalStepComplete && lesson && (
             <section
               className="lesson-complete"
@@ -707,9 +975,8 @@ function LessonPanel({
               </div>
               <div className="lesson-complete__actions">
                 {nextLessonCandidate && (
-                  <button
-                    type="button"
-                    className="btn"
+                  <Button
+                    variant="primary"
                     disabled={!nextLessonCandidate.unlocked}
                     title={
                       nextLessonCandidate.unlocked
@@ -718,23 +985,23 @@ function LessonPanel({
                     }
                     onClick={() => {
                       if (!nextLessonCandidate.unlocked) return;
+                      primeLessonListRefs(nextLessonCandidate.lesson.id);
+                      requestFocus([
+                        stepHeadingRef,
+                        backBtnRef,
+                        activeLessonBtnRef,
+                        firstLessonBtnRef,
+                      ]);
                       resetQuiz();
                       onSelect(nextLessonCandidate.lesson.id);
                     }}
                   >
                     Next lesson: {nextLessonCandidate.lesson.title}
-                  </button>
+                  </Button>
                 )}
-                <button
-                  type="button"
-                  className="btn ghost"
-                  onClick={() => {
-                    resetQuiz();
-                    onSelect(lesson.id);
-                  }}
-                >
+                <Button variant="secondary" onClick={handleBackToLessons}>
                   Back to lessons
-                </button>
+                </Button>
               </div>
             </section>
           )}

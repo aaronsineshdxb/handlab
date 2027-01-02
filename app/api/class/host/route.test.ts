@@ -63,4 +63,40 @@ describe("POST /api/class/host lesson ID validation", () => {
     const res = await POST(makeHostReq(baseLesson));
     expect(res.status).toBe(201);
   });
+
+  it("returns 400 with structured field-level issues when lesson fields fail validation", async () => {
+    const invalidLesson = {
+      ...baseLesson,
+      steps: [
+        baseLesson.steps[0],
+        {
+          id: "step-2",
+          title: "",
+          prompt: "Measure an angle.",
+          level: "intro" as const,
+          checks: [{ kind: "angle-at", min: -5, max: 90 }],
+        },
+      ],
+    };
+    const res = await POST(makeHostReq(invalidLesson));
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as {
+      error: string;
+      issues: Array<{ path: string; label: string; reason: string }>;
+    };
+    expect(body.error).toContain("Step 2 title");
+    expect(body.error).toContain("Step 2 check 1");
+    expect(body.issues).toEqual([
+      {
+        path: "steps[1].title",
+        label: "Step 2 title",
+        reason: "Add a short title for this step.",
+      },
+      {
+        path: "steps[1].checks[0].min",
+        label: "Step 2 check 1",
+        reason: "Angle minimum must be between 0 and 180.",
+      },
+    ]);
+  });
 });

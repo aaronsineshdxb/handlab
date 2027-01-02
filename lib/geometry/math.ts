@@ -529,3 +529,71 @@ export function spawnScaleFor(
       return [ratio(d.r, base.r), ratio(d.h, base.h), ratio(d.r, base.r)];
   }
 }
+
+/**
+ * Pure inverse of spawnScaleFor: converts a solid's [sx, sy, sz] scale back
+ * into clamped ShapeDims values for the given shape so selecting any solid in
+ * the scene syncs the bottom sliders and SolidMath readouts accurately.
+ */
+export function dimsFromScale(
+  id: ShowcaseShapeId,
+  scale: readonly [number, number, number],
+): Required<Pick<ShapeDims, "a" | "w" | "h" | "d" | "r" | "R">> {
+  const def = SHAPE_DEFS[id];
+  const base = def.defaults;
+  const out = dimsFor(id);
+  const clampScale = (v: number): number =>
+    Number.isFinite(v) ? Math.min(4, Math.max(0.2, v)) : 1;
+  const sx = clampScale(scale[0]);
+  const sy = clampScale(scale[1]);
+  const sz = clampScale(scale[2]);
+  const paramByKey = new Map(def.params.map((p) => [p.key, p]));
+  const clampDim = (key: keyof ShapeDims, raw: number): number => {
+    const fallback = base[key];
+    const v = Number.isFinite(raw) ? raw : fallback;
+    const p = paramByKey.get(key);
+    if (!p) return v;
+    return Math.min(p.max, Math.max(p.min, v));
+  };
+
+  switch (id) {
+    case "cube":
+    case "icosa":
+    case "tetra":
+    case "octa": {
+      out.a = clampDim("a", base.a * ((sx + sy + sz) / 3));
+      break;
+    }
+    case "sphere":
+    case "dome": {
+      out.r = clampDim("r", base.r * ((sx + sy + sz) / 3));
+      break;
+    }
+    case "cylinder":
+    case "cone":
+    case "capsule": {
+      out.r = clampDim("r", base.r * ((sx + sz) / 2));
+      out.h = clampDim("h", base.h * sy);
+      break;
+    }
+    case "prism": {
+      out.w = clampDim("w", base.w * sx);
+      out.h = clampDim("h", base.h * sy);
+      out.d = clampDim("d", base.d * sz);
+      break;
+    }
+    case "pyramid":
+    case "hexPrism":
+    case "triPrism": {
+      out.a = clampDim("a", base.a * ((sx + sz) / 2));
+      out.h = clampDim("h", base.h * sy);
+      break;
+    }
+    case "torus": {
+      out.R = clampDim("R", base.R * ((sx + sy) / 2));
+      out.r = clampDim("r", base.r * sz);
+      break;
+    }
+  }
+  return out;
+}

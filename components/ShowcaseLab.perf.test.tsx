@@ -10,6 +10,8 @@ import { SCENE_SYNC_MS } from "../lib/sceneSync";
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
+const realSetTimeout = globalThis.setTimeout;
+
 const counts = vi.hoisted(() => ({
   exportCheckSnap: 0,
   getSceneObjects: 0,
@@ -17,6 +19,7 @@ const counts = vi.hoisted(() => ({
   lessonPanelRenders: 0,
   sceneControllerRenders: 0,
   onScene: null as (() => void) | null,
+  snapObjects: [] as Array<{ s: string }>,
 }));
 
 vi.mock("../lib/handAssets", () => ({
@@ -52,7 +55,11 @@ vi.mock("../lib/fallback2d", () => {
     exportCheckSnap = vi.fn(
       (quizAnswers: Record<string, number>): SceneSnap => {
         counts.exportCheckSnap += 1;
-        return { objects: [], chains: [], quizAnswers };
+        return {
+          objects: counts.snapObjects.map((o) => ({ s: o.s })),
+          chains: [],
+          quizAnswers,
+        };
       },
     );
     getSceneObjects = vi.fn((): SceneObjectSummary[] => {
@@ -168,6 +175,8 @@ describe("ShowcaseLab scene sync gating and callback stability", () => {
     counts.lessonPanelRenders = 0;
     counts.sceneControllerRenders = 0;
     counts.onScene = null;
+    counts.snapObjects = [];
+    localStorage.clear();
     vi.mocked(prefetchHandAssets).mockClear();
 
     Object.defineProperty(window, "innerWidth", {
@@ -199,6 +208,17 @@ describe("ShowcaseLab scene sync gating and callback stability", () => {
     host = null;
     vi.useRealTimers();
   });
+
+  async function flushDynamicImports(predicate?: () => boolean) {
+    for (let i = 0; i < 60; i++) {
+      await act(async () => {
+        await new Promise<void>((resolve) => {
+          realSetTimeout(resolve, 10);
+        });
+      });
+      if (predicate ? predicate() : i >= 2) return;
+    }
+  }
 
   async function mountLab(): Promise<HTMLDivElement> {
     host = document.createElement("div");
@@ -246,11 +266,13 @@ describe("ShowcaseLab scene sync gating and callback stability", () => {
     expect(controlsBtn).not.toBeNull();
 
     // Open controls drawer -> fetches scene objects immediately.
-    act(() => {
+    await act(async () => {
       controlsBtn!.click();
     });
+    await flushDynamicImports(() => counts.sceneControllerRenders > 0);
     expect(counts.getSceneObjects).toBe(1);
     expect(counts.exportCheckSnap).toBe(0);
+    expect(counts.sceneControllerRenders).toBeGreaterThan(0);
 
     // Drags while controls drawer is open update sceneObjects, keep exportCheckSnap at 0, and do not re-render SolidMath.
     const solidBeforeDrags = counts.solidMathRenders;
@@ -284,15 +306,17 @@ describe("ShowcaseLab scene sync gating and callback stability", () => {
     expect(counts.exportCheckSnap).toBe(0);
 
     const lessonsBtn = container.querySelector(
-      'button[aria-label="Learn lessons"]',
+      'button[aria-label="Lessons"]',
     ) as HTMLButtonElement | null;
     expect(lessonsBtn).not.toBeNull();
 
     // Open lessons drawer (no lesson selected yet -> still no exportCheckSnap).
-    act(() => {
+    await act(async () => {
       lessonsBtn!.click();
     });
+    await flushDynamicImports(() => counts.lessonPanelRenders > 0);
     expect(counts.exportCheckSnap).toBe(0);
+    expect(counts.lessonPanelRenders).toBeGreaterThan(0);
 
     // Start the first lesson -> snapshots immediately.
     const lessonBtn = container.querySelector(
@@ -332,17 +356,103 @@ describe("ShowcaseLab scene sync gating and callback stability", () => {
     expect(counts.lessonPanelRenders - lpBeforeSliders).toBe(0);
 
     // Closing the lessons drawer while the lesson remains active still snapshots on drag
-    // so scene-driven lesson steps continue to auto-complete.
+    // so scene-driven lesson steps continue to auto-complete and persist progress.
     act(() => {
       lessonsBtn!.click();
     });
     const snapAfterClose = counts.exportCheckSnap;
+    counts.snapObjects = [{ s: "cube" }, { s: "cube" }, { s: "cube" }];
     act(() => {
       counts.onScene?.();
       vi.advanceTimersByTime(SCENE_SYNC_MS);
     });
     expect(counts.exportCheckSnap - snapAfterClose).toBe(1);
     expect(counts.getSceneObjects).toBe(0);
+    const savedProgress = JSON.parse(
+      localStorage.getItem("handlab.progress.v1") ?? "{}",
+    ) as Record<string, { stepIdx?: number }>;
+    expect(Object.keys(savedProgress).length).toBeGreaterThan(0);
+  });
+
+  it("loads lesson validation dynamically on import and shows expected toast feedback", async () => {
+    const container = await mountLab();
+
+    const lessonsBtn = container.querySelector(
+      'button[aria-label="Lessons"]',
+    ) as HTMLButtonElement | null;
+    expect(lessonsBtn).not.toBeNull();
+
+    await act(async () => {
+      lessonsBtn!.click();
+    });
+    await flushDynamicImports(
+      () =>
+        container.querySelector('#sc-drawer-lessons input[type="file"]') !==
+        null,
+    );
+
+    const fileInput = container.querySelector(
+      '#sc-drawer-lessons input[type="file"]',
+    ) as HTMLInputElement | null;
+    expect(fileInput).not.toBeNull();
+
+    const toast = container.querySelector("#toast");
+    expect(toast).not.toBeNull();
+
+    // Invalid JSON -> error toast
+    const badFile = new File(["{not-json"], "bad.json", {
+      type: "application/json",
+    });
+    Object.defineProperty(badFile, "text", {
+      value: () => Promise.resolve("{not-json"),
+    });
+    Object.defineProperty(fileInput!, "files", {
+      value: [badFile],
+      configurable: true,
+    });
+    await act(async () => {
+      fileInput!.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flushDynamicImports(
+      () => toast!.textContent === "Invalid lesson JSON file",
+    );
+    expect(toast!.textContent).toBe("Invalid lesson JSON file");
+
+    // Valid lesson JSON -> dynamically imports validation and adds lesson
+    const validLesson = {
+      id: "custom-lazy-test",
+      title: "Custom Lazy Lesson",
+      level: "intro",
+      domain: "geometry",
+      topic: "shapes",
+      objectives: ["Verify dynamic lesson validation import"],
+      steps: [
+        {
+          id: "s1",
+          title: "Place a cube",
+          prompt: "Place one cube on the stage.",
+          level: "intro",
+          checks: [{ kind: "place-count", shape: "cube", count: 1 }],
+        },
+      ],
+    };
+    const validJson = JSON.stringify(validLesson);
+    const goodFile = new File([validJson], "custom.json", {
+      type: "application/json",
+    });
+    Object.defineProperty(goodFile, "text", {
+      value: () => Promise.resolve(validJson),
+    });
+    Object.defineProperty(fileInput!, "files", {
+      value: [goodFile],
+      configurable: true,
+    });
+    await act(async () => {
+      fileInput!.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flushDynamicImports(() => toast!.textContent === "Lesson imported");
+    expect(toast!.textContent).toBe("Lesson imported");
+    expect(container.textContent).toContain("Custom Lazy Lesson");
   });
 
   it("prevents stray snapshot allocations when controls close while a sceneSync timer is pending", async () => {

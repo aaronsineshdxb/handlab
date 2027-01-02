@@ -242,7 +242,9 @@ describe("DepthAnythingV2Provider worker backend", () => {
     void p.start(video);
     await flush();
     const w = FakeWorker.last!;
-    w.onmessage?.({ data: { type: "ready", device: "webgpu", dtype: "fp16" } });
+    w.onmessage?.({
+      data: { type: "ready", device: "webgpu", dtype: "q4f16" },
+    });
     await flush();
 
     expect(createCanvasCalls).toBe(0);
@@ -373,7 +375,9 @@ describe("DepthAnythingV2Provider worker backend", () => {
     void p.start(video);
     await flush();
     const w = FakeWorker.last!;
-    w.onmessage?.({ data: { type: "ready", device: "webgpu", dtype: "fp16" } });
+    w.onmessage?.({
+      data: { type: "ready", device: "webgpu", dtype: "q4f16" },
+    });
     await flush();
 
     expect(resolveBitmap).not.toBeNull();
@@ -691,10 +695,12 @@ describe("DepthAnythingV2Provider webgpu init and gzip fallback", () => {
     expect(w.posted[0]).toEqual({
       type: "init",
       webgpu: true,
-      dtype: "fp16",
+      dtype: "q4f16",
     });
 
-    w.onmessage?.({ data: { type: "ready", device: "webgpu", dtype: "fp16" } });
+    w.onmessage?.({
+      data: { type: "ready", device: "webgpu", dtype: "q4f16" },
+    });
     await flush();
     expect(p.status).toBe("live");
     expect(requestAdapter).toHaveBeenCalledTimes(1);
