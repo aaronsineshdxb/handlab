@@ -92,10 +92,12 @@ export function createHandTrackingRuntime<TTarget>(
     },
     onStart: () => {
       hooks.scale.onStart();
+      hooks.toast("scaling — spread to enlarge, close to shrink");
       hooks.onAnnounce?.("Scaling started", "polite");
     },
     onEnd: (_t, factor) => {
       hooks.scale.onEnd(factor);
+      hooks.toast(`scaled x${factor.toFixed(2)}`);
       hooks.onAnnounce?.(`Scaled ${factor.toFixed(2)} times`, "polite");
     },
   });

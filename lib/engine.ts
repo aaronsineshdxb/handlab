@@ -1221,6 +1221,7 @@ export class HandLabEngine {
   placeCurrentShape(): void {
     this.pushHistory?.();
     this.setSelected(this.placeAt(this.cursor.position));
+    this.toast("placed " + this.shape);
     this.emitMath();
   }
 
@@ -1292,9 +1293,9 @@ export class HandLabEngine {
   deleteSelected(): boolean {
     const v = this.selected || this.grabbed || this.hovered;
     if (!v) return false;
-    const s = this.shapeOf(v);
     this.pushHistory?.();
     const idx = this.spawnables.indexOf(v);
+    const s = this.shapeOf(v);
     this.scene.remove(v);
     if (idx !== -1) this.spawnables.splice(idx, 1);
     if (this.grabbed === v) this.grabbed = null;
@@ -1321,6 +1322,7 @@ export class HandLabEngine {
       this.pushHistory?.();
       this.activeLine = null;
       this.requestRender?.(true);
+      this.toast("chain done");
       this.emitMath();
     } else if (this.lineMode) {
       this.setLineMode(false);
@@ -2301,6 +2303,7 @@ export class HandLabEngine {
             // Press started on a solid — select it instead of dropping a
             // line point, so shapes stay usable without leaving line mode.
             this.setSelected(this.grabbed);
+            this.toast("selected");
           } else {
             this.placeLinePoint(this.cursor.position);
           }
@@ -2321,8 +2324,10 @@ export class HandLabEngine {
     if (!hit) {
       this.pushHistory();
       this.setSelected(this.placeAt(this.cursor.position));
+      this.toast("placed " + this.shape);
     } else {
       this.setSelected(hit);
+      this.toast("selected");
     }
   }
 
@@ -2940,9 +2945,11 @@ export class HandLabEngine {
     const s = this.findSnapTarget(p, null, this.activeLine);
     // Tapping mid-way along another line connects to it: drop a real vertex
     // into that line at the tap point so both chains share the point.
+    let connected = false;
     if (s && s.segIndex !== null && s.L !== this.activeLine) {
       s.L.pts.splice(s.segIndex + 1, 0, s.pos.clone());
       this.buildLineStructure(s.L);
+      connected = true;
     }
     const pt = s ? s.pos.clone() : p.clone().clamp(this.LIM_MIN, this.LIM_MAX);
     if (!this.activeLine) {
@@ -2955,6 +2962,14 @@ export class HandLabEngine {
         this.buildLineStructure(L, L.pts.length - 1);
         this.rebuildJunctions();
         this.shadowsDirty = true;
+        const m = this.getMeasurements().find(
+          (x) => x.id === this.polylines.indexOf(L),
+        );
+        this.toast(
+          m && m.closed
+            ? `loop closed — P ${m.perimeter.toFixed(2)}m · A ${m.area.toFixed(2)}m²`
+            : "chain done",
+        );
         this.activeLine = null;
         this.requestRender?.(true);
         this.emitMath();
@@ -2962,6 +2977,7 @@ export class HandLabEngine {
       }
       const hitSelf = L.pts.some((q) => pt.distanceTo(q) < 0.25);
       if (hitSelf) {
+        this.toast("chain done — " + L.pts.length + " pts");
         this.activeLine = null;
         this.rebuildJunctions();
         this.requestRender?.(true);
@@ -2974,6 +2990,13 @@ export class HandLabEngine {
     this.rebuildJunctions();
     this.shadowsDirty = true;
     this.requestRender?.(true);
+    this.toast(
+      s
+        ? connected
+          ? "connected + point added"
+          : "snapped + point added"
+        : "point added",
+    );
     this.emitMath();
   }
 
@@ -2991,6 +3014,7 @@ export class HandLabEngine {
             this.pushHistory?.();
             this.activeLine = null;
             this.requestRender?.(true);
+            this.toast("chain done");
             this.emitMath();
           } else {
             this.setLineMode(false);
@@ -3002,6 +3026,7 @@ export class HandLabEngine {
           this.pushHistory?.();
           this.activeLine = null;
           this.requestRender?.(true);
+          this.toast("chain done");
           this.emitMath();
         }
       },

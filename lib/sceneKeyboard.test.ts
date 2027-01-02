@@ -557,7 +557,7 @@ describe("engine keyboard dispatcher integration", () => {
 
     glHandleKeyDown.call(glFake, makeKeyEvent("Enter", { target: canvas }));
     expect(glFake.activeLine).toBeNull();
-    expect(glToast).not.toHaveBeenCalled();
+    expect(glToast).toHaveBeenCalledWith("chain done");
     expect(glEmitMath).toHaveBeenCalledTimes(1);
 
     // HandLabFallbackEngine

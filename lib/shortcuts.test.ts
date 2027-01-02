@@ -367,6 +367,7 @@ describe("engine keyboard guards", () => {
       `nudge:0,0,${KEYBOARD_STEP}`,
       "place",
       "delete",
+      "toast:chain done",
       "emitMath",
     ]);
   });

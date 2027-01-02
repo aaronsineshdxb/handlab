@@ -35,7 +35,7 @@ describe("shapes in line mode", () => {
     };
     HandLabEngine.prototype.placeCurrentShape.call(fake);
     expect(placed).toEqual({ x: 1, y: 2, z: 3 });
-    expect(toasted).toBe("");
+    expect(toasted).toContain("cube");
   });
 
   it("2D fallback exposes placeCurrentShape and spawns at the cursor", () => {
