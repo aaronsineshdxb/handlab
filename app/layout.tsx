@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Geist, Newsreader, Geist_Mono } from "next/font/google";
 import { Analytics } from "@vercel/analytics/next";
+import { SpeedInsights } from "@vercel/speed-insights/next";
 import "../tokens.css";
 import "./globals.css";
 import { LiveAnnouncerProvider } from "../components/LiveAnnouncer";
@@ -81,6 +82,7 @@ export default function RootLayout({
         </a>
         <LiveAnnouncerProvider>{children}</LiveAnnouncerProvider>
         {ON_VERCEL && <Analytics />}
+        {ON_VERCEL && <SpeedInsights />}
       </body>
     </html>
   );
