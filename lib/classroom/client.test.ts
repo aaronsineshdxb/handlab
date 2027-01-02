@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   fetchClassState,
+  fetchStudentState,
   hostClass,
   postProgress,
   updateClassLesson,
 } from "./client";
-import type { ClassState } from "./types";
+import type { ClassState, StudentClassState } from "./types";
 
 const sampleState: ClassState = {
   code: "ABCDE",
@@ -179,6 +180,124 @@ describe("postProgress", () => {
     await vi.runAllTimersAsync();
 
     expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it("invokes onClassEnded on 404, 410, or closed: true without retrying", async () => {
+    vi.useFakeTimers();
+    const onClassEnded = vi.fn();
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply(410)));
+    postProgress("ABCDE", "student-1", entry, { onClassEnded });
+    await vi.runAllTimersAsync();
+    expect(onClassEnded).toHaveBeenLastCalledWith(410);
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply(404)));
+    postProgress("ABCDE", "student-1", entry, { onClassEnded });
+    await vi.runAllTimersAsync();
+    expect(onClassEnded).toHaveBeenLastCalledWith(404);
+
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(
+          new Response(
+            JSON.stringify({ ok: true, lessonId: "lesson-1", closed: true }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+        ),
+    );
+    postProgress("ABCDE", "student-1", entry, { onClassEnded });
+    await vi.runAllTimersAsync();
+    expect(onClassEnded).toHaveBeenCalledTimes(3);
+  });
+
+  it("invokes onLessonMismatch when server lessonId differs from uploaded entry", async () => {
+    vi.useFakeTimers();
+    const onLessonMismatch = vi.fn();
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(
+          new Response(
+            JSON.stringify({ ok: true, lessonId: "lesson-2", closed: false }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+        ),
+    );
+
+    postProgress("ABCDE", "student-1", entry, { onLessonMismatch });
+    await vi.runAllTimersAsync();
+
+    expect(onLessonMismatch).toHaveBeenCalledWith("lesson-2");
+  });
+});
+
+describe("fetchStudentState", () => {
+  const sampleStudentState: StudentClassState = {
+    closed: false,
+    lessonMeta: { id: "lesson-1", title: "Lesson 1" },
+    lesson: null,
+  };
+
+  it("fetches /api/class/student-state with If-None-Match and handles 200 and 304", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(sampleStudentState), {
+          status: 200,
+          headers: { "content-type": "application/json", etag: '"stu-1"' },
+        }),
+      )
+      .mockResolvedValueOnce({
+        status: 304,
+        ok: false,
+        headers: new Headers({ etag: '"stu-1"' }),
+        json: vi.fn(),
+      });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const first = await fetchStudentState("ABCDE");
+    expect(first).toEqual({
+      modified: true,
+      state: sampleStudentState,
+      etag: '"stu-1"',
+    });
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      "/api/class/student-state?code=ABCDE",
+    );
+
+    const controller = new AbortController();
+    const second = await fetchStudentState(
+      "ABCDE",
+      '"stu-1"',
+      controller.signal,
+    );
+    expect(second).toEqual({ modified: false, etag: '"stu-1"' });
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({
+      headers: { "if-none-match": '"stu-1"' },
+      cache: "no-store",
+      signal: controller.signal,
+    });
+  });
+
+  it("throws with status on 404/410 responses", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({ error: "no class with that code is live" }),
+          {
+            status: 404,
+            headers: { "content-type": "application/json" },
+          },
+        ),
+      ),
+    );
+    await expect(fetchStudentState("ABCDE")).rejects.toMatchObject({
+      status: 404,
+    });
   });
 });
 

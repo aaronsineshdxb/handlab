@@ -76,6 +76,8 @@ import {
   UploadIcon,
 } from "./icons";
 import { CODE_LENGTH } from "../lib/classroom/constants";
+import { loadJoinState } from "../lib/classroom/client";
+import type { ClassSyncStatus } from "./LessonsDrawerFeature";
 import { useStatusAnnouncer } from "./LiveAnnouncer";
 import { createSceneSync } from "../lib/sceneSync";
 import { loadShortcutsEnabled, saveShortcutsEnabled } from "../lib/shortcuts";
@@ -237,8 +239,11 @@ function UnifiedLab() {
   const [prefillClassCode, setPrefillClassCode] = useState("");
   const [autoFocusJoinName, setAutoFocusJoinName] = useState(false);
   // Sticky activation keeps the lazy LessonsDrawerFeature runtime mounted
-  // after first drawer open so active lesson checks keep running after close.
+  // after first drawer open (or on reload when already joined to a class) so
+  // active lesson checks and classroom sync keep running after close.
   const [lessonsActivated, setLessonsActivated] = useState(false);
+  const [classJoined, setClassJoined] = useState(false);
+  const [classHasUpdate, setClassHasUpdate] = useState(false);
   const [lessonsReady, setLessonsReady] = useState(false);
   const [lessonsSlot, setLessonsSlot] = useState<HTMLDivElement | null>(null);
   const activeLessonRef = useRef(false);
@@ -275,6 +280,15 @@ function UnifiedLab() {
   const tPrRef = useRef<HTMLSpanElement>(null);
   const tZRef = useRef<HTMLSpanElement>(null);
   const depthiRef = useRef<HTMLElement>(null);
+
+  // Reconnect joined students automatically on page reload so background
+  // polling starts immediately and the Lessons rail shows the live badge.
+  useEffect(() => {
+    if (loadJoinState()) {
+      setLessonsActivated(true);
+      setClassJoined(true);
+    }
+  }, []);
 
   // Deep-link classroom invite (`/?class=CODE`): open the Lessons drawer
   // immediately with the code prefilled and focus placed on the name input.
@@ -758,6 +772,12 @@ function UnifiedLab() {
 
   const handleClassJoined = useCallback(() => {
     setAutoFocusJoinName(false);
+    setClassJoined(true);
+  }, []);
+
+  const handleClassStatusChange = useCallback((status: ClassSyncStatus) => {
+    setClassJoined(status.joined);
+    setClassHasUpdate(status.hasUpdate);
   }, []);
 
   const shapes = useMemo(() => (studio ? [...SHAPES] : FOUNDATIONS), [studio]);
@@ -1641,6 +1661,7 @@ function UnifiedLab() {
             initialClassCode={prefillClassCode}
             autoFocusJoinName={autoFocusJoinName}
             onClassJoined={handleClassJoined}
+            onClassStatusChange={handleClassStatusChange}
           />
         )}
 
@@ -1895,9 +1916,25 @@ function UnifiedLab() {
               drawer === "lessons" ? "sc-drawer-lessons" : undefined
             }
             aria-label="Lessons"
-            title="Guided lessons"
+            title={
+              classHasUpdate
+                ? "Guided lessons — new assignment from teacher"
+                : classJoined
+                  ? "Guided lessons — live class connected"
+                  : "Guided lessons"
+            }
+            data-class-live={classJoined ? "true" : undefined}
+            data-class-update={classHasUpdate ? "true" : undefined}
             onClick={() => toggleDrawer("lessons")}
           >
+            {classJoined && (
+              <span
+                className={
+                  "sc-fab__dot" + (classHasUpdate ? " sc-fab__dot--update" : "")
+                }
+                aria-hidden="true"
+              />
+            )}
             <span>
               <LessonsIcon size={18} />
             </span>
