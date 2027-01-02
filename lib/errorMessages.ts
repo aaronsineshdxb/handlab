@@ -14,6 +14,7 @@ export interface MappedError {
   title: string;
   message: string;
   recovery?: string;
+  retryable?: boolean;
 }
 
 function readErrorName(err: unknown): string {
@@ -149,6 +150,7 @@ export function mapDepthError(detail?: unknown): MappedError {
       message:
         "Depth AI isn't supported on this browser. Using palm-size depth instead.",
       recovery: "You can keep tracking with palm-size depth.",
+      retryable: false,
     };
   }
   return {
@@ -156,6 +158,7 @@ export function mapDepthError(detail?: unknown): MappedError {
     message:
       "Depth AI failed to load. Using palm-size depth estimation instead.",
     recovery: "Click Retry to try loading Depth AI again.",
+    retryable: true,
   };
 }
 

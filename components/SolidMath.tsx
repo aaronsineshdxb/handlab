@@ -75,6 +75,10 @@ interface SolidMathProps {
   onDetail: (level: number) => void;
   onClipAxis: (axis: ClipAxis) => void;
   onClipPos: (pos: number) => void;
+  netOpen?: boolean;
+  netSpacing?: number;
+  onNetOpen?: (open: boolean) => void;
+  onNetSpacing?: (spacing: number) => void;
 }
 
 function Chip({
@@ -118,11 +122,26 @@ function SolidMath({
   onDetail,
   onClipAxis,
   onClipPos,
+  netOpen,
+  netSpacing,
+  onNetOpen,
+  onNetSpacing,
 }: SolidMathProps) {
   const id = mathIdFor(shape);
   const netPanelId = useId();
-  const [tab, setTab] = useState<SolidMathTab>("math");
-  const [netSpacing, setNetSpacing] = useState(0);
+  const [tab, setTab] = useState<SolidMathTab>(() =>
+    netOpen ? "net" : "math",
+  );
+  const [localNetSpacing, setLocalNetSpacing] = useState(0);
+  const currentNetSpacing = netSpacing ?? localNetSpacing;
+  const handleTabChange = (next: SolidMathTab) => {
+    setTab(next);
+    onNetOpen?.(next === "net");
+  };
+  const handleNetSpacing = (value: number) => {
+    if (onNetSpacing) onNetSpacing(value);
+    else setLocalNetSpacing(value);
+  };
   const { wireframe, matMode, detail, clipAxis, clipPos } = studioState;
   const unfoldable = hasUnfoldableNet(id);
   const activeTab: SolidMathTab = studio ? tab : "math";
@@ -156,7 +175,7 @@ function SolidMath({
           <SegmentedControl
             label="Studio math section"
             value={tab}
-            onChange={setTab}
+            onChange={handleTabChange}
             options={STUDIO_MATH_TABS}
           />
         </div>
@@ -288,24 +307,24 @@ function SolidMath({
         <div id={netPanelId} className="solid-math__net">
           {id !== "knot" ? (
             <>
-              <NetSvg shape={id} dims={dims} spacing={netSpacing} />
+              <NetSvg shape={id} dims={dims} spacing={currentNetSpacing} />
               {unfoldable && (
                 <>
                   <label className="sc-slider">
                     <span className="sc-slider__head">
                       <span>Face spacing</span>
-                      <b>{Math.round(netSpacing * 100)}%</b>
+                      <b>{Math.round(currentNetSpacing * 100)}%</b>
                     </span>
                     <input
                       type="range"
                       min={0}
                       max={1}
                       step={0.01}
-                      value={netSpacing}
-                      style={sliderTrackStyle(netSpacing, 0, 1)}
-                      onChange={(e) => setNetSpacing(Number(e.target.value))}
+                      value={currentNetSpacing}
+                      style={sliderTrackStyle(currentNetSpacing, 0, 1)}
+                      onChange={(e) => handleNetSpacing(Number(e.target.value))}
                       aria-label="Face spacing"
-                      aria-valuetext={`${Math.round(netSpacing * 100)}%`}
+                      aria-valuetext={`${Math.round(currentNetSpacing * 100)}%`}
                     />
                   </label>
                   <p className="sc-note">

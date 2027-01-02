@@ -613,4 +613,107 @@ describe("engine keyboard guards", () => {
       "delete",
     ]);
   });
+
+  it("restricts keyboard shape shortcuts on HandLabEngine and HandLabFallbackEngine via setAllowedShapes", () => {
+    const foundations: ShapeName[] = [
+      "cube",
+      "prism",
+      "sphere",
+      "cylinder",
+      "cone",
+      "pyramid",
+    ];
+    const webglCalls: string[] = [];
+    const webglFake = {
+      opts: { canvas },
+      shortcutsEnabled: true,
+      lineMode: false,
+      setShape: (s: ShapeName) => webglCalls.push(s),
+      recenter: () => {},
+      setLineMode: () => {},
+      placeCurrentShape: () => {},
+      dropLinePointAtCursor: () => {},
+      finishLine: () => {},
+      nudgeSelectedOrCursor: () => {},
+      orbitCameraBy: () => {},
+      zoomCameraBy: () => {},
+      cycleSelection: () => {},
+      resetCameraView: () => {},
+      deleteSelected: () => true,
+      toast: () => {},
+      emitMath: () => {},
+    };
+    const fallbackCalls: string[] = [];
+    const fallbackFake = {
+      opts: { canvas },
+      shortcutsEnabled: true,
+      lineMode: false,
+      setShape: (s: ShapeName) => fallbackCalls.push(s),
+      recenter: () => {},
+      setLineMode: () => {},
+      placeCurrentShape: () => {},
+      dropLinePointAtCursor: () => {},
+      finishLine: () => {},
+      nudgeSelectedOrCursor: () => {},
+      orbitCameraBy: () => {},
+      zoomCameraBy: () => {},
+      cycleSelection: () => {},
+      resetCameraView: () => {},
+      deleteSelected: () => true,
+      toast: () => {},
+    };
+
+    const webglHandleKeyDown = HandLabEngine.prototype["handleKeyDown"] as (
+      this: typeof webglFake,
+      e: KeyboardEvent,
+    ) => void;
+    const fallbackHandleKeyDown = HandLabFallbackEngine.prototype[
+      "handleKeyDown"
+    ] as (this: typeof fallbackFake, e: KeyboardEvent) => void;
+
+    HandLabEngine.prototype.setAllowedShapes.call(webglFake, foundations);
+    HandLabFallbackEngine.prototype.setAllowedShapes.call(
+      fallbackFake,
+      foundations,
+    );
+
+    canvas.focus();
+    // Foundation indices 1 and 6 succeed; Studio indices 7..9 and Shift+1..5 are rejected.
+    const events = [
+      makeKeyEvent("1", { target: canvas }),
+      makeKeyEvent("6", { target: canvas }),
+      makeKeyEvent("7", { target: canvas }),
+      makeKeyEvent("9", { target: canvas }),
+      makeKeyEvent("!", { code: "Digit1", shiftKey: true, target: canvas }),
+      makeKeyEvent("%", { code: "Digit5", shiftKey: true, target: canvas }),
+    ];
+    for (const ev of events) {
+      webglHandleKeyDown.call(webglFake, ev);
+      fallbackHandleKeyDown.call(fallbackFake, ev);
+    }
+
+    expect(webglCalls).toEqual(["cube", "pyramid"]);
+    expect(fallbackCalls).toEqual(["cube", "pyramid"]);
+
+    // Restoring full SHAPES palette re-enables Studio shortcuts.
+    webglCalls.length = 0;
+    fallbackCalls.length = 0;
+    HandLabEngine.prototype.setAllowedShapes.call(webglFake, SHAPES);
+    HandLabFallbackEngine.prototype.setAllowedShapes.call(fallbackFake, SHAPES);
+    webglHandleKeyDown.call(webglFake, makeKeyEvent("7", { target: canvas }));
+    webglHandleKeyDown.call(
+      webglFake,
+      makeKeyEvent("!", { code: "Digit1", shiftKey: true, target: canvas }),
+    );
+    fallbackHandleKeyDown.call(
+      fallbackFake,
+      makeKeyEvent("7", { target: canvas }),
+    );
+    fallbackHandleKeyDown.call(
+      fallbackFake,
+      makeKeyEvent("!", { code: "Digit1", shiftKey: true, target: canvas }),
+    );
+    expect(webglCalls).toEqual([SHAPES[6], SHAPES[10]]);
+    expect(fallbackCalls).toEqual([SHAPES[6], SHAPES[10]]);
+  });
 });

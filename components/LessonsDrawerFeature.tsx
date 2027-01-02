@@ -11,7 +11,10 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import type { LabEngine } from "../lib/engine";
-import LessonPanel, { type LessonPanelView } from "./LessonPanel";
+import LessonPanel, {
+  type LessonLevelMode,
+  type LessonPanelView,
+} from "./LessonPanel";
 import ClassCard from "./ClassCard";
 import Button from "./bits/Button";
 import { DownloadIcon, UploadIcon } from "./icons";
@@ -96,9 +99,10 @@ function LessonsDrawerFeature({
   const appliedClassRef = useRef<string | null>(null);
   const joinSeqRef = useRef(0);
   const mountedRef = useRef(true);
-  // Lessons/Courses tab. The drawer unmounts LessonPanel whenever it closes,
-  // so the tab lives here or it snaps back to "Lessons" on every reopen.
+  // Lessons/Courses tab and level filter. The drawer unmounts LessonPanel
+  // whenever it closes, so both live here or they snap back on every reopen.
   const [lessonView, setLessonView] = useState<LessonPanelView>("lessons");
+  const [levelMode, setLevelMode] = useState<LessonLevelMode>("both");
 
   useEffect(() => {
     mountedRef.current = true;
@@ -385,6 +389,8 @@ function LessonsDrawerFeature({
         onHintUsed={handleHintUsed}
         view={lessonView}
         onViewChange={setLessonView}
+        levelMode={levelMode}
+        onLevelModeChange={setLevelMode}
       />
       <div className="sc-chips sc-chips--lessons">
         <Button variant="compact" disabled={!lessonId} onClick={onLessonExport}>
