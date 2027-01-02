@@ -55,7 +55,11 @@ import {
   type SceneControlApi,
   type SceneObjectSummary,
 } from "./sceneControl";
-import { DEFAULT_HISTORY_LIMIT, SceneHistory } from "./sceneHistory";
+import {
+  type CoalesceKey,
+  DEFAULT_HISTORY_LIMIT,
+  SceneHistory,
+} from "./sceneHistory";
 
 export type VrShapeName =
   | "cube"
@@ -852,6 +856,9 @@ export class VRHandLabEngine implements SceneControlApi {
   }
 
   private setSelected(m: THREE.Mesh | null): void {
+    if (this.selected !== m) {
+      this.history?.resetCoalescing();
+    }
     this.selected = m;
     this.selectRing.visible = !!m;
     if (m) {
@@ -956,14 +963,22 @@ export class VRHandLabEngine implements SceneControlApi {
   /** Place the current shape at the cursor — works in any mode, including
    *  line mode, so solids stay creatable while drawing chains. */
   placeCurrentShape(): void {
-    this.pushHistory?.();
-    const m = this.placeAt(this.cursorPos);
+    this.pushHistory?.(undefined, true);
+    const m = this.placeAt(
+      this.cursorPos,
+      this.shape,
+      this.color,
+      undefined,
+      undefined,
+      true,
+    );
     this.selected = m;
     if (this.selectRing) {
       this.selectRing.visible = true;
       this.selectRing.position.copy(m.position);
     }
     this.sceneVersion = (this.sceneVersion ?? 0) + 1;
+    this.setCount?.();
     this.toast(`placed ${this.shape}`);
     this.emit?.();
   }
@@ -997,7 +1012,10 @@ export class VRHandLabEngine implements SceneControlApi {
 
   nudgeSelectedOrCursor(dx: number, dy: number, dz: number): void {
     if (this.selected && this.spawnables.includes(this.selected)) {
-      this.pushHistory?.();
+      this.pushHistory?.(undefined, true, {
+        action: "nudge",
+        target: this.selected,
+      });
       const p = this.selected.position;
       const [x, y, z] = clampTarget(
         [p.x + dx, p.y + dy, p.z + dz],
@@ -1029,7 +1047,7 @@ export class VRHandLabEngine implements SceneControlApi {
   deleteSelected(): boolean {
     const target = this.selected || this.grabbed || this.hovered;
     if (!target) return false;
-    this.pushHistory?.();
+    this.pushHistory?.(undefined, true);
     const s = this.shapeOf(target);
     this.scene.remove(target);
     this.spawnables = this.spawnables.filter((m) => m !== target);
@@ -1119,10 +1137,29 @@ export class VRHandLabEngine implements SceneControlApi {
     };
   }
 
-  private pushHistory(snapshot?: VrSnapshot, silent = false): void {
+  private pushHistory(
+    snapshot?: VrSnapshot,
+    silent = false,
+    coalesce?: CoalesceKey,
+  ): void {
     if (!this.history) return;
-    this.history.push(snapshot ?? this.captureSnapshot());
-    if (!silent && this.opts) this.emit();
+    if (
+      coalesce &&
+      this.history.shouldCoalesce(coalesce.action, coalesce.target)
+    ) {
+      return;
+    }
+    const prevCanUndo = this.history.canUndo;
+    const prevCanRedo = this.history.canRedo;
+    this.history.push(snapshot ?? this.captureSnapshot(), coalesce);
+    if (
+      !silent &&
+      this.opts &&
+      (this.history.canUndo !== prevCanUndo ||
+        this.history.canRedo !== prevCanRedo)
+    ) {
+      this.emit();
+    }
   }
 
   private applySceneSnapshot(snap: VrSnapshot): void {
@@ -1191,7 +1228,7 @@ export class VRHandLabEngine implements SceneControlApi {
       return;
     }
     const removed = this.spawnables.length;
-    this.pushHistory();
+    this.pushHistory(undefined, true);
     this.clearObjectsSilent();
     this.renderer.shadowMap.needsUpdate = true;
     this.requestRender?.();
@@ -1207,7 +1244,7 @@ export class VRHandLabEngine implements SceneControlApi {
       return;
     }
     const removed = this.chains.length;
-    this.pushHistory();
+    this.pushHistory(undefined, true);
     this.clearLinesSilent();
     this.renderer.shadowMap.needsUpdate = true;
     this.requestRender?.();
