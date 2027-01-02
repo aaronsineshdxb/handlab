@@ -6,9 +6,9 @@
  * node share a single active fade-out timer and never hide a newer toast
  * early.
  *
- * Interactive action toasts (e.g. Undo) remain persistent until explicitly
- * dismissed via their action button, Dismiss button, Escape, or a superseding
- * toast. Spoken announcements are routed exclusively through the optional
+ * Interactive action toasts stay until dismissed via their action button,
+ * Dismiss button, Escape, or a superseding toast, or until their optional
+ * timeout runs out (paused while hovered or focused). Spoken announcements are routed exclusively through the optional
  * `announce` callback (backed by `LiveAnnouncerProvider`) on entry and never
  * re-fired on exit.
  */
@@ -331,6 +331,10 @@ export function showToast(
   options?.announce?.(msg, "polite");
 }
 
+/** Undo reverts the latest edit, so a toast that outlived its own edit would
+ *  undo the wrong one. */
+export const UNDO_TOAST_MS = 5000;
+
 export function showToastWithUndo(
   el: HTMLElement | null | undefined,
   msg: string,
@@ -338,7 +342,13 @@ export function showToastWithUndo(
   options?: ToastOptions,
 ): void {
   if (el)
-    showToast(el, msg, null, { label: "Undo", onAction: onUndo }, options);
+    showToast(
+      el,
+      msg,
+      UNDO_TOAST_MS,
+      { label: "Undo", onAction: onUndo },
+      options,
+    );
 }
 
 export function clearToast(el: HTMLElement | null | undefined): void {
