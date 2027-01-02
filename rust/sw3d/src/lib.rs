@@ -1587,13 +1587,6 @@ pub extern "C" fn sw3d_begin_line(closed: u32, rgb: u32) {
     });
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn sw3d_push_line_pt(x: f32, y: f32, z: f32) {
-    if let Some(l) = state().lines.last_mut() {
-        l.pts.push(Vec3::new(x, y, z));
-    }
-}
-
 /// Hand the JS bridge a scratch buffer (n f32 values) in wasm linear memory
 /// for packed polyline points. The returned pointer stays valid until the
 /// next scratch request or memory growth.

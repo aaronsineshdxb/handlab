@@ -130,6 +130,53 @@ if (hasBuild) {
         `Lazy-only modules found in ShowcaseLab initial chunks: ${violations.join(", ")}`,
       ).toHaveLength(0);
     });
+
+    it("keeps LiveClassDesk and classroom errorMessages out of /teacher/page eager chunks", () => {
+      const jsFiles = pages["/teacher/page"].filter((f) => f.endsWith(".js"));
+      expect(jsFiles.length).toBeGreaterThan(0);
+
+      const forbiddenMarkers: Array<{ name: string; marker: string }> = [
+        {
+          name: "mapClassroomError (404)",
+          marker: "This class session is no longer active on the server.",
+        },
+        {
+          name: "mapClassroomError (401)",
+          marker: "This teacher desk is no longer authorized for that class.",
+        },
+        {
+          name: "mapClassroomError (network)",
+          marker: "Couldn't reach the classroom server.",
+        },
+        {
+          name: "LiveClassDesk roster table",
+          marker: "Student progress roster",
+        },
+        {
+          name: "LiveClassDesk empty roster copy",
+          marker: "No students yet — share the code.",
+        },
+        {
+          name: "LiveClassDesk close confirmation",
+          marker: "Close this live class?",
+        },
+      ];
+
+      const violations: string[] = [];
+      for (const file of jsFiles) {
+        const src = readFileSync(join(process.cwd(), ".next", file), "utf8");
+        for (const { name, marker } of forbiddenMarkers) {
+          if (src.includes(marker)) {
+            violations.push(`${name} (${file})`);
+          }
+        }
+      }
+
+      expect(
+        violations,
+        `Live-only modules found in /teacher/page eager chunks: ${violations.join(", ")}`,
+      ).toHaveLength(0);
+    });
   });
 } else {
   describe.skip("bundle budget (requires a production build)", () => {

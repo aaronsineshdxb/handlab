@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { DEPTH_UNSUPPORTED_ERROR } from "./depth/runtime";
 import {
   mapCameraError,
   mapClassroomError,
@@ -37,6 +38,11 @@ describe("errorMessages", () => {
     const depth = mapDepthError("worker crashed");
     expect(depth.message).toContain("palm-size depth");
     expect(depth.recovery).toContain("Retry");
+    expect(depth.retryable).toBe(true);
+
+    const unsupported = mapDepthError(DEPTH_UNSUPPORTED_ERROR);
+    expect(unsupported.message).toContain("palm-size depth");
+    expect(unsupported.retryable).toBe(false);
 
     const webgl = mapWebGLError("The GPU (WebGL) context was lost");
     expect(webgl.message).toContain("WebGL");

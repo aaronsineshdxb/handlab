@@ -294,6 +294,7 @@
   overflow-x: visible;
 }
 .sc-fab {
+  position: relative;
   min-width: 58px;
   width: auto;
   height: 46px;
@@ -346,6 +347,24 @@
   line-height: 1;
   margin-top: 2px;
   white-space: nowrap;
+}
+.sc-fab .sc-fab__dot {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  display: block;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--color-good);
+  box-shadow: 0 0 0 2px var(--color-paper-2);
+  pointer-events: none;
+}
+.sc-fab .sc-fab__dot--update {
+  background: var(--color-warn);
+  box-shadow:
+    0 0 0 2px var(--color-paper-2),
+    0 0 0 4px color-mix(in oklch, var(--color-warn) 28%, transparent);
 }
 
 /* Anchored symmetrically with .solid-math inside .sc-hud-body (no hardcoded top offset or translateY(-50%)) */
@@ -1093,11 +1112,47 @@
   left: calc(16px + env(safe-area-inset-left, 0px));
   bottom: calc(58px + env(safe-area-inset-bottom, 0px));
   right: auto;
-  width: 200px;
+  width: 232px;
   z-index: var(--z-sticky);
+  pointer-events: auto;
+}
+.video-dock.sc-viddock.is-collapsed {
+  pointer-events: none;
+}
+.video-dock.sc-viddock .bar {
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--color-rule);
+}
+.video-dock__restart {
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  padding: 2px 6px;
+  border-radius: var(--radius-chip);
+  font-family: var(--font-body);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--color-muted);
+  cursor: pointer;
+  line-height: 1.2;
+  transition:
+    color var(--dur-micro) var(--ease-out),
+    background-color var(--dur-micro) var(--ease-out);
+}
+.video-dock__restart:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .video-dock__restart:hover {
+    color: var(--color-ink);
+    background: var(--color-paper-3);
+  }
 }
 .video-dock.sc-viddock #cam {
-  height: 86px;
+  height: 108px;
 }
 .video-dock__idle {
   position: absolute;
@@ -1883,6 +1938,44 @@
 /* The joined card is a wrapping row: the message takes its own line. */
 .class-card--joined .class-card__error {
   flex-basis: 100%;
+}
+
+/* Inline teacher lesson-switch banner directly below the joined class card. */
+.class-update-banner {
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border: 1px solid rgba(154, 91, 19, 0.35);
+  border-color: color-mix(in oklch, var(--color-warn) 38%, var(--color-rule));
+  border-radius: var(--radius-input);
+  background: rgba(154, 91, 19, 0.09);
+  background: color-mix(in oklch, var(--color-warn) 11%, var(--color-paper-2));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.class-update-banner__label {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-warn);
+  font-weight: 700;
+}
+.class-update-banner__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.class-update-banner__title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-ink);
+  min-width: 0;
+  flex: 1 1 120px;
+}
+.class-update-banner__btn {
+  flex-shrink: 0;
 }
 
 /* ---------- courses (#10): playlist cards in the lessons drawer ---------- */

@@ -3,7 +3,14 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { LabEngine, SceneObjectSummary, UiState } from "../lib/engine";
+import type {
+  LabAsyncError,
+  LabEngine,
+  SceneObjectSummary,
+  ShapeName,
+  UiState,
+} from "../lib/engine";
+import { DEPTH_UNSUPPORTED_ERROR } from "../lib/depth/runtime";
 import type { SceneSnap } from "../lib/lessons/checks";
 
 (
@@ -29,8 +36,12 @@ function setLastEngine(engine: MockFallbackEngine) {
 
 class MockFallbackEngine {
   private emit?: (updater: (prev: UiState) => UiState) => void;
+  private onError?: (err: LabAsyncError) => void;
   setCameraDistance = vi.fn();
-  setShape = vi.fn();
+  setShape = vi.fn((s: ShapeName) => {
+    this.emit?.((prev) => ({ ...prev, shape: s }));
+  });
+  setAllowedShapes = vi.fn();
   exportScene = vi.fn(() => ({ objects: [], chains: [] }));
   placeCenter = vi.fn();
   setWireframe = vi.fn();
@@ -72,8 +83,16 @@ class MockFallbackEngine {
   resetCameraView = vi.fn();
   dispose = vi.fn();
 
-  constructor(opts?: { emit?: (updater: (prev: UiState) => UiState) => void }) {
+  triggerError(err: LabAsyncError) {
+    this.onError?.(err);
+  }
+
+  constructor(opts?: {
+    emit?: (updater: (prev: UiState) => UiState) => void;
+    onError?: (err: LabAsyncError) => void;
+  }) {
     this.emit = opts?.emit;
+    this.onError = opts?.onError;
     setLastEngine(this);
   }
 }
@@ -475,6 +494,100 @@ describe("ShowcaseLab SolidMath focus restoration", () => {
     expect(lastEngine?.setClip).toHaveBeenLastCalledWith("y", 0);
   });
 
+  it("resets Studio-only shapes when switching to Basic mode and syncs allowed shapes to the engine", async () => {
+    const container = await mountLab();
+    const [basicBtn, studioBtn] = Array.from(
+      container.querySelectorAll<HTMLButtonElement>(".sc-mode button"),
+    );
+
+    // Basic mode initially restricts keyboard shortcuts to FOUNDATIONS.
+    expect(lastEngine?.setAllowedShapes).toHaveBeenLastCalledWith([
+      "cube",
+      "prism",
+      "sphere",
+      "cylinder",
+      "cone",
+      "pyramid",
+    ]);
+
+    // Switch to Studio mode -> full 15-shape palette allowed.
+    await act(async () => {
+      studioBtn.click();
+      await Promise.resolve();
+    });
+    expect(lastEngine?.setAllowedShapes.mock.calls.at(-1)?.[0]).toHaveLength(
+      15,
+    );
+
+    // Select a Studio-only solid ("torus").
+    await act(async () => {
+      lastEngine!.setShape("torus");
+      await Promise.resolve();
+    });
+
+    // Switching back to Basic resets the active shape to FOUNDATIONS[0] ("cube").
+    await act(async () => {
+      basicBtn.click();
+      await Promise.resolve();
+    });
+    expect(lastEngine?.setShape).toHaveBeenLastCalledWith("cube");
+    expect(lastEngine?.setAllowedShapes).toHaveBeenLastCalledWith([
+      "cube",
+      "prism",
+      "sphere",
+      "cylinder",
+      "cone",
+      "pyramid",
+    ]);
+  });
+
+  it("hides Retry on unsupported Depth AI errors while keeping Retry for transient errors and dismiss active", async () => {
+    const container = await mountLab();
+
+    await act(async () => {
+      lastEngine!.triggerError({
+        source: "depth",
+        error: new Error(DEPTH_UNSUPPORTED_ERROR),
+      });
+      await Promise.resolve();
+    });
+
+    const banner = container.querySelector("#sc-async-banner");
+    expect(banner).not.toBeNull();
+    expect(
+      Array.from(banner!.querySelectorAll("button")).find(
+        (b) => normalizeText(b.textContent) === "Retry",
+      ),
+    ).toBeUndefined();
+    const dismissBtn = banner!.querySelector<HTMLButtonElement>(
+      'button[aria-label="Dismiss error banner"]',
+    );
+    expect(dismissBtn).not.toBeNull();
+
+    // Dismissing clears the banner.
+    await act(async () => {
+      dismissBtn!.click();
+      await Promise.resolve();
+    });
+    expect(container.querySelector("#sc-async-banner")).toBeNull();
+
+    // Transient Depth AI error shows Retry.
+    await act(async () => {
+      lastEngine!.triggerError({
+        source: "depth",
+        error: new Error("worker crashed"),
+      });
+      await Promise.resolve();
+    });
+    const retryBanner = container.querySelector("#sc-async-banner");
+    expect(retryBanner).not.toBeNull();
+    expect(
+      Array.from(retryBanner!.querySelectorAll("button")).find(
+        (b) => normalizeText(b.textContent) === "Retry",
+      ),
+    ).toBeDefined();
+  });
+
   it("exposes Undo, Redo, Spin, Grid, and Recenter in the floating canvas action bar and omits them from Shapes", async () => {
     const container = await mountLab();
 
@@ -698,7 +811,9 @@ describe("ShowcaseLab SolidMath focus restoration", () => {
     );
     expect(toggleBtn).not.toBeNull();
     expect(toggleBtn!.getAttribute("aria-expanded")).toBe("false");
-    expect(normalizeText(toggleBtn!.textContent)).toBe("Cube · s 3.00 cm");
+    expect(normalizeText(toggleBtn!.textContent)).toBe(
+      "Cylinder · r 2.00 cm · h 5.00 cm",
+    );
 
     // Expanding toggles aria-expanded and Escape collapses with focus return.
     await act(async () => {
