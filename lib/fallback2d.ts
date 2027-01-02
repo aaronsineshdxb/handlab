@@ -717,6 +717,10 @@ export class HandLabFallbackEngine {
     this.pipeline.cancelWebcamLoad();
   }
 
+  stopWebcam(): void {
+    this.pipeline.stopWebcam();
+  }
+
   /** Hand tracking is gone — the hand left, or the camera was released:
    *  drop every gesture so nothing sticks, and report waiting. */
   private resetHandInput(): void {

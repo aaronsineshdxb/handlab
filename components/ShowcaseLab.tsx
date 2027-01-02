@@ -55,6 +55,7 @@ import Wordmark from "./bits/Wordmark";
 import DomainSwitcher from "./DomainSwitcher";
 import {
   CameraIcon,
+  CameraOffIcon,
   CrosshairIcon,
   DownloadIcon,
   FolderOpenIcon,
@@ -309,11 +310,22 @@ function UnifiedLab() {
       // the second click of a double-click cancelled its own start.
       if (performance.now() - camLoadingAtRef.current < 500) return;
       engineRef.current?.cancelWebcamLoad();
+    } else if (ui.cam === "live") {
+      setAsyncError(null);
+      setPreviewOpen(false);
+      engineRef.current?.stopWebcam();
     } else {
       setAsyncError(null);
       camLoadingAtRef.current = performance.now();
       void engineRef.current?.enableWebcam();
     }
+  }, [ui.cam]);
+
+  const handleWebcamRestart = useCallback(() => {
+    if (ui.cam === "loading") return;
+    setAsyncError(null);
+    camLoadingAtRef.current = performance.now();
+    void engineRef.current?.enableWebcam();
   }, [ui.cam]);
 
   // ---- engine lifecycle (sandbox scene, hand tracking, lines, depth) ----
@@ -861,7 +873,7 @@ function UnifiedLab() {
             </div>
             <div className="sc-header__actions">
               <Button
-                variant="primary"
+                variant={ui.cam === "live" ? "danger" : "primary"}
                 className="sc-btn"
                 // Every handler below is a no-op until the engine exists (it is
                 // built after a dynamic import), so an early click was dropped.
@@ -871,11 +883,16 @@ function UnifiedLab() {
                 onTouchStart={prefetchOnCamIntent}
                 onClick={handleWebcamAction}
               >
-                {ui.cam === "live"
-                  ? "Restart camera"
-                  : ui.cam === "loading"
-                    ? "Cancel"
-                    : "Enable hand tracking"}
+                {ui.cam === "live" ? (
+                  <>
+                    <CameraOffIcon size={15} />
+                    <span>Turn off camera</span>
+                  </>
+                ) : ui.cam === "loading" ? (
+                  "Cancel"
+                ) : (
+                  "Enable hand tracking"
+                )}
               </Button>
               <Button variant="secondary" className="sc-btn" onClick={onPhoto}>
                 Export PNG
@@ -1673,6 +1690,16 @@ function UnifiedLab() {
             <span id="t-pr" ref={tPrRef} hidden={ui.cam !== "live"}>
               render —
             </span>
+            {ui.cam === "live" && (
+              <button
+                type="button"
+                className="video-dock__restart"
+                tabIndex={previewOpen ? 0 : -1}
+                onClick={handleWebcamRestart}
+              >
+                Restart
+              </button>
+            )}
           </div>
           <div className="video-dock__media">
             <video
