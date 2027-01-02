@@ -2,6 +2,11 @@ import type { SceneData } from "../engine";
 
 export type Level = "intro" | "advanced";
 
+export const LEVEL_LABELS: Record<Level, string> = {
+  intro: "Easy",
+  advanced: "Advanced",
+};
+
 export type SubjectDomain = "physics" | "chemistry" | "geometry";
 
 /** A lesson-JSON number field may reference a rolled variable ("{{h}}").

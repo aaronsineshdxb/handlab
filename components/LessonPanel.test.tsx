@@ -7,6 +7,7 @@ import type { Lesson, Progress } from "../lib/lessons/types";
 import * as checks from "../lib/lessons/checks";
 import type { SceneSnap } from "../lib/lessons/checks";
 import LessonPanel, {
+  describeCheck,
   getVisibleStepIndexes,
   matchesLevelMode,
   type LessonLevelMode,
@@ -155,6 +156,41 @@ describe("LessonPanel rendering", () => {
       '<h3 class="solid-math__h lesson-playlist__title">Foundations Course</h3>',
     );
     expect(markup).not.toContain("<h4");
+  });
+
+  it("displays Easy and Advanced level labels instead of raw intro IDs", () => {
+    const advancedLesson: Lesson = {
+      ...lesson,
+      id: "lesson-2",
+      title: "Advanced Solids",
+      level: "advanced",
+    };
+    const markup = renderToStaticMarkup(
+      <LessonPanel
+        lessons={[lesson, advancedLesson]}
+        active={null}
+        stepIdx={0}
+        onSelect={() => {}}
+        onNext={() => {}}
+        onBack={() => {}}
+      />,
+    );
+
+    expect(markup).toContain("Lesson 1 · Easy");
+    expect(markup).toContain("Advanced Solids · Advanced");
+    expect(markup).not.toContain("Lesson 1 · intro");
+  });
+
+  it("formats place-count checks with human-readable shape labels", () => {
+    expect(
+      describeCheck({ kind: "place-count", shape: "cube", count: 3 }),
+    ).toBe("Place 3 × Cube");
+    expect(
+      describeCheck({ kind: "place-count", shape: "prism", count: 2 }),
+    ).toBe("Place 2 × Rect prism");
+    expect(
+      describeCheck({ kind: "place-count", shape: "hexPrism", count: 1 }),
+    ).toBe("Place 1 × Hex prism");
   });
 });
 
@@ -471,7 +507,7 @@ describe("LessonPanel completion summary card", () => {
       expect(container.querySelector("section.lesson-complete")).toBeNull();
       expect(document.activeElement).not.toBe(document.body);
       expect(document.activeElement?.textContent).toBe(
-        "Measure & Close · intro",
+        "Measure & Close · Easy",
       );
     } finally {
       vi.useRealTimers();

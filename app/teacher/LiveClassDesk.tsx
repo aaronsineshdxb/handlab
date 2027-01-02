@@ -120,6 +120,7 @@ export interface LiveClassDeskProps {
   importedLesson: Lesson | null;
   assignedTitle: string;
   renderLessonRow: (liveOpts?: LiveLessonRowOptions) => ReactNode;
+  validationCallout?: ReactNode;
   bannerError: BannerError | null;
   onBannerError: (err: BannerError | null) => void;
   onResetDesk: () => void;
@@ -133,6 +134,7 @@ export default function LiveClassDesk({
   importedLesson,
   assignedTitle,
   renderLessonRow,
+  validationCallout,
   bannerError,
   onBannerError,
   onResetDesk,
@@ -548,6 +550,7 @@ export default function LiveClassDesk({
               </>
             )}
           </p>
+          {validationCallout}
         </div>
       )}
 
@@ -636,7 +639,7 @@ export default function LiveClassDesk({
             aria-expanded={live ? pendingAction === "unbind" : undefined}
             onClick={live ? () => setConfirm("unbind") : onResetDesk}
           >
-            {live ? "Unbind this desk" : "Start a new class"}
+            {live ? "Leave this class view" : "Start a new class"}
           </button>
           {live && pendingAction === "unbind" && renderConfirm("unbind")}
         </div>

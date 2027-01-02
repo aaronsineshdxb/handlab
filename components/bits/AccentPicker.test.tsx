@@ -15,10 +15,11 @@ describe("AccentPicker", () => {
     expect(markup).toContain('type="color"');
   });
 
-  it("initializes SSR state to DEFAULT_SCHEME (blue) with matching active swatch", () => {
+  it("initializes SSR state to DEFAULT_SCHEME (blue) with matching active swatch and readable color label", () => {
     const markup = renderToStaticMarkup(<AccentPicker />);
     expect(DEFAULT_SCHEME).toBe("blue");
-    expect(markup).toContain(`scheme: ${DEFAULT_SCHEME}`);
+    expect(markup).toContain("Color: Blue");
+    expect(markup).not.toContain("scheme:");
     expect(markup).toMatch(
       /<button[^>]*aria-pressed="true"[^>]*aria-label="blue color scheme"[^>]*class="accent-swatch active"/,
     );

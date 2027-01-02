@@ -744,7 +744,7 @@ if (part === "all" || part === "teacher") {
       JSON.stringify(afterStartAnother),
     );
 
-    // 5. Host again and activate Unbind this desk with Enter -> confirm inline -> focus returns to select.
+    // 5. Host again and activate Leave this class view with Enter -> confirm inline -> focus returns to select.
     await hostBtn.focus();
     await page.keyboard.press("Enter");
     await page.waitForSelector('section[aria-label="Live class"]', {
@@ -754,7 +754,7 @@ if (part === "all" || part === "teacher") {
       const raw = localStorage.getItem("handlab.teacher.v1");
       return raw ? JSON.parse(raw) : null;
     });
-    const unbindBtn = page.locator('button:has-text("Unbind this desk")');
+    const unbindBtn = page.locator('button:has-text("Leave this class view")');
     await unbindBtn.focus();
     await page.keyboard.press("Enter");
     const confirmUnbindBtn = page.locator('button:has-text("Confirm unbind")');
@@ -766,7 +766,7 @@ if (part === "all" || part === "teacher") {
     });
     const afterUnbind = await activeInfo();
     check(
-      "teacher desk: Unbind this desk returns focus to Lesson to assign select",
+      "teacher desk: Leave this class view returns focus to Lesson to assign select",
       afterUnbind.tag === "SELECT" &&
         afterUnbind.ariaLabel === "Lesson to assign",
       JSON.stringify(afterUnbind),

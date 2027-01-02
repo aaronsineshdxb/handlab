@@ -1,11 +1,16 @@
 import { hostClass } from "../../lib/classroom/client";
 import { LESSONS } from "../../lib/lessons/lessons.geometry";
 import type { Lesson } from "../../lib/lessons/types";
-import { sanitizeLesson } from "../../lib/lessons/validation";
+import {
+  validateLesson,
+  type LessonValidationIssue,
+} from "../../lib/lessons/validation";
 import type { BannerError, Hosting } from "./LiveClassDesk";
 
 export type ImportLessonResult =
-  { ok: true; lesson: Lesson } | { ok: false; error: BannerError };
+  | { ok: true; lesson: Lesson }
+  | { ok: false; issues: LessonValidationIssue[] }
+  | { ok: false; error: BannerError };
 
 export function resolveLesson(
   importedLesson: Lesson | null,
@@ -40,24 +45,25 @@ export async function importLessonFile(
   } catch {
     return {
       ok: false,
-      error: {
-        message: "That file isn't valid JSON.",
-        recovery: "Export a lesson JSON file from the lab and try again.",
-      },
+      issues: [
+        {
+          path: "",
+          label: "Lesson file",
+          reason:
+            "Could not read this file as JSON. Check for missing commas or quotes.",
+        },
+      ],
     };
   }
   try {
-    const sanitized = sanitizeLesson(parsed);
-    if (!sanitized) {
+    const result = validateLesson(parsed);
+    if (!result.ok) {
       return {
         ok: false,
-        error: {
-          message: "Lesson JSON failed validation.",
-          recovery: "Check that the file matches the HandLab lesson format.",
-        },
+        issues: result.issues,
       };
     }
-    return { ok: true, lesson: sanitized };
+    return { ok: true, lesson: result.lesson };
   } catch {
     return {
       ok: false,

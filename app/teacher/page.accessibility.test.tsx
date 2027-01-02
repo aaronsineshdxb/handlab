@@ -368,7 +368,7 @@ describe("TeacherPage lifecycle focus transitions", () => {
     expect(document.activeElement).toBe(restoredSelect);
   });
 
-  it("moves focus to Import lesson JSON when unbinding while an imported lesson disables the select", async () => {
+  it("moves focus to Upload lesson file when leaving class view while an imported lesson disables the select", async () => {
     clientMocks.hostClass.mockResolvedValue({ code: "4G4XD", token: "tok-1" });
     clientMocks.fetchClassState.mockResolvedValue({
       modified: true,
@@ -391,7 +391,7 @@ describe("TeacherPage lifecycle focus transitions", () => {
       await flushMicrotasks();
     });
 
-    const unbindBtn = findButton(dom, "Unbind this desk");
+    const unbindBtn = findButton(dom, "Leave this class view");
     unbindBtn.focus();
     act(() => {
       unbindBtn.click();
@@ -405,7 +405,7 @@ describe("TeacherPage lifecycle focus transitions", () => {
     const selectAfter = dom.querySelector<HTMLSelectElement>(
       'select[aria-label="Lesson to assign"]',
     )!;
-    const importBtn = findButton(dom, "Import lesson JSON");
+    const importBtn = findButton(dom, "Upload lesson file");
     expect(selectAfter.disabled).toBe(true);
     expect(document.activeElement).toBe(importBtn);
   });
@@ -597,7 +597,7 @@ describe("TeacherPage lifecycle focus transitions", () => {
 
     const dom = await mountTeacherPage();
     const closeBtn = findButton(dom, "Close class");
-    const unbindBtn = findButton(dom, "Unbind this desk");
+    const unbindBtn = findButton(dom, "Leave this class view");
 
     // Open Close class confirmation
     closeBtn.focus();
@@ -847,10 +847,14 @@ describe("TeacherPage host passcode FormField accessibility", () => {
       await flushMicrotasks();
     });
 
-    const pageError = el.querySelector<HTMLElement>(".teacher-banner");
-    expect(pageError).not.toBeNull();
-    expect(pageError?.getAttribute("role")).toBe("alert");
-    expect(pageError?.textContent).toContain("That file isn't valid JSON.");
+    const validationAlert = el.querySelector<HTMLDivElement>(
+      ".teacher-validation",
+    );
+    expect(validationAlert).not.toBeNull();
+    expect(validationAlert?.getAttribute("role")).toBe("alert");
+    expect(validationAlert?.textContent).toContain(
+      "Could not read this file as JSON",
+    );
 
     expect(el.querySelector("p.form-field__error")).toBeNull();
     expect(passcodeInput.hasAttribute("aria-invalid")).toBe(false);

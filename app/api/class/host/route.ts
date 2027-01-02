@@ -1,6 +1,6 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
-import { sanitizeLesson } from "@/lib/lessons/validation";
+import { validateLesson } from "@/lib/lessons/validation";
 import { hostSession } from "@/lib/classroom/store";
 import { MAX_LESSON_BODY_BYTES, readJsonBody } from "@/lib/classroom/http";
 import {
@@ -114,14 +114,23 @@ export async function POST(req: Request): Promise<NextResponse> {
     "lesson" in body &&
     body.lesson !== null
   ) {
-    const sanitized = sanitizeLesson(body.lesson);
-    if (!sanitized) {
+    const validated = validateLesson(body.lesson);
+    if (!validated.ok) {
+      const summary = validated.issues
+        .slice(0, 5)
+        .map((issue) =>
+          issue.label ? `${issue.label}: ${issue.reason}` : issue.reason,
+        )
+        .join("; ");
       return NextResponse.json(
-        { error: "assigned lesson JSON failed validation" },
+        {
+          error: summary || "Assigned lesson failed validation.",
+          issues: validated.issues,
+        },
         { status: 400 },
       );
     }
-    lesson = sanitized;
+    lesson = validated.lesson;
   }
   const result = await hostSession(lesson);
   if ("error" in result) {

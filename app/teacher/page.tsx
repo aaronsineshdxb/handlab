@@ -4,7 +4,8 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import "../../components/bits/bits.css";
 import "./teacher.css";
 import { LESSON_META } from "../../lib/lessons/lessons.meta";
-import type { Lesson } from "../../lib/lessons/types";
+import { LEVEL_LABELS, type Lesson } from "../../lib/lessons/types";
+import type { LessonValidationIssue } from "../../lib/lessons/validation";
 import { useStatusAnnouncer } from "../../components/liveAnnouncerContext";
 import Button from "../../components/bits/Button";
 import FormField from "../../components/bits/FormField";
@@ -29,10 +30,28 @@ const LiveClassDesk = lazy(() => import("./LiveClassDesk"));
  * services; the class code is the join capability.
  */
 
+const MAX_VISIBLE_VALIDATION_ISSUES = 5;
+
+function extractValidationIssues(err: unknown): LessonValidationIssue[] {
+  if (!err || typeof err !== "object" || !("issues" in err)) return [];
+  const raw = (err as { issues: unknown }).issues;
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(
+    (item): item is LessonValidationIssue =>
+      !!item &&
+      typeof item === "object" &&
+      typeof (item as LessonValidationIssue).path === "string" &&
+      typeof (item as LessonValidationIssue).label === "string" &&
+      typeof (item as LessonValidationIssue).reason === "string",
+  );
+}
 export default function TeacherPage() {
   const [hosting, setHosting] = useState<Hosting | null>(() => readHosting());
   const focusLiveOnMountRef = useRef(false);
   const [bannerError, setBannerError] = useState<BannerError | null>(null);
+  const [validationIssues, setValidationIssues] = useState<
+    LessonValidationIssue[]
+  >([]);
   const [hostError, setHostError] = useState<string | null>(null);
   const [isHosting, setIsHosting] = useState(false);
   const [lessonChoice, setLessonChoice] = useState<string>(
@@ -58,6 +77,7 @@ export default function TeacherPage() {
     focusLiveOnMountRef.current = false;
     setHosting(null);
     setBannerError(null);
+    setValidationIssues([]);
     setHostError(null);
   };
 
@@ -75,6 +95,7 @@ export default function TeacherPage() {
       return;
     }
     setIsHosting(true);
+    setValidationIssues([]);
     setHostError(null);
     setBannerError(null);
     try {
@@ -89,20 +110,32 @@ export default function TeacherPage() {
       focusLiveOnMountRef.current = true;
       setHosting(res);
     } catch (err) {
-      setHostError(err instanceof Error ? err.message : "could not host");
+      const issues = extractValidationIssues(err);
+      if (issues.length > 0) {
+        setValidationIssues(issues);
+      } else {
+        setHostError(err instanceof Error ? err.message : "could not host");
+      }
     } finally {
       setIsHosting(false);
     }
   };
 
   const onImportLesson = async (f: File): Promise<void> => {
+    setBannerError(null);
     const { importLessonFile } = await import("./teacherActions");
     const result = await importLessonFile(f);
     if (!result.ok) {
-      setBannerError(result.error);
+      if ("issues" in result) {
+        setValidationIssues(result.issues);
+      } else {
+        setValidationIssues([]);
+        setBannerError(result.error);
+      }
       return;
     }
     setImportedLesson(result.lesson);
+    setValidationIssues([]);
     setBannerError(null);
   };
 
@@ -124,6 +157,31 @@ export default function TeacherPage() {
     }
   }, [announce, assignedLabel]);
 
+  const validationCallout =
+    validationIssues.length > 0 ? (
+      <div className="teacher-validation" role="alert">
+        <p className="teacher-validation__title">Could not load lesson file</p>
+        <ul className="teacher-validation__list">
+          {validationIssues
+            .slice(0, MAX_VISIBLE_VALIDATION_ISSUES)
+            .map((issue, index) => (
+              <li key={`${issue.path}-${index}`}>
+                {issue.label ? `${issue.label}: ${issue.reason}` : issue.reason}
+              </li>
+            ))}
+        </ul>
+        {validationIssues.length > MAX_VISIBLE_VALIDATION_ISSUES && (
+          <p className="teacher-validation__more">
+            and {validationIssues.length - MAX_VISIBLE_VALIDATION_ISSUES} more{" "}
+            {validationIssues.length - MAX_VISIBLE_VALIDATION_ISSUES === 1
+              ? "issue"
+              : "issues"}
+            .
+          </p>
+        )}
+      </div>
+    ) : null;
+
   const renderLessonRow = (liveOpts?: LiveLessonRowOptions) => {
     const disabled = liveOpts?.disabled ?? false;
     return (
@@ -139,7 +197,7 @@ export default function TeacherPage() {
         >
           {LESSON_META.map((l) => (
             <option key={l.id} value={l.id}>
-              {l.title} · {l.level}
+              {l.title} · {LEVEL_LABELS[l.level]}
             </option>
           ))}
         </select>
@@ -149,7 +207,7 @@ export default function TeacherPage() {
           aria-disabled={disabled || undefined}
           onClick={() => fileRef.current?.click()}
         >
-          Import lesson JSON
+          Upload lesson file
         </Button>
         {importedLesson && (
           <Button
@@ -158,6 +216,7 @@ export default function TeacherPage() {
             onClick={() => {
               if (!liveOpts) requestFocus(lessonSelectRef);
               setImportedLesson(null);
+              setValidationIssues([]);
             }}
           >
             Use built-in
@@ -211,6 +270,8 @@ export default function TeacherPage() {
             Assigned: <b>{assignedTitle}</b>
             {importedLesson && " (imported)"}
           </p>
+
+          {validationCallout}
 
           <h2 className="teacher-card__label">2 · Host</h2>
           <form
@@ -287,6 +348,7 @@ export default function TeacherPage() {
             importedLesson={importedLesson}
             assignedTitle={assignedTitle}
             renderLessonRow={renderLessonRow}
+            validationCallout={validationCallout}
             bannerError={bannerError}
             onBannerError={setBannerError}
             onResetDesk={resetDesk}

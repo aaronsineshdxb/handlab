@@ -3,9 +3,12 @@ import { act, Profiler } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import TeacherPage from "./page";
-// Warm lazy modules so their arrival is not counted as a poll re-render.
+// Warm lazy modules so their arrival is not counted as poll re-renders or
+// missed by microtask flushes.
 import "../../components/bits/ThemeToggle";
+import "../../lib/classroom/errorMessages";
 import "./LiveClassDesk";
+import "./teacherActions";
 import type { ClassStateFetchResult } from "../../lib/classroom/client";
 import type { ClassState } from "../../lib/classroom/types";
 
@@ -111,8 +114,9 @@ afterEach(() => {
 });
 
 async function flushMicrotasks(): Promise<void> {
-  await Promise.resolve();
-  await Promise.resolve();
+  for (let i = 0; i < 6; i += 1) {
+    await Promise.resolve();
+  }
 }
 
 describe("TeacherPage ETag 304 polling", () => {
@@ -587,6 +591,74 @@ describe("TeacherPage host passcode", () => {
 
     expect(clientMocks.hostClass.mock.calls[0]?.[1]).toBe("class-pass-123");
     expect(container.textContent).toContain("AB2CD");
+    expect(container.textContent).toContain("Leave this class view");
+    expect(container.textContent).not.toContain("Unbind this desk");
+  });
+});
+
+describe("TeacherPage lesson upload validation and plain copy", () => {
+  it("shows Easy/Advanced labels, Upload lesson file button, and inline validation issues capped at 5", async () => {
+    vi.useRealTimers();
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root!.render(<TeacherPage />);
+      await flushMicrotasks();
+    });
+
+    const options = Array.from(container.querySelectorAll("select option")).map(
+      (o) => o.textContent,
+    );
+    expect(options.some((t) => t?.includes("· Easy"))).toBe(true);
+    expect(options.some((t) => t?.includes("· intro"))).toBe(false);
+    expect(container.textContent).toContain("Upload lesson file");
+    expect(container.textContent).not.toContain("Import lesson JSON");
+
+    // Upload a lesson with 7 validation issues to verify inline list + 5-item cap.
+    const invalidLesson = {
+      id: "",
+      title: "",
+      level: "expert",
+      objectives: [""],
+      steps: [
+        {
+          id: "",
+          title: "",
+          prompt: "",
+          level: "intro",
+          checks: [{ kind: "angle-at", min: -5, max: 90 }],
+        },
+      ],
+    };
+    const fileInput = container.querySelector(
+      'input[type="file"]',
+    ) as HTMLInputElement;
+    const file = new File([JSON.stringify(invalidLesson)], "broken.json", {
+      type: "application/json",
+    });
+    Object.defineProperty(file, "text", {
+      value: async () => JSON.stringify(invalidLesson),
+    });
+
+    await act(async () => {
+      Object.defineProperty(fileInput, "files", {
+        value: [file],
+        configurable: true,
+      });
+      fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await vi.waitFor(() => {
+      expect(container?.querySelector(".teacher-validation")).not.toBeNull();
+    });
+
+    const callout = container.querySelector(".teacher-validation");
+    expect(callout?.getAttribute("role")).toBe("alert");
+    expect(callout?.textContent).toContain("Could not load lesson file");
+    const items = callout?.querySelectorAll("li") ?? [];
+    expect(items).toHaveLength(5);
+    expect(callout?.textContent).toMatch(/and \d+ more issues?\./);
   });
 });
 
@@ -900,7 +972,7 @@ describe("TeacherPage destructive action confirmation", () => {
 
     const exportBtn = findButton("Export CSV");
     const closeBtn = findButton("Close class");
-    const unbindBtn = findButton("Unbind this desk");
+    const unbindBtn = findButton("Leave this class view");
 
     expect(exportBtn?.className).not.toContain("danger");
     expect(closeBtn?.className).toContain("danger");
@@ -940,7 +1012,7 @@ describe("TeacherPage destructive action confirmation", () => {
     await mountLiveClass();
 
     await act(async () => {
-      findButton("Unbind this desk")!.click();
+      findButton("Leave this class view")!.click();
       await flushMicrotasks();
     });
 
