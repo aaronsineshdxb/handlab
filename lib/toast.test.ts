@@ -1,6 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearToast, showToast } from "./toast";
+import {
+  UNDO_TOAST_MS,
+  clearToast,
+  showToast,
+  showToastWithUndo,
+} from "./toast";
 
 describe("toast helper", () => {
   beforeEach(() => vi.useFakeTimers());
@@ -145,5 +150,27 @@ describe("toast helper", () => {
     expect(el.classList.contains("toast--action")).toBe(false);
     expect(el.querySelector("button")).toBeNull();
     expect(el.textContent).toBe("Undone");
+  });
+
+  it("shows a 5000ms Undo action toast via showToastWithUndo and ignores null elements", () => {
+    const el = document.createElement("div");
+    const onUndo = vi.fn();
+
+    showToastWithUndo(el, "Lines cleared · 1 chain removed", onUndo);
+    expect(el.classList.contains("toast--action")).toBe(true);
+    const btn = el.querySelector(
+      "button.toast__action",
+    ) as HTMLButtonElement | null;
+    expect(btn?.textContent).toBe("Undo");
+
+    btn?.click();
+    expect(onUndo).toHaveBeenCalledTimes(1);
+
+    vi.advanceTimersByTime(UNDO_TOAST_MS - 1);
+    expect(el.style.opacity).toBe("1");
+    vi.advanceTimersByTime(1);
+    expect(el.style.opacity).toBe("0");
+
+    expect(() => showToastWithUndo(null, "No-op", onUndo)).not.toThrow();
   });
 });

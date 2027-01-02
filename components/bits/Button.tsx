@@ -5,10 +5,10 @@ import type {
   Ref,
 } from "react";
 
-export type ButtonVariant = "primary" | "secondary" | "compact";
+export type ButtonVariant = "primary" | "secondary" | "compact" | "danger";
 
 interface ButtonBaseProps {
-  /** Visual hierarchy: primary (solid ink), secondary (paper-2 pill), or compact (dense drawer pill). */
+  /** Visual hierarchy: primary (solid ink), secondary (paper-2 pill), compact (dense drawer pill), or danger (crimson-outlined stop/destructive pill). */
   variant?: ButtonVariant;
   /** Visual active/selected state (e.g. active lesson item). */
   active?: boolean;

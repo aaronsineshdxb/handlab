@@ -269,6 +269,13 @@
   font-size: 12px;
   min-height: 36px;
 }
+.hl-btn--danger {
+  background: var(--color-paper-2);
+  border: 1px solid color-mix(in oklch, var(--color-bad) 45%, var(--color-rule));
+  color: var(--color-bad);
+  padding: 9px 16px;
+  min-height: 40px;
+}
 .hl-btn--secondary.is-active,
 .hl-btn--compact.is-active,
 .hl-btn--secondary[aria-pressed="true"],
@@ -298,6 +305,10 @@
     ):not([aria-disabled="true"]):hover {
     background: var(--color-paper-3);
     border-color: var(--color-control-active);
+  }
+  .hl-btn--danger:not(:disabled):not([aria-disabled="true"]):hover {
+    background: color-mix(in oklch, var(--color-bad) 8%, var(--color-paper-2));
+    border-color: var(--color-bad);
   }
 }
 .hl-btn:active {
@@ -478,7 +489,8 @@
     border-color: ButtonBorder;
   }
   .hl-btn--secondary,
-  .hl-btn--compact {
+  .hl-btn--compact,
+  .hl-btn--danger {
     background: ButtonFace;
     color: ButtonText;
     border-color: ButtonBorder;

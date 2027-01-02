@@ -10,6 +10,7 @@
 export const SCENE_COORD_LIMIT = 100;
 
 export const SCENE_STORE_KEY = "handlab.scene.v1";
+export const SCENE_DRAFT_KEY = "handlab.scene.draft.v1";
 
 const SCENE_MAX_OBJECTS = 500;
 const SCENE_MAX_CHAINS = 100;
@@ -156,5 +157,53 @@ export function loadSceneFromStorage(
     onToast(emptyToast);
     return false;
   }
+  return onRaw(raw);
+}
+
+export interface SaveSceneDraftOptions {
+  storage?: Pick<Storage, "setItem">;
+  key?: string;
+}
+
+/** Silently persists the active working draft for cross-route continuity. */
+export function saveSceneDraft(
+  scene: unknown,
+  options: SaveSceneDraftOptions = {},
+): boolean {
+  const { key = SCENE_DRAFT_KEY } = options;
+  try {
+    const store =
+      options.storage ??
+      (typeof localStorage !== "undefined" ? localStorage : null);
+    if (!store) return false;
+    store.setItem(key, JSON.stringify(scene));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export interface LoadSceneDraftOptions {
+  storage?: Pick<Storage, "getItem">;
+  key?: string;
+}
+
+/** Silently reads the active working draft if present and valid. */
+export function loadSceneDraft(
+  onRaw: (raw: string) => boolean,
+  options: LoadSceneDraftOptions = {},
+): boolean {
+  const { key = SCENE_DRAFT_KEY } = options;
+  let raw: string | null = null;
+  try {
+    const store =
+      options.storage ??
+      (typeof localStorage !== "undefined" ? localStorage : null);
+    if (!store) return false;
+    raw = store.getItem(key);
+  } catch {
+    return false;
+  }
+  if (!raw) return false;
   return onRaw(raw);
 }

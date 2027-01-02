@@ -4,11 +4,14 @@ import { cycleSelectionIndex } from "../sceneControl";
 import type { ShapeName } from "../engine";
 import type { VrShapeName } from "../vr-engine";
 import {
+  ORBIT_CONTROLS_EPSILON,
   buildSceneObjectSummaries,
+  cycleMeshSelection,
   findNearestMesh,
   orbitThreeCamera,
   selectMeshByIndex,
   serializeSceneMeshes,
+  updateOrbitControlsDirty,
   zoomThreeCamera,
 } from "./sceneHelpers";
 
@@ -273,5 +276,68 @@ describe("serializeSceneMeshes", () => {
         k: [0.5, 0.5, 0.5],
       },
     ]);
+  });
+});
+
+describe("cycleMeshSelection", () => {
+  it("toasts when empty and cycles selection forward when meshes exist", () => {
+    const selectByIndex = vi.fn();
+    const toast = vi.fn();
+
+    cycleMeshSelection([], null, 1, selectByIndex, toast);
+    expect(toast).toHaveBeenCalledWith("no placed solids to select");
+    expect(selectByIndex).not.toHaveBeenCalled();
+
+    const m1 = makeMesh(0x2563eb);
+    const m2 = makeMesh(0xef4444);
+    cycleMeshSelection([m1, m2], null, 1, selectByIndex, toast);
+    expect(selectByIndex).toHaveBeenCalledWith(0);
+
+    cycleMeshSelection([m1, m2], m1, 1, selectByIndex, toast);
+    expect(selectByIndex).toHaveBeenLastCalledWith(1);
+  });
+});
+
+describe("updateOrbitControlsDirty", () => {
+  it("guards inTick and detects position, target, and quaternion changes above epsilon", () => {
+    const camera = new THREE.PerspectiveCamera();
+    camera.position.set(0, 2, 8);
+    const controls = {
+      target: new THREE.Vector3(0, 0, 0),
+      update: vi.fn(() => false),
+    };
+    const ticks: boolean[] = [];
+
+    expect(
+      updateOrbitControlsDirty(camera, controls, (v) => ticks.push(v)),
+    ).toBe(false);
+    expect(ticks).toEqual([true, false]);
+
+    controls.update.mockImplementationOnce(() => {
+      camera.position.x += Math.sqrt(ORBIT_CONTROLS_EPSILON) * 2;
+      return false;
+    });
+    expect(updateOrbitControlsDirty(camera, controls, () => {})).toBe(true);
+
+    controls.update.mockImplementationOnce(() => {
+      controls.target.y += Math.sqrt(ORBIT_CONTROLS_EPSILON) * 2;
+      return false;
+    });
+    expect(updateOrbitControlsDirty(camera, controls, () => {})).toBe(true);
+
+    controls.update.mockImplementationOnce(() => {
+      camera.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), 0.01);
+      return false;
+    });
+    expect(updateOrbitControlsDirty(camera, controls, () => {})).toBe(true);
+
+    const throwTicks: boolean[] = [];
+    controls.update.mockImplementationOnce(() => {
+      throw new Error("boom");
+    });
+    expect(() =>
+      updateOrbitControlsDirty(camera, controls, (v) => throwTicks.push(v)),
+    ).toThrow("boom");
+    expect(throwTicks).toEqual([true, false]);
   });
 });

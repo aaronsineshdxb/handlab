@@ -3,8 +3,9 @@ import { act, Profiler } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import TeacherPage from "./page";
-// Warm the lazy toggle so its arrival is not counted as a poll re-render.
+// Warm lazy modules so their arrival is not counted as a poll re-render.
 import "../../components/bits/ThemeToggle";
+import "./LiveClassDesk";
 import type { ClassStateFetchResult } from "../../lib/classroom/client";
 import type { ClassState } from "../../lib/classroom/types";
 

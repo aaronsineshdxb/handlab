@@ -1171,3 +1171,139 @@ describe("LessonPanel level filtering and recovery", () => {
     expect(container.textContent).toContain("Step 1 of 3");
   });
 });
+
+describe("LessonPanel embedded focused view", () => {
+  const secondLesson: Lesson = {
+    id: "lesson-2",
+    title: "Measure & Close",
+    level: "intro",
+    objectives: ["Close a loop"],
+    steps: [
+      {
+        id: "m1",
+        title: "Close a triangle",
+        prompt: "Close a triangle.",
+        level: "intro",
+        checks: [],
+      },
+    ],
+  };
+
+  let root: Root | null = null;
+  let container: HTMLElement | null = null;
+
+  afterEach(() => {
+    act(() => {
+      root?.unmount();
+    });
+    container?.remove();
+    root = null;
+    container = null;
+  });
+
+  it("renders mutually exclusive browse and active views and returns focus to the selected lesson button", () => {
+    function Harness() {
+      const [active, setActive] = useState<string | null>(null);
+      const [stepIdx, setStepIdx] = useState(0);
+      return (
+        <LessonPanel
+          embedded
+          lessons={[lesson, secondLesson]}
+          active={active}
+          stepIdx={stepIdx}
+          playlists={[
+            {
+              id: "core",
+              title: "Geometry Core",
+              lessonIds: [lesson.id, secondLesson.id],
+            },
+          ]}
+          onSelect={(id) => {
+            setActive((cur) => (cur === id ? null : id));
+            setStepIdx(0);
+          }}
+          onNext={setStepIdx}
+          onBack={setStepIdx}
+        />
+      );
+    }
+
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    act(() => {
+      root!.render(<Harness />);
+    });
+
+    // Browse view shows filters and catalog, not active lesson.
+    expect(
+      container.querySelector('[aria-label="Lesson level mode"]'),
+    ).not.toBeNull();
+    expect(
+      container.querySelector('[aria-label="Browse mode"]'),
+    ).not.toBeNull();
+    expect(
+      container.querySelector('nav[aria-label="Lesson list"]'),
+    ).not.toBeNull();
+    expect(container.textContent).not.toContain("All lessons");
+
+    // Select secondLesson.
+    const lesson2Btn = [...container.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Measure & Close"),
+    ) as HTMLButtonElement;
+    expect(lesson2Btn).toBeDefined();
+    act(() => {
+      lesson2Btn.click();
+    });
+
+    // Focused active-lesson view hides filters/catalog and shows All lessons + 0% ring + Objectives + Step 1.
+    expect(
+      container.querySelector('[aria-label="Lesson level mode"]'),
+    ).toBeNull();
+    expect(container.querySelector('[aria-label="Browse mode"]')).toBeNull();
+    expect(container.querySelector('nav[aria-label="Lesson list"]')).toBeNull();
+    const allLessonsBtn = [...container.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("All lessons"),
+    ) as HTMLButtonElement;
+    expect(allLessonsBtn).toBeDefined();
+    expect(
+      container
+        .querySelector('[role="progressbar"]')
+        ?.getAttribute("aria-valuenow"),
+    ).toBe("0");
+    expect(container.textContent).toContain("Measure & Close");
+    expect(container.textContent).toContain("Objectives");
+    expect(container.textContent).toContain("Step 1 of 1");
+
+    // Clicking All lessons clears active lesson and returns focus to Measure & Close button.
+    allLessonsBtn.focus();
+    act(() => {
+      allLessonsBtn.click();
+    });
+
+    const restoredLesson2Btn = [...container.querySelectorAll("button")].find(
+      (b) => b.textContent?.includes("Measure & Close"),
+    ) as HTMLButtonElement;
+    expect(restoredLesson2Btn).toBeDefined();
+    expect(document.activeElement).toBe(restoredLesson2Btn);
+
+    // Re-open Measure & Close (single unblocked step shows Back to lessons) and verify focus return from Back to lessons too.
+    act(() => {
+      restoredLesson2Btn.click();
+    });
+    const backToLessonsBtn = [...container.querySelectorAll("button")].find(
+      (b) => b.textContent === "Back to lessons",
+    ) as HTMLButtonElement;
+    expect(backToLessonsBtn).toBeDefined();
+    backToLessonsBtn.focus();
+    act(() => {
+      backToLessonsBtn.click();
+    });
+
+    const restoredAgain = [...container.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Measure & Close"),
+    ) as HTMLButtonElement;
+    expect(restoredAgain).toBeDefined();
+    expect(document.activeElement).toBe(restoredAgain);
+  });
+});

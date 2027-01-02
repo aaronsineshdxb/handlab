@@ -148,7 +148,7 @@ if (part === "all" || part === "camera") {
     () =>
       document
         .querySelector("header.sc-header button.sc-btn")
-        ?.textContent?.trim() === "Restart camera",
+        ?.textContent?.trim() === "Turn off camera",
     null,
     { timeout: 90000 },
   );
@@ -161,13 +161,13 @@ if (part === "all" || part === "camera") {
     `${tModel1}`,
   );
 
-  // Restart: fps must not double (a second hand loop used to stack per restart).
+  // Restart via #video-dock: fps must not double (a second hand loop used to stack per restart).
   // Wait for the video element to swap to a new MediaStream so we don't
-  // resolve on the pre-click "Restart camera" label before the restart runs.
+  // resolve on the pre-click "Turn off camera" label before the restart runs.
   await page.evaluate(() => {
     window.__prevCamStream = document.querySelector("video")?.srcObject ?? null;
   });
-  await camButton(page).click({ force: true });
+  await page.locator("#video-dock .video-dock__restart").click({ force: true });
   await page.waitForFunction(
     () => {
       const stream = document.querySelector("video")?.srcObject ?? null;
@@ -176,7 +176,7 @@ if (part === "all" || part === "camera") {
         stream !== window.__prevCamStream &&
         document
           .querySelector("header.sc-header button.sc-btn")
-          ?.textContent?.trim() === "Restart camera"
+          ?.textContent?.trim() === "Turn off camera"
       );
     },
     null,
@@ -236,7 +236,7 @@ if (part === "all" || part === "camera") {
         : orig(c);
     window.__denyCamera = true;
   });
-  await camButton(page).click({ force: true });
+  await page.locator("#video-dock .video-dock__restart").click({ force: true });
   await page.waitForFunction(
     () =>
       /keeping your previous stream/i.test(
@@ -269,12 +269,63 @@ if (part === "all" || part === "camera") {
     "a failed restart keeps the previous stream really running",
     live.track === "live" &&
       live.advanced &&
-      (await camLabel(page)) === "Restart camera",
+      (await camLabel(page)) === "Turn off camera",
     JSON.stringify(live) + " " + bannerText,
   );
   await page.evaluate(() => {
     window.__denyCamera = false;
   });
+
+  // Turning off the camera from the header stops tracks, collapses the dock,
+  // clears the error banner, and keeps all placed solids intact.
+  const countBeforeStop = await page.evaluate(
+    () => window.__lab.engine.exportScene().objects.length,
+  );
+  await page.evaluate(() => {
+    window.__stoppedTrack =
+      document.querySelector("video")?.srcObject?.getTracks()[0] ?? null;
+  });
+  await camButton(page).click({ force: true });
+  await waitFor(
+    page,
+    () =>
+      document
+        .querySelector("header.sc-header button.sc-btn")
+        ?.textContent?.trim() === "Enable hand tracking" &&
+      document.querySelector("video")?.srcObject === null,
+    15000,
+  );
+  const stopState = await page.evaluate(() => ({
+    trackState: window.__stoppedTrack?.readyState ?? "none",
+    srcNull: document.querySelector("video")?.srcObject === null,
+    dockCollapsed: document
+      .querySelector("#video-dock")
+      ?.classList.contains("is-collapsed"),
+    bannerGone: !document.querySelector('#sc-async-banner[role="alert"]'),
+    tModel: document.getElementById("t-model")?.textContent?.trim() ?? "",
+    count: window.__lab.engine.exportScene().objects.length,
+  }));
+  check(
+    "Turn off camera stops tracks, collapses dock, and preserves scene",
+    stopState.trackState === "ended" &&
+      stopState.srcNull &&
+      stopState.dockCollapsed &&
+      stopState.bannerGone &&
+      stopState.tModel === "Camera off" &&
+      stopState.count === countBeforeStop,
+    JSON.stringify(stopState),
+  );
+
+  // Re-enable camera so we can verify track-ended recovery next.
+  await camButton(page).click({ force: true });
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector("header.sc-header button.sc-btn")
+        ?.textContent?.trim() === "Turn off camera",
+    null,
+    { timeout: 90000 },
+  );
 
   // A track that ends on its own (camera unplugged, privacy switch) must be noticed.
   await page.evaluate(() => {
@@ -322,13 +373,13 @@ if (part === "all" || part === "camera") {
     () =>
       document
         .querySelector("header.sc-header button.sc-btn")
-        ?.textContent?.trim() === "Restart camera" &&
+        ?.textContent?.trim() === "Turn off camera" &&
       /live/.test(document.getElementById("t-model")?.textContent ?? ""),
     90000,
   );
   check(
     "a double-click on Enable hand tracking does not cancel its own start",
-    (await camLabel(page)) === "Restart camera" &&
+    (await camLabel(page)) === "Turn off camera" &&
       /live/.test((await hud(page, "t-model")) ?? ""),
     `${await camLabel(page)} / ${await hud(page, "t-model")}`,
   );
@@ -438,6 +489,7 @@ if (part === "all" || part === "lessons") {
       (await page.textContent("#sc-drawer-lessons .lesson-panel")) ?? "";
 
     await openLessons();
+    await page.click('#sc-drawer-lessons button:has-text("Join a class")');
     await page.fill('input[aria-label="Class code"]', hosted.code);
     await page.fill('input[aria-label="Your name"]', "Smoke");
     await page.click('#sc-drawer-lessons button:has-text("Join")');
@@ -502,7 +554,14 @@ if (part === "all" || part === "lessons") {
     await page.click('#sc-drawer-lessons button:has-text("Back")');
     await sleep(300);
     const onStep = /Step 2[\s\S]*Step two/.test(await panelText());
-    // Browse tab: Courses, then close + reopen.
+    await closeLessons();
+    await openLessons();
+    await joined();
+    await sleep(600); // let the mount re-join land: it used to restart the lesson
+    const stillStep2 = /Step 2[\s\S]*Step two/.test(await panelText());
+    // Browse tab: switch to All lessons, select Courses, then close + reopen.
+    await page.click('#sc-drawer-lessons button:has-text("All lessons")');
+    await sleep(200);
     const tabs = page.locator(
       '#sc-drawer-lessons [aria-label="Browse mode"] button',
     );
@@ -511,8 +570,7 @@ if (part === "all" || part === "lessons") {
     await closeLessons();
     await openLessons();
     await joined();
-    await sleep(600); // let the mount re-join land: it used to restart the lesson
-    const stillStep2 = /Step 2[\s\S]*Step two/.test(await panelText());
+    await sleep(400);
     const coursesKept =
       (await tabs.nth(1).getAttribute("aria-pressed")) === "true";
     check(
@@ -548,6 +606,7 @@ if (part === "all" || part === "lessons") {
       )})`,
     );
     await late.page.click(rail, { force: true });
+    await late.page.click('#sc-drawer-lessons button:has-text("Join a class")');
     await late.page.fill('input[aria-label="Class code"]', hosted.code);
     await late.page.fill('input[aria-label="Your name"]', "Zed");
     await late.page.click('#sc-drawer-lessons button:has-text("Join")');
@@ -942,7 +1001,7 @@ if (part === "all" || part === "layout") {
     await context.close();
   }
 
-  // 2. Mobile / (390x844): 8 rail pills form two balanced rows of 4 with >= 44px touch targets.
+  // 2. Mobile / (390x844): 8 rail pills form a single-row scrollable dock with >= 44px touch targets and zero page overflow.
   {
     const { context, page, pageErrors } = await openPage({
       viewport: { width: 390, height: 844 },
@@ -953,6 +1012,7 @@ if (part === "all" || part === "layout") {
     await page.waitForSelector("nav.sc-rail .sc-fab", { timeout: 15000 });
     await sleep(300);
     const mobileRail = await page.evaluate(() => {
+      const rail = document.querySelector("nav.sc-rail");
       const buttons = [...document.querySelectorAll("nav.sc-rail .sc-fab")];
       const byRow = new Map();
       const overflows = [];
@@ -987,16 +1047,20 @@ if (part === "all" || part === "layout") {
       return {
         count: buttons.length,
         rowCounts: [...byRow.values()],
+        scrollable: !!rail && rail.scrollWidth > rail.clientWidth,
+        pageOverflow:
+          document.documentElement.scrollWidth > window.innerWidth + 1,
         overflows,
         tooSmall,
       };
     });
     check(
-      "mobile showcase rail: 8 pills form two balanced rows of 4 with zero overflow and >= 44px targets",
+      "mobile showcase rail: 8 pills form a single-row scrollable dock with zero overflow and >= 44px targets",
       mobileRail.count === 8 &&
-        mobileRail.rowCounts.length === 2 &&
-        mobileRail.rowCounts[0] === 4 &&
-        mobileRail.rowCounts[1] === 4 &&
+        mobileRail.rowCounts.length === 1 &&
+        mobileRail.rowCounts[0] === 8 &&
+        mobileRail.scrollable &&
+        !mobileRail.pageOverflow &&
         mobileRail.overflows.length === 0 &&
         mobileRail.tooSmall.length === 0,
       JSON.stringify(mobileRail),
