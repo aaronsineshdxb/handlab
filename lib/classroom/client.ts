@@ -200,9 +200,9 @@ export async function updateClassLesson(
   token: string,
   lesson: Lesson | null,
 ): Promise<UpdateLessonResponse> {
-  return postJson<UpdateLessonResponse>("/api/class/lesson", {
-    code,
-    token,
-    lesson,
-  });
+  return postJson<UpdateLessonResponse>(
+    `/api/class/lesson?code=${encodeURIComponent(code)}`,
+    { lesson },
+    { "x-host-token": token },
+  );
 }
