@@ -49,6 +49,39 @@ jobs:
 
       - run: npm run lint
 
+      - run: npm run format:check
+
+      - name: Cache Next.js build cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .next/cache
+          key: ${{ runner.os }}-nextjs-${{ hashFiles('package-lock.json') }}-${{ hashFiles('app/**', 'components/**', 'lib/**', 'workers/**', 'next.config.ts', 'tokens.css', 'public/wasm/handlab_sw3d.wasm') }}
+          restore-keys: |
+            ${{ runner.os }}-nextjs-${{ hashFiles('package-lock.json') }}-
+
+      # Keyed strictly on scripts/compress-assets.mjs and its source inputs
+      # with no restore-keys so stale compressed assets are never reused.
+      - name: Cache precompressed static assets
+        id: gz-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            public/wasm/gz
+            public/models/gz
+            public/ort/gz
+          key: ${{ runner.os }}-gz-assets-${{ hashFiles('scripts/compress-assets.mjs', 'public/wasm/vision_wasm_internal.js', 'public/wasm/vision_wasm_internal.wasm', 'public/wasm/vision_wasm_nosimd_internal.js', 'public/wasm/vision_wasm_nosimd_internal.wasm', 'public/models/hand_landmarker.task', 'public/wasm/handlab_sw3d.wasm', 'public/ort/ort-wasm-simd-threaded.asyncify.wasm', 'public/models/onnx-community/depth-anything-v2-small/**') }}
+
+      # Restored archive timestamps are older than freshly checked-out sources,
+      # so refresh mtimes on an exact cache hit to satisfy compress-assets.mjs.
+      - name: Refresh restored compressed asset timestamps
+        if: steps.gz-cache.outputs.cache-hit == 'true'
+        run: |
+          for dir in public/wasm/gz public/models/gz public/ort/gz; do
+            if [ -d "$dir" ]; then
+              find "$dir" -type f -exec touch {} +
+            fi
+          done
+
       # Build before tests: lib/perf-budget.test.ts only asserts when a
       # .next/app-build-manifest.json exists, so building first makes the
       # bundle-budget checks run for real instead of silently skipping.
@@ -80,6 +113,7 @@ jobs:
         with:
           toolchain: 1.99.1
           targets: wasm32-unknown-unknown
+          components: rustfmt, clippy
 
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -91,6 +125,14 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-
 
+      - name: Check Rust formatting
+        working-directory: rust/sw3d
+        run: cargo fmt --check
+
+      - name: Run Clippy lints
+        working-directory: rust/sw3d
+        run: cargo clippy --locked --all-targets -- -D warnings
+
       - name: Run Rust unit tests
         working-directory: rust/sw3d
         run: cargo test --locked
@@ -99,8 +141,8 @@ jobs:
         working-directory: rust/sw3d
         run: cargo build --locked --target wasm32-unknown-unknown --release
 
-      # Compare raw cargo release output without wasm-opt so parity matches
-      # scripts/build-wasm.sh when binaryen is not installed.
+      # Compare raw cargo release output so parity matches the default
+      # scripts/build-wasm.sh output.
       - name: Verify committed WASM binary parity
         run: |
           set -euo pipefail
@@ -114,7 +156,7 @@ jobs:
             else
               echo "Committed SHA-256: missing"
             fi
-            echo "Run 'npm run build:wasm' locally (without wasm-opt) and commit the updated $COMMITTED."
+            echo "Run 'npm run build:wasm' locally and commit the updated $COMMITTED."
             exit 1
           fi
 
