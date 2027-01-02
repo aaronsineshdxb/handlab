@@ -3,7 +3,7 @@ import type { DepthDtype } from "../caps";
 export const DA_V2_MODEL_ID = "onnx-community/depth-anything-v2-small";
 
 export const DEPTH_BYTES: Record<DepthDtype, string> = {
-  fp16: "~50MB",
+  q4f16: "~19MB",
   q8: "~27MB",
 };
 
