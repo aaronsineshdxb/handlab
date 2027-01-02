@@ -67,6 +67,14 @@ export interface ClassState {
   students: ClassStudent[];
 }
 
+/** Student-facing class snapshot: what GET /api/class/student-state returns.
+ *  Deliberately omits teacher token and roster/other students' names. */
+export interface StudentClassState {
+  closed: boolean;
+  lessonMeta: ClassLessonMeta | null;
+  lesson: Lesson | null;
+}
+
 export const MAX_CLASS_NAME_LENGTH = 40;
 export const MAX_STUDENTS = 60;
 /** Progress records kept per student. A client may post an entry for any
