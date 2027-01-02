@@ -36,7 +36,6 @@ import {
 import StatusBanner from "./bits/StatusBanner";
 import SolidMath, { mathIdFor, type StudioState } from "./SolidMath";
 import { prefetchHandAssets } from "../lib/handAssets";
-import { createWorkerTracker } from "../lib/handTracker";
 import { isSoftwareWebGL } from "../lib/softwareGl";
 import { clearToast, showToast as showToastEl } from "../lib/toast";
 import {
@@ -409,9 +408,6 @@ function UnifiedLab() {
       onAnnounce: (msg: string, politeness?: "polite" | "assertive") => {
         announceRef.current(msg, politeness);
       },
-      // Worker-backed MediaPipe: inference off the main thread. The engines
-      // fall back to inline detection when the worker path is unavailable.
-      trackerFactory: () => createWorkerTracker(),
       shortcutsEnabled: loadShortcutsEnabled(),
     };
     const finishInit = (readyEngine: LabEngine): void => {
