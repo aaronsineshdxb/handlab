@@ -130,7 +130,8 @@ export async function joinClass(
 }
 
 /** Waits between upload attempts: rides out a Wi-Fi blip of under a minute. */
-const PROGRESS_RETRY_MS = [2_000, 10_000, 30_000];
+// The last wait outlasts the server's one-minute progress limit.
+const PROGRESS_RETRY_MS = [2_000, 10_000, 30_000, 60_000];
 
 export interface ProgressResponse {
   ok: true;
@@ -182,7 +183,8 @@ export function postProgress(
         callbacks?.onClassEnded?.(err.status);
         return;
       }
-      const refused = err.status !== undefined && err.status < 500;
+      const refused =
+        err.status !== undefined && err.status < 500 && err.status !== 429;
       const wait = PROGRESS_RETRY_MS[attempt];
       if (refused || wait === undefined) return;
       setTimeout(

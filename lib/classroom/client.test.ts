@@ -160,6 +160,20 @@ describe("postProgress", () => {
     expect(JSON.parse(fetchMock.mock.calls[2][1].body).entry).toEqual(entry);
   });
 
+  it("retries past the one-minute limit when the server says too many uploads", async () => {
+    vi.useFakeTimers();
+    const start = Date.now();
+    const fetchMock = vi.fn(async () =>
+      reply(Date.now() - start < 60_000 ? 429 : 200),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    postProgress("ABCDE", "student-1", entry);
+    await vi.runAllTimersAsync();
+
+    expect((await fetchMock.mock.results.at(-1)?.value)?.status).toBe(200);
+  });
+
   it("does not retry when the server refuses the upload", async () => {
     vi.useFakeTimers();
     const fetchMock = vi.fn().mockResolvedValue(reply(410));
@@ -179,7 +193,7 @@ describe("postProgress", () => {
     postProgress("ABCDE", "student-1", entry);
     await vi.runAllTimersAsync();
 
-    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(fetchMock).toHaveBeenCalledTimes(5);
   });
 
   it("invokes onClassEnded on 404, 410, or closed: true without retrying", async () => {

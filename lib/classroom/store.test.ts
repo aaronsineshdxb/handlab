@@ -19,6 +19,7 @@ import {
   joinSession,
   loadSession,
   newCode,
+  PROGRESS_NOOP_DEBOUNCE_MS,
   pruneExpired,
   recordProgress,
   sanitizeName,
@@ -1023,6 +1024,143 @@ describe("updateSessionLesson", () => {
     expect(
       await updateSessionLesson(hosted.code, hosted.token, secondLesson),
     ).toMatchObject({ ok: false, status: 410 });
+  });
+});
+
+describe("recordProgress no-op disk write suppression", () => {
+  it("skips redundant atomic rewrites for identical rapid uploads within the debounce window", async () => {
+    const hosted = await hostSession(null);
+    if ("error" in hosted) return unreachable();
+    expect((await joinSession(hosted.code, "abcd1234abcd", "Ada")).ok).toBe(
+      true,
+    );
+
+    const sessionFile = join(dir, `${hosted.code}.json`);
+    const payload = {
+      lessonId: "inert-lesson",
+      stepIdx: 0,
+      done: false,
+      score: 0,
+      updatedAt: 0,
+    };
+
+    // First upload creates the progress entry and writes <CODE>.json.
+    expect(
+      (await recordProgress(hosted.code, "abcd1234abcd", payload)).ok,
+    ).toBe(true);
+    const afterFirstIno = statSync(sessionFile).ino;
+
+    // Repeated identical uploads within PROGRESS_NOOP_DEBOUNCE_MS must not
+    // rewrite <CODE>.json.
+    for (let i = 0; i < 10; i++) {
+      expect(
+        (await recordProgress(hosted.code, "abcd1234abcd", payload)).ok,
+      ).toBe(true);
+      expect(statSync(sessionFile).ino).toBe(afterFirstIno);
+    }
+
+    // Any monotonic increase (stepIdx, score, hintsUsed, done) must persist
+    // immediately even within the debounce window.
+    expect(
+      (
+        await recordProgress(hosted.code, "abcd1234abcd", {
+          ...payload,
+          stepIdx: 1,
+        })
+      ).ok,
+    ).toBe(true);
+    const afterStepIno = statSync(sessionFile).ino;
+    expect(afterStepIno).not.toBe(afterFirstIno);
+
+    expect(
+      (
+        await recordProgress(hosted.code, "abcd1234abcd", {
+          ...payload,
+          stepIdx: 1,
+          score: 0.5,
+        })
+      ).ok,
+    ).toBe(true);
+    const afterScoreIno = statSync(sessionFile).ino;
+    expect(afterScoreIno).not.toBe(afterStepIno);
+
+    expect(
+      (
+        await recordProgress(hosted.code, "abcd1234abcd", {
+          ...payload,
+          stepIdx: 1,
+          score: 0.5,
+          hintsUsed: 1,
+        })
+      ).ok,
+    ).toBe(true);
+    const afterHintIno = statSync(sessionFile).ino;
+    expect(afterHintIno).not.toBe(afterScoreIno);
+
+    expect(
+      (
+        await recordProgress(hosted.code, "abcd1234abcd", {
+          ...payload,
+          stepIdx: 1,
+          score: 0.5,
+          hintsUsed: 1,
+          done: true,
+        })
+      ).ok,
+    ).toBe(true);
+    const afterDoneIno = statSync(sessionFile).ino;
+    expect(afterDoneIno).not.toBe(afterHintIno);
+  });
+
+  it("refreshes updatedAt on disk once the debounce window has elapsed", async () => {
+    const hosted = await hostSession(null);
+    if ("error" in hosted) return unreachable();
+    expect((await joinSession(hosted.code, "abcd1234abcd", "Ada")).ok).toBe(
+      true,
+    );
+
+    const sessionFile = join(dir, `${hosted.code}.json`);
+    const payload = {
+      lessonId: "debounce-lesson",
+      stepIdx: 1,
+      done: false,
+      score: 0.25,
+      updatedAt: 0,
+      hintsUsed: 0,
+    };
+
+    const baseNow = Date.now();
+    const nowSpy = vi.spyOn(Date, "now");
+    try {
+      nowSpy.mockReturnValue(baseNow);
+      expect(
+        (await recordProgress(hosted.code, "abcd1234abcd", payload)).ok,
+      ).toBe(true);
+      const firstIno = statSync(sessionFile).ino;
+
+      // Within the debounce window: skipped.
+      nowSpy.mockReturnValue(baseNow + PROGRESS_NOOP_DEBOUNCE_MS - 1);
+      expect(
+        (await recordProgress(hosted.code, "abcd1234abcd", payload)).ok,
+      ).toBe(true);
+      expect(statSync(sessionFile).ino).toBe(firstIno);
+
+      // At/after the debounce window: persisted with refreshed timestamp.
+      const later = baseNow + PROGRESS_NOOP_DEBOUNCE_MS;
+      nowSpy.mockReturnValue(later);
+      expect(
+        (await recordProgress(hosted.code, "abcd1234abcd", payload)).ok,
+      ).toBe(true);
+      expect(statSync(sessionFile).ino).not.toBe(firstIno);
+
+      const saved = await loadSession(hosted.code);
+      expect(saved?.students["abcd1234abcd"]?.updatedAt).toBe(later);
+      expect(
+        saved?.students["abcd1234abcd"]?.progress["debounce-lesson"]?.updatedAt,
+      ).toBe(later);
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 });
 
