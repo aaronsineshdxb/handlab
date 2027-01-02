@@ -9,13 +9,13 @@
  * Spread hands apart -> factor > 1 (enlarge), bring together -> factor < 1.
  */
 
+import { SCALE_MAX, SCALE_MIN } from "./sceneLimits";
+
+export { SCALE_MAX, SCALE_MIN };
+
 export const PINCH_DOWN_RATIO = 0.32;
 export const PINCH_UP_RATIO = 0.42;
 export const PALM_FAR_GATE = 0.035;
-
-/** Per-axis clamp for a placed mesh (matches spawn-scale slider limits). */
-export const SCALE_MIN = 0.2;
-export const SCALE_MAX = 4;
 
 /** Minimum baseline spread — below this the hands are on top of each other
  *  and a ratio would explode, so scaling refuses to arm. Normalized units. */

@@ -993,7 +993,7 @@ if (part === "all" || part === "layout") {
     await context.close();
   }
 
-  // 2. Mobile / (390x844): 8 rail pills form two balanced rows of 4 with >= 44px touch targets.
+  // 2. Mobile / (390x844): 8 rail pills form a single-row scrollable dock with >= 44px touch targets and zero page overflow.
   {
     const { context, page, pageErrors } = await openPage({
       viewport: { width: 390, height: 844 },
@@ -1004,6 +1004,7 @@ if (part === "all" || part === "layout") {
     await page.waitForSelector("nav.sc-rail .sc-fab", { timeout: 15000 });
     await sleep(300);
     const mobileRail = await page.evaluate(() => {
+      const rail = document.querySelector("nav.sc-rail");
       const buttons = [...document.querySelectorAll("nav.sc-rail .sc-fab")];
       const byRow = new Map();
       const overflows = [];
@@ -1038,16 +1039,20 @@ if (part === "all" || part === "layout") {
       return {
         count: buttons.length,
         rowCounts: [...byRow.values()],
+        scrollable: !!rail && rail.scrollWidth > rail.clientWidth,
+        pageOverflow:
+          document.documentElement.scrollWidth > window.innerWidth + 1,
         overflows,
         tooSmall,
       };
     });
     check(
-      "mobile showcase rail: 8 pills form two balanced rows of 4 with zero overflow and >= 44px targets",
+      "mobile showcase rail: 8 pills form a single-row scrollable dock with zero overflow and >= 44px targets",
       mobileRail.count === 8 &&
-        mobileRail.rowCounts.length === 2 &&
-        mobileRail.rowCounts[0] === 4 &&
-        mobileRail.rowCounts[1] === 4 &&
+        mobileRail.rowCounts.length === 1 &&
+        mobileRail.rowCounts[0] === 8 &&
+        mobileRail.scrollable &&
+        !mobileRail.pageOverflow &&
         mobileRail.overflows.length === 0 &&
         mobileRail.tooSmall.length === 0,
       JSON.stringify(mobileRail),

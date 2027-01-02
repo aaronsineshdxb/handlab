@@ -505,6 +505,12 @@ describe("HandLabVR lazy scene summaries and SceneController memoization", () =>
       await Promise.resolve();
     });
 
+    for (let i = 0; i < 60 && vrTestState.sceneControllerRenders === 0; i++) {
+      await act(async () => {
+        await new Promise<void>((resolve) => setTimeout(resolve, 10));
+      });
+    }
+
     expect(vrTestState.getSceneObjectsCalls).toBe(1);
     expect(vrTestState.sceneControllerRenders).toBe(1);
     expect(container.textContent).toContain("Placed solids (500)");

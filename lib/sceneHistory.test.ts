@@ -61,71 +61,6 @@ describe("SceneHistory", () => {
     expect(h.redoCount).toBe(30);
   });
 
-  it("steps undo/redo via stepHistory and skips capture when history is absent", () => {
-    const toastEl = document.createElement("div");
-    const capture = vi.fn(() => "cur");
-    const apply = vi.fn();
-
-    expect(stepHistory(null, "undo", toastEl, capture, apply)).toBe(false);
-    expect(capture).not.toHaveBeenCalled();
-
-    const h = new SceneHistory<string>();
-    expect(stepHistory(h, "undo", toastEl, capture, apply)).toBe(false);
-    expect(apply).not.toHaveBeenCalled();
-
-    h.push("prev");
-    expect(stepHistory(h, "undo", toastEl, capture, apply)).toBe(true);
-    expect(apply).toHaveBeenCalledWith("prev");
-    expect(toastEl.textContent).toBe("Undone");
-
-    expect(stepHistory(h, "redo", toastEl, () => "prev", apply)).toBe(true);
-    expect(apply).toHaveBeenLastCalledWith("cur");
-    expect(toastEl.textContent).toBe("Redone");
-  });
-
-  it("runs clearWithUndo with singular/plural copy, undo action, and exact callback ordering", () => {
-    const toastEl = document.createElement("div");
-    const onClear = vi.fn();
-    const onUndo = vi.fn();
-    const afterToast = vi.fn();
-
-    expect(
-      clearWithUndo("solids", 0, toastEl, onClear, onUndo, afterToast),
-    ).toBe(false);
-    expect(toastEl.textContent).toBe("no solids to clear");
-    expect(onClear).not.toHaveBeenCalled();
-    expect(afterToast).not.toHaveBeenCalled();
-
-    const order: string[] = [];
-    expect(
-      clearWithUndo(
-        "lines",
-        1,
-        toastEl,
-        () => order.push("clear"),
-        onUndo,
-        () => {
-          order.push(
-            `afterToast:${toastEl.querySelector(".toast__msg")?.textContent}`,
-          );
-        },
-      ),
-    ).toBe(true);
-    expect(order).toEqual([
-      "clear",
-      "afterToast:Lines cleared · 1 chain removed",
-    ]);
-    (
-      toastEl.querySelector("button.toast__action") as HTMLButtonElement
-    ).click();
-    expect(onUndo).toHaveBeenCalledTimes(1);
-
-    clearWithUndo("solids", 3, toastEl, onClear, onUndo);
-    expect(toastEl.querySelector(".toast__msg")?.textContent).toBe(
-      "Scene cleared · 3 solids removed",
-    );
-  });
-
   it("coalesces repeated actions on the same target within the sliding window using an injectable clock", () => {
     expect(DEFAULT_COALESCE_WINDOW_MS).toBe(400);
     let now = 1000;
@@ -202,5 +137,70 @@ describe("SceneHistory", () => {
     h.clear();
     now += 10;
     expect(h.shouldCoalesce("nudge", targetA)).toBe(false);
+  });
+
+  it("steps undo/redo via stepHistory and skips capture when history is absent", () => {
+    const toastEl = document.createElement("div");
+    const capture = vi.fn(() => "cur");
+    const apply = vi.fn();
+
+    expect(stepHistory(null, "undo", toastEl, capture, apply)).toBe(false);
+    expect(capture).not.toHaveBeenCalled();
+
+    const h = new SceneHistory<string>();
+    expect(stepHistory(h, "undo", toastEl, capture, apply)).toBe(false);
+    expect(apply).not.toHaveBeenCalled();
+
+    h.push("prev");
+    expect(stepHistory(h, "undo", toastEl, capture, apply)).toBe(true);
+    expect(apply).toHaveBeenCalledWith("prev");
+    expect(toastEl.textContent).toBe("Undone");
+
+    expect(stepHistory(h, "redo", toastEl, () => "prev", apply)).toBe(true);
+    expect(apply).toHaveBeenLastCalledWith("cur");
+    expect(toastEl.textContent).toBe("Redone");
+  });
+
+  it("runs clearWithUndo with singular/plural copy, undo action, and exact callback ordering", () => {
+    const toastEl = document.createElement("div");
+    const onClear = vi.fn();
+    const onUndo = vi.fn();
+    const afterToast = vi.fn();
+
+    expect(
+      clearWithUndo("solids", 0, toastEl, onClear, onUndo, afterToast),
+    ).toBe(false);
+    expect(toastEl.textContent).toBe("no solids to clear");
+    expect(onClear).not.toHaveBeenCalled();
+    expect(afterToast).not.toHaveBeenCalled();
+
+    const order: string[] = [];
+    expect(
+      clearWithUndo(
+        "lines",
+        1,
+        toastEl,
+        () => order.push("clear"),
+        onUndo,
+        () => {
+          order.push(
+            `afterToast:${toastEl.querySelector(".toast__msg")?.textContent}`,
+          );
+        },
+      ),
+    ).toBe(true);
+    expect(order).toEqual([
+      "clear",
+      "afterToast:Lines cleared · 1 chain removed",
+    ]);
+    (
+      toastEl.querySelector("button.toast__action") as HTMLButtonElement
+    ).click();
+    expect(onUndo).toHaveBeenCalledTimes(1);
+
+    clearWithUndo("solids", 3, toastEl, onClear, onUndo);
+    expect(toastEl.querySelector(".toast__msg")?.textContent).toBe(
+      "Scene cleared · 3 solids removed",
+    );
   });
 });
