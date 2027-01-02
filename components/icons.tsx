@@ -147,6 +147,24 @@ export function CloseXIcon({ size = 14, ...props }: IconProps) {
   );
 }
 
+export function MenuIcon({ size = 16, ...props }: IconProps) {
+  return (
+    <svg {...base(size, props)}>
+      <line x1="3.5" y1="6" x2="16.5" y2="6" />
+      <line x1="3.5" y1="10" x2="16.5" y2="10" />
+      <line x1="3.5" y1="14" x2="16.5" y2="14" />
+    </svg>
+  );
+}
+
+export function ChevronUpIcon({ size = 15, ...props }: IconProps) {
+  return (
+    <svg {...base(size, props)}>
+      <path d="M5.5 12.25L10 7.75L14.5 12.25" />
+    </svg>
+  );
+}
+
 export function DownloadIcon({ size = 14, ...props }: IconProps) {
   return (
     <svg {...base(size, props)}>
