@@ -54,6 +54,9 @@ import Wordmark from "./bits/Wordmark";
 import DomainSwitcher from "./DomainSwitcher";
 import {
   CameraIcon,
+  CameraOffIcon,
+  ChevronUpIcon,
+  CloseXIcon,
   CrosshairIcon,
   DownloadIcon,
   FolderOpenIcon,
@@ -62,6 +65,7 @@ import {
   LessonsIcon,
   LineToolIcon,
   MathSigmaIcon,
+  MenuIcon,
   RedoIcon,
   RotateCwIcon,
   SHAPE_LABELS,
@@ -74,9 +78,12 @@ import {
   UploadIcon,
 } from "./icons";
 import { CODE_LENGTH } from "../lib/classroom/constants";
+import { loadJoinState } from "../lib/classroom/client";
+import type { ClassSyncStatus } from "./LessonsDrawerFeature";
 import { useStatusAnnouncer } from "./LiveAnnouncer";
 import { createSceneSync } from "../lib/sceneSync";
 import { loadShortcutsEnabled, saveShortcutsEnabled } from "../lib/shortcuts";
+import { useFocusPanel } from "../lib/useFocusPanel";
 import { useFocusTransition } from "../lib/useFocusTransition";
 
 const SceneController = dynamic(() => import("./SceneController"), {
@@ -200,6 +207,8 @@ function UnifiedLab() {
   });
   const [studio, setStudio] = useState(false);
   const [studioState, setStudioState] = useState<StudioState>(DEFAULT_STUDIO);
+  const [netOpen, setNetOpen] = useState(false);
+  const [netSpacing, setNetSpacing] = useState(0);
   const [shortcutsOn, setShortcutsOn] = useState(() => loadShortcutsEnabled());
   const [drawer, setDrawer] = useState<DrawerId | null>(null);
   const drawerRef = useRef<DrawerId | null>(drawer);
@@ -213,6 +222,8 @@ function UnifiedLab() {
   const [mathOpen, setMathOpen] = useState(() => !isNarrowViewport());
   const [mathAutoFocus, setMathAutoFocus] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [paramsExpanded, setParamsExpanded] = useState(false);
   const [hintDismissed, setHintDismissed] = useState(() =>
     loadMouseHintDismissed(),
   );
@@ -226,14 +237,18 @@ function UnifiedLab() {
     source: "camera" | "depth";
     message: string;
     recovery?: string;
+    retryable: boolean;
   } | null>(null);
   const [engineRev, setEngineRev] = useState(0);
   const camLoadingAtRef = useRef(0);
   const [prefillClassCode, setPrefillClassCode] = useState("");
   const [autoFocusJoinName, setAutoFocusJoinName] = useState(false);
   // Sticky activation keeps the lazy LessonsDrawerFeature runtime mounted
-  // after first drawer open so active lesson checks keep running after close.
+  // after first drawer open (or on reload when already joined to a class) so
+  // active lesson checks and classroom sync keep running after close.
   const [lessonsActivated, setLessonsActivated] = useState(false);
+  const [classJoined, setClassJoined] = useState(false);
+  const [classHasUpdate, setClassHasUpdate] = useState(false);
   const [lessonsReady, setLessonsReady] = useState(false);
   const [lessonsSlot, setLessonsSlot] = useState<HTMLDivElement | null>(null);
   const activeLessonRef = useRef(false);
@@ -256,6 +271,11 @@ function UnifiedLab() {
     lessons: null,
   });
   const mathTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const menuBtnRef = useRef<HTMLButtonElement | null>(null);
+  const mobileMenuRef = useRef<HTMLDivElement | null>(null);
+  const mobileMenuHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const paramsPanelRef = useRef<HTMLElement | null>(null);
+  const paramsToggleRef = useRef<HTMLButtonElement | null>(null);
   const linePlaceShapeRef = useRef<HTMLButtonElement>(null);
   const requestFocus = useFocusTransition();
   const lastDrawerRef = useRef<DrawerId | null>(null);
@@ -271,6 +291,15 @@ function UnifiedLab() {
   const tZRef = useRef<HTMLSpanElement>(null);
   const depthiRef = useRef<HTMLElement>(null);
 
+  // Reconnect joined students automatically on page reload so background
+  // polling starts immediately and the Lessons rail shows the live badge.
+  useEffect(() => {
+    if (loadJoinState()) {
+      setLessonsActivated(true);
+      setClassJoined(true);
+    }
+  }, []);
+
   // Deep-link classroom invite (`/?class=CODE`): open the Lessons drawer
   // immediately with the code prefilled and focus placed on the name input.
   useEffect(() => {
@@ -284,9 +313,53 @@ function UnifiedLab() {
     if (isNarrowViewport()) {
       setMathOpen(false);
       setPreviewOpen(false);
+      setMenuOpen(false);
+      setParamsExpanded(false);
     }
     setDrawer("lessons");
   }, []);
+
+  const closeMobileMenu = useCallback(() => {
+    setMenuOpen(false);
+  }, []);
+
+  const { close: dismissMobileMenu } = useFocusPanel({
+    isOpen: menuOpen,
+    autoFocus: true,
+    onClose: closeMobileMenu,
+    panelRef: mobileMenuRef,
+    initialFocusRef: mobileMenuHeadingRef,
+    returnFocusRef: menuBtnRef,
+  });
+
+  const collapseParams = useCallback(() => {
+    setParamsExpanded(false);
+  }, []);
+
+  useFocusPanel({
+    isOpen: paramsExpanded,
+    autoFocus: false,
+    onClose: collapseParams,
+    panelRef: paramsPanelRef,
+    returnFocusRef: paramsToggleRef,
+  });
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (
+        mobileMenuRef.current?.contains(target) ||
+        menuBtnRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [menuOpen]);
 
   const showToast = useCallback((msg: string) => {
     showToastEl(toastRef.current, msg, 2600);
@@ -305,11 +378,22 @@ function UnifiedLab() {
       // the second click of a double-click cancelled its own start.
       if (performance.now() - camLoadingAtRef.current < 500) return;
       engineRef.current?.cancelWebcamLoad();
+    } else if (ui.cam === "live") {
+      setAsyncError(null);
+      setPreviewOpen(false);
+      engineRef.current?.stopWebcam();
     } else {
       setAsyncError(null);
       camLoadingAtRef.current = performance.now();
       void engineRef.current?.enableWebcam();
     }
+  }, [ui.cam]);
+
+  const handleWebcamRestart = useCallback(() => {
+    if (ui.cam === "loading") return;
+    setAsyncError(null);
+    camLoadingAtRef.current = performance.now();
+    void engineRef.current?.enableWebcam();
   }, [ui.cam]);
 
   // ---- engine lifecycle (sandbox scene, hand tracking, lines, depth) ----
@@ -373,6 +457,7 @@ function UnifiedLab() {
             source: "camera",
             message: mapped.message,
             recovery: mapped.recovery,
+            retryable: mapped.retryable ?? true,
           });
         } else {
           const mapped = mapDepthError(err.error);
@@ -380,6 +465,7 @@ function UnifiedLab() {
             source: "depth",
             message: mapped.message,
             recovery: mapped.recovery,
+            retryable: mapped.retryable ?? true,
           });
         }
       },
@@ -552,6 +638,12 @@ function UnifiedLab() {
   const setClipPos = useCallback((clipPos: number) => {
     setStudioState((s) => ({ ...s, clipPos }));
   }, []);
+  const handleNetOpen = useCallback((open: boolean) => {
+    setNetOpen(open);
+  }, []);
+  const handleNetSpacing = useCallback((spacing: number) => {
+    setNetSpacing(spacing);
+  }, []);
 
   // Live spawn size (ratios vs defaults keep legacy mesh sizes at defaults).
   useEffect(() => {
@@ -605,6 +697,8 @@ function UnifiedLab() {
         if (isNarrowViewport()) {
           setMathOpen(false);
           setPreviewOpen(false);
+          setMenuOpen(false);
+          setParamsExpanded(false);
         }
       }
       return next;
@@ -618,6 +712,8 @@ function UnifiedLab() {
       if (next && isNarrowViewport()) {
         setDrawer(null);
         setPreviewOpen(false);
+        setMenuOpen(false);
+        setParamsExpanded(false);
       }
       return next;
     });
@@ -629,6 +725,17 @@ function UnifiedLab() {
       if (next && isNarrowViewport()) {
         setDrawer(null);
         setMathOpen(false);
+        setMenuOpen(false);
+      }
+      return next;
+    });
+  }, []);
+
+  const toggleMobileMenu = useCallback(() => {
+    setMenuOpen((cur) => {
+      const next = !cur;
+      if (next) {
+        setParamsExpanded(false);
       }
       return next;
     });
@@ -646,6 +753,9 @@ function UnifiedLab() {
     (next: LabMode) => {
       const isStudio = next === "studio";
       setStudio(isStudio);
+      if (!isStudio && !FOUNDATIONS.includes(ui.shape)) {
+        engineRef.current?.setShape(FOUNDATIONS[0]);
+      }
       const activeDrawerId = lastDrawerRef.current;
       const activeDrawerEl = activeDrawerId
         ? document.getElementById(`sc-drawer-${activeDrawerId}`)
@@ -658,10 +768,12 @@ function UnifiedLab() {
         setMathOpen(true);
         if (isNarrowViewport()) {
           setPreviewOpen(false);
+          setMenuOpen(false);
+          setParamsExpanded(false);
         }
       }
     },
-    [closeDrawer],
+    [closeDrawer, ui.shape],
   );
 
   const download = (name: string, url: string) => {
@@ -728,9 +840,19 @@ function UnifiedLab() {
 
   const handleClassJoined = useCallback(() => {
     setAutoFocusJoinName(false);
+    setClassJoined(true);
+  }, []);
+
+  const handleClassStatusChange = useCallback((status: ClassSyncStatus) => {
+    setClassJoined(status.joined);
+    setClassHasUpdate(status.hasUpdate);
   }, []);
 
   const shapes = useMemo(() => (studio ? [...SHAPES] : FOUNDATIONS), [studio]);
+
+  useEffect(() => {
+    engineRef.current?.setAllowedShapes?.(shapes);
+  }, [shapes, engineRev]);
 
   const mid = mathIdFor(ui.shape);
   const shapeLabel = SHAPE_LABELS[ui.shape];
@@ -839,7 +961,7 @@ function UnifiedLab() {
             </div>
             <div className="sc-header__actions">
               <Button
-                variant="primary"
+                variant={ui.cam === "live" ? "danger" : "primary"}
                 className="sc-btn"
                 // Every handler below is a no-op until the engine exists (it is
                 // built after a dynamic import), so an early click was dropped.
@@ -849,85 +971,165 @@ function UnifiedLab() {
                 onTouchStart={prefetchOnCamIntent}
                 onClick={handleWebcamAction}
               >
-                {ui.cam === "live"
-                  ? "Restart camera"
-                  : ui.cam === "loading"
-                    ? "Cancel"
-                    : "Enable hand tracking"}
+                {ui.cam === "live" ? (
+                  <>
+                    <CameraOffIcon size={15} />
+                    <span>Turn off camera</span>
+                  </>
+                ) : ui.cam === "loading" ? (
+                  "Cancel"
+                ) : (
+                  "Enable hand tracking"
+                )}
               </Button>
               <Button variant="secondary" className="sc-btn" onClick={onPhoto}>
                 Export PNG
               </Button>
             </div>
+            <button
+              ref={menuBtnRef}
+              type="button"
+              className={"sc-menu-btn" + (menuOpen ? " is-open" : "")}
+              aria-label="Menu"
+              aria-expanded={menuOpen}
+              aria-controls="sc-mobile-menu"
+              onClick={toggleMobileMenu}
+            >
+              <MenuIcon size={18} />
+            </button>
           </header>
 
           <div
-            className="sc-status-wrap"
-            role="region"
-            aria-label="Hand status"
+            ref={mobileMenuRef}
+            id="sc-mobile-menu"
+            className={"sc-mobile-menu" + (menuOpen ? " is-open" : "")}
+            role={menuOpen ? "dialog" : undefined}
+            aria-label={menuOpen ? "Workbench menu" : undefined}
+            tabIndex={menuOpen ? -1 : undefined}
           >
-            <div className="sc-status">
-              <span hidden={ui.cam === "live"}>Mouse mode</span>
-              <span
-                id="d-hand"
-                className="dot off"
-                ref={dHandRef}
-                hidden={ui.cam !== "live"}
-              ></span>
-              <span id="t-hand" ref={tHandRef} hidden={ui.cam !== "live"}>
-                none
-              </span>
-              <span aria-hidden="true" hidden={ui.cam !== "live"}>
-                ·
-              </span>
-              <span id="t-pinch" ref={tPinchRef} hidden={ui.cam !== "live"}>
-                open
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>
-                <b id="t-count" ref={tCountRef}>
-                  0
-                </b>{" "}
-                placed
-              </span>
-              {!is2D && (
-                <>
-                  <span aria-hidden="true">·</span>
+            {menuOpen && (
+              <div className="sc-mobile-menu__content">
+                <div className="sc-mobile-menu__head">
+                  <h2 ref={mobileMenuHeadingRef} tabIndex={-1}>
+                    Menu
+                  </h2>
                   <button
                     type="button"
-                    className={
-                      "sc-depth-btn" + (ui.depth.enabled ? " is-on" : "")
-                    }
-                    aria-pressed={ui.depth.enabled}
-                    disabled={engineRev === 0}
-                    title="Toggle Depth Anything V2 monocular depth estimation"
-                    onClick={toggleDepthAi}
+                    className="sc-mobile-menu__close"
+                    aria-label="Close menu"
+                    onClick={dismissMobileMenu}
                   >
-                    Depth AI:{" "}
-                    {depthStatusLabel(ui.depth.enabled, ui.depth.status)}
+                    <CloseXIcon size={14} />
                   </button>
-                </>
-              )}
-              {is2D && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span
-                    className="sc-fallback-badge"
-                    title="Running in 2D / software fallback mode (hardware WebGL unavailable)"
+                </div>
+                <div className="sc-mobile-menu__section">
+                  <DomainSwitcher active="geometry" />
+                </div>
+                <div className="sc-mobile-menu__actions">
+                  <Button
+                    variant="primary"
+                    className="sc-mobile-menu__btn"
+                    disabled={engineRev === 0}
+                    onPointerEnter={prefetchOnCamIntent}
+                    onFocus={prefetchOnCamIntent}
+                    onTouchStart={prefetchOnCamIntent}
+                    onClick={() => {
+                      handleWebcamAction();
+                      setMenuOpen(false);
+                    }}
                   >
+                    {ui.cam === "live"
+                      ? "Turn off camera"
+                      : ui.cam === "loading"
+                        ? "Cancel"
+                        : "Enable hand tracking"}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    className="sc-mobile-menu__btn"
+                    onClick={() => {
+                      onPhoto();
+                      setMenuOpen(false);
+                    }}
+                  >
+                    Export PNG
+                  </Button>
+                </div>
+              </div>
+            )}
+            <div
+              className="sc-status-wrap"
+              role="region"
+              aria-label="Hand status"
+            >
+              <div className="sc-status">
+                <span hidden={ui.cam === "live"}>Mouse mode</span>
+                <span
+                  id="d-hand"
+                  className="dot off"
+                  ref={dHandRef}
+                  hidden={ui.cam !== "live"}
+                ></span>
+                <span id="t-hand" ref={tHandRef} hidden={ui.cam !== "live"}>
+                  none
+                </span>
+                <span aria-hidden="true" hidden={ui.cam !== "live"}>
+                  ·
+                </span>
+                <span id="t-pinch" ref={tPinchRef} hidden={ui.cam !== "live"}>
+                  open
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  <b id="t-count" ref={tCountRef}>
+                    0
+                  </b>{" "}
+                  placed
+                </span>
+                {!is2D && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <button
+                      type="button"
+                      className={
+                        "sc-depth-btn" + (ui.depth.enabled ? " is-on" : "")
+                      }
+                      aria-pressed={ui.depth.enabled}
+                      disabled={engineRev === 0}
+                      title="Toggle Depth Anything V2 monocular depth estimation"
+                      onClick={toggleDepthAi}
+                    >
+                      Depth AI:{" "}
+                      {depthStatusLabel(ui.depth.enabled, ui.depth.status)}
+                    </button>
+                  </>
+                )}
+                {is2D && (
+                  <>
+                    <span aria-hidden="true">·</span>
                     <span
-                      className="sc-fallback-badge__dot"
-                      aria-hidden="true"
-                    />
-                    2D fallback
-                  </span>
-                </>
-              )}
+                      className="sc-fallback-badge"
+                      title="Running in 2D / software fallback mode (hardware WebGL unavailable)"
+                    >
+                      <span
+                        className="sc-fallback-badge__dot"
+                        aria-hidden="true"
+                      />
+                      2D fallback
+                    </span>
+                  </>
+                )}
+              </div>
             </div>
           </div>
 
           {(!hintDismissed || ui.lineMode) && (
-            <div className="sc-stage-cues">
+            <div
+              className={
+                "sc-stage-cues" +
+                (!ui.lineMode ? " sc-stage-cues--hint-only" : "")
+              }
+            >
               {ui.lineMode && (
                 <div className="sc-line-pill" role="status" aria-live="polite">
                   <span className="sc-line-pill__dot" aria-hidden="true" />
@@ -980,19 +1182,23 @@ function UnifiedLab() {
                 tone="error"
                 message={asyncError.message}
                 detail={asyncError.recovery}
-                action={{
-                  label: "Retry",
-                  onClick: () => {
-                    const src = asyncError.source;
-                    setAsyncError(null);
-                    if (src === "depth") {
-                      engineRef.current?.setDepthEnabled?.(true);
-                    } else {
-                      camLoadingAtRef.current = performance.now();
-                      void engineRef.current?.enableWebcam();
-                    }
-                  },
-                }}
+                action={
+                  asyncError.retryable
+                    ? {
+                        label: "Retry",
+                        onClick: () => {
+                          const src = asyncError.source;
+                          setAsyncError(null);
+                          if (src === "depth") {
+                            engineRef.current?.setDepthEnabled?.(true);
+                          } else {
+                            camLoadingAtRef.current = performance.now();
+                            void engineRef.current?.enableWebcam();
+                          }
+                        },
+                      }
+                    : undefined
+                }
                 onDismiss={() => setAsyncError(null)}
                 dismissLabel="Dismiss error banner"
               />
@@ -1048,6 +1254,7 @@ function UnifiedLab() {
             <button
               type="button"
               className="sc-canvas-btn"
+              aria-label="Undo"
               disabled={engineRev === 0 || !ui.canUndo}
               title="Undo (Ctrl+Z)"
               onClick={() => engineRef.current?.undo()}
@@ -1058,6 +1265,7 @@ function UnifiedLab() {
             <button
               type="button"
               className="sc-canvas-btn"
+              aria-label="Redo"
               disabled={engineRev === 0 || !ui.canRedo}
               title="Redo (Ctrl+Shift+Z)"
               onClick={() => engineRef.current?.redo()}
@@ -1068,6 +1276,7 @@ function UnifiedLab() {
             <button
               type="button"
               className={"sc-canvas-btn" + (ui.spin ? " on" : "")}
+              aria-label="Spin"
               aria-pressed={ui.spin}
               title="Spin"
               onClick={() => engineRef.current?.toggleSpin()}
@@ -1078,6 +1287,7 @@ function UnifiedLab() {
             <button
               type="button"
               className={"sc-canvas-btn" + (ui.grid ? " on" : "")}
+              aria-label="Grid"
               aria-pressed={ui.grid}
               title="Grid"
               onClick={() => engineRef.current?.toggleGrid()}
@@ -1088,6 +1298,7 @@ function UnifiedLab() {
             <button
               type="button"
               className="sc-canvas-btn"
+              aria-label="Recenter"
               title="Recenter"
               onClick={() => engineRef.current?.recenter()}
             >
@@ -1194,7 +1405,7 @@ function UnifiedLab() {
                     {!ui.depth.enabled
                       ? "Depth AI is off — using palm-size depth estimation."
                       : ui.depth.status === "loading"
-                        ? "Loading Depth Anything V2 weights (~27–50 MB)…"
+                        ? "Loading Depth Anything V2 weights (~19–27 MB)…"
                         : ui.depth.status === "live"
                           ? "Depth AI is live and fused with palm-size depth."
                           : ui.depth.status === "error"
@@ -1485,6 +1696,12 @@ function UnifiedLab() {
               motionState={drawerMotionState}
               onMotionEnd={onDrawerMotionEnd}
             >
+              <h3 className="solid-math__h">Quick start</h3>
+              <p className="sc-note">
+                Tap or click the canvas to place a solid · Drag a solid to move
+                · Drag empty space to orbit · Open <b>Lessons</b> for guided
+                activities.
+              </p>
               <h3 className="solid-math__h">Mouse &amp; keyboard</h3>
               <p className="sc-note">
                 <b>Mouse:</b> click canvas to place / select · drag solid to
@@ -1598,6 +1815,7 @@ function UnifiedLab() {
             initialClassCode={prefillClassCode}
             autoFocusJoinName={autoFocusJoinName}
             onClassJoined={handleClassJoined}
+            onClassStatusChange={handleClassStatusChange}
           />
         )}
 
@@ -1620,6 +1838,10 @@ function UnifiedLab() {
             onDetail={setDetail}
             onClipAxis={setClipAxis}
             onClipPos={setClipPos}
+            netOpen={netOpen}
+            netSpacing={netSpacing}
+            onNetOpen={handleNetOpen}
+            onNetSpacing={handleNetSpacing}
           />
         )}
 
@@ -1643,6 +1865,16 @@ function UnifiedLab() {
             <span id="t-pr" ref={tPrRef} hidden={ui.cam !== "live"}>
               render —
             </span>
+            {ui.cam === "live" && (
+              <button
+                type="button"
+                className="video-dock__restart"
+                tabIndex={previewOpen ? 0 : -1}
+                onClick={handleWebcamRestart}
+              >
+                Restart
+              </button>
+            )}
           </div>
           <div className="video-dock__media">
             <video
@@ -1680,65 +1912,114 @@ function UnifiedLab() {
       </div>
 
       <div className="sc-bottom-stack">
-        <section className="sc-params" aria-label="Dimensions">
-          <b className="sc-params__shape">{shapeLabel}</b>
-          {mid === "knot" ? (
-            <label className="sc-slider">
-              <span className="sc-slider__head">
-                <span>Size</span>
-                <b>{(dims.a ?? 1).toFixed(2)}×</b>
-              </span>
-              <input
-                type="range"
-                min={0.4}
-                max={2.5}
-                step={0.05}
-                value={dims.a ?? 1}
-                style={sliderTrackStyle(dims.a ?? 1, 0.4, 2.5)}
-                onChange={(e) => setDim("a", Number(e.target.value))}
-                aria-label="knot size"
-              />
-            </label>
-          ) : (
-            params.map((p) => {
-              const v = Number(dims[p.key] ?? paramDefault(p.key));
-              return (
-                <label className="sc-slider" key={p.key}>
-                  <span className="sc-slider__head">
-                    <span>{p.label}</span>
-                    <b>{v.toFixed(2)}&nbsp;cm</b>
-                  </span>
-                  <input
-                    type="range"
-                    min={p.min}
-                    max={p.max}
-                    step={p.step}
-                    value={v}
-                    style={sliderTrackStyle(v, p.min, p.max)}
-                    onChange={(e) => setDim(p.key, Number(e.target.value))}
-                    aria-label={p.label}
-                  />
-                </label>
-              );
-            })
-          )}
-          <div
-            className="sc-params__depth"
-            role="meter"
-            aria-label="Hand depth"
-            aria-valuemin={-4}
-            aria-valuemax={4}
-            aria-valuenow={0}
-            hidden={ui.cam !== "live"}
+        <section
+          ref={paramsPanelRef}
+          className={"sc-params" + (paramsExpanded ? " is-expanded" : "")}
+          aria-label="Dimensions"
+        >
+          <button
+            ref={paramsToggleRef}
+            type="button"
+            className="sc-params__toggle"
+            aria-expanded={paramsExpanded}
+            aria-controls="sc-params-controls"
+            onClick={() => setParamsExpanded((v) => !v)}
           >
-            <span className="sc-slider__head">
-              <span>depth&nbsp;(z)</span>
-              <b id="t-z" ref={tZRef}>
-                0.0
-              </b>
+            <span className="sc-params__summary">
+              <strong>{shapeLabel}</strong>
+              {mid === "knot" ? (
+                <>
+                  {" "}
+                  <span className="sc-params__sep" aria-hidden="true">
+                    ·
+                  </span>{" "}
+                  <span>Size {(dims.a ?? 1).toFixed(2)}×</span>
+                </>
+              ) : (
+                params.map((p) => {
+                  const v = Number(dims[p.key] ?? paramDefault(p.key));
+                  const sym = p.label.split(" ").pop() ?? String(p.key);
+                  return (
+                    <span className="sc-params__metric" key={p.key}>
+                      {" "}
+                      <span className="sc-params__sep" aria-hidden="true">
+                        ·
+                      </span>{" "}
+                      <span>
+                        {sym} {v.toFixed(2)}&nbsp;cm
+                      </span>
+                    </span>
+                  );
+                })
+              )}
             </span>
-            <div id="depthfill" aria-hidden="true">
-              <i id="depthi" ref={depthiRef}></i>
+            <ChevronUpIcon
+              size={16}
+              className={
+                "sc-params__chev" + (paramsExpanded ? " is-expanded" : "")
+              }
+            />
+          </button>
+          <b className="sc-params__shape">{shapeLabel}</b>
+          <div id="sc-params-controls" className="sc-params__controls">
+            {mid === "knot" ? (
+              <label className="sc-slider">
+                <span className="sc-slider__head">
+                  <span>Size</span>
+                  <b>{(dims.a ?? 1).toFixed(2)}×</b>
+                </span>
+                <input
+                  type="range"
+                  min={0.4}
+                  max={2.5}
+                  step={0.05}
+                  value={dims.a ?? 1}
+                  style={sliderTrackStyle(dims.a ?? 1, 0.4, 2.5)}
+                  onChange={(e) => setDim("a", Number(e.target.value))}
+                  aria-label="knot size"
+                />
+              </label>
+            ) : (
+              params.map((p) => {
+                const v = Number(dims[p.key] ?? paramDefault(p.key));
+                return (
+                  <label className="sc-slider" key={p.key}>
+                    <span className="sc-slider__head">
+                      <span>{p.label}</span>
+                      <b>{v.toFixed(2)}&nbsp;cm</b>
+                    </span>
+                    <input
+                      type="range"
+                      min={p.min}
+                      max={p.max}
+                      step={p.step}
+                      value={v}
+                      style={sliderTrackStyle(v, p.min, p.max)}
+                      onChange={(e) => setDim(p.key, Number(e.target.value))}
+                      aria-label={p.label}
+                    />
+                  </label>
+                );
+              })
+            )}
+            <div
+              className="sc-params__depth"
+              role="meter"
+              aria-label="Hand depth"
+              aria-valuemin={-4}
+              aria-valuemax={4}
+              aria-valuenow={0}
+              hidden={ui.cam !== "live"}
+            >
+              <span className="sc-slider__head">
+                <span>depth&nbsp;(z)</span>
+                <b id="t-z" ref={tZRef}>
+                  0.0
+                </b>
+              </span>
+              <div id="depthfill" aria-hidden="true">
+                <i id="depthi" ref={depthiRef}></i>
+              </div>
             </div>
           </div>
         </section>
@@ -1838,9 +2119,25 @@ function UnifiedLab() {
               drawer === "lessons" ? "sc-drawer-lessons" : undefined
             }
             aria-label="Lessons"
-            title="Guided lessons"
+            title={
+              classHasUpdate
+                ? "Guided lessons — new assignment from teacher"
+                : classJoined
+                  ? "Guided lessons — live class connected"
+                  : "Guided lessons"
+            }
+            data-class-live={classJoined ? "true" : undefined}
+            data-class-update={classHasUpdate ? "true" : undefined}
             onClick={() => toggleDrawer("lessons")}
           >
+            {classJoined && (
+              <span
+                className={
+                  "sc-fab__dot" + (classHasUpdate ? " sc-fab__dot--update" : "")
+                }
+                aria-hidden="true"
+              />
+            )}
             <span>
               <LessonsIcon size={18} />
             </span>

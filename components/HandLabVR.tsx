@@ -377,31 +377,6 @@ export default function HandLabVR() {
 
   return (
     <div className="vr-root">
-      <div className="vr-stage">
-        <main id="main-content" tabIndex={-1}>
-          <canvas
-            id="scene"
-            ref={canvasRef}
-            tabIndex={0}
-            role="application"
-            aria-roledescription="3D workspace"
-            aria-label="Interactive 3D hand-lab VR workspace"
-            aria-describedby="scene-description"
-          >
-            Interactive 3D hand-lab VR scene. Use the VR palette, Scene
-            controls, or canvas keyboard shortcuts to create and edit objects.
-          </canvas>
-          <p id="scene-description" className="sr-only">
-            Interactive 3D VR workspace. Focus the canvas to place shapes or
-            drop line points with Space, cycle solids with left and right
-            brackets, move with Arrow keys and PageUp or PageDown, delete with
-            Delete or Backspace, and orbit, zoom, or reset the camera with W, A,
-            S, D, plus, minus, and 0. The object count and single-pointer scene
-            controls are available in the HUD and VR palette.
-          </p>
-        </main>
-      </div>
-
       <header className="hud-top">
         <div className="brand">
           <div className="brand__row">
@@ -463,6 +438,31 @@ export default function HandLabVR() {
           </div>
         </div>
       </header>
+
+      <div className="vr-stage">
+        <main id="main-content" tabIndex={-1}>
+          <canvas
+            id="scene"
+            ref={canvasRef}
+            tabIndex={0}
+            role="application"
+            aria-roledescription="3D workspace"
+            aria-label="Interactive 3D hand-lab VR workspace"
+            aria-describedby="scene-description"
+          >
+            Interactive 3D hand-lab VR scene. Use the VR palette, Scene
+            controls, or canvas keyboard shortcuts to create and edit objects.
+          </canvas>
+          <p id="scene-description" className="sr-only">
+            Interactive 3D VR workspace. Focus the canvas to place shapes or
+            drop line points with Space, cycle solids with left and right
+            brackets, move with Arrow keys and PageUp or PageDown, delete with
+            Delete or Backspace, and orbit, zoom, or reset the camera with W, A,
+            S, D, plus, minus, and 0. The object count and single-pointer scene
+            controls are available in the HUD and VR palette.
+          </p>
+        </main>
+      </div>
 
       <div className="vr-hud-body">
         <aside

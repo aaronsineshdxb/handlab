@@ -4,6 +4,11 @@ import { join } from "node:path";
 import * as THREE from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { VRHandLabEngine, type VrSceneData, type VrUiState } from "./vr-engine";
+import {
+  DEFAULT_COALESCE_WINDOW_MS,
+  DEFAULT_HISTORY_LIMIT,
+  SceneHistory,
+} from "./sceneHistory";
 
 // Stub WebGLRenderer so VRHandLabEngine can be instantiated in jsdom without a GPU.
 vi.mock("three", async () => {
@@ -68,8 +73,17 @@ interface EngineInternals {
     };
   };
   spawnables: THREE.Mesh[];
+  camera: THREE.PerspectiveCamera;
+  controls: { enabled: boolean; enableDamping: boolean } | null;
+  selected: THREE.Mesh | null;
   geoCache: Partial<Record<string, THREE.BufferGeometry>>;
   chainGroup: THREE.Group;
+  history: SceneHistory<unknown>;
+  pushHistory: (
+    snapshot?: unknown,
+    silent?: boolean,
+    coalesce?: { action: string; target: unknown },
+  ) => void;
   ray: THREE.Raycaster;
   grabbed: THREE.Mesh | null;
   hovered: THREE.Mesh | null;
@@ -94,6 +108,14 @@ function makeEngine() {
   const canvas = document.createElement("canvas");
   canvas.setPointerCapture = vi.fn();
   canvas.releasePointerCapture = vi.fn();
+  Object.defineProperty(canvas, "clientWidth", {
+    configurable: true,
+    value: 800,
+  });
+  Object.defineProperty(canvas, "clientHeight", {
+    configurable: true,
+    value: 600,
+  });
   const toast = document.createElement("div");
   document.body.appendChild(canvas);
   document.body.appendChild(toast);
@@ -703,6 +725,108 @@ describe("VRHandLabEngine lazy XRHandModelFactory loading", () => {
     expect(ctx.internals.hands[1].children).toHaveLength(1);
     expect(ctx.internals.handModelsAttached).toBe(true);
   });
+  it("coalesces 30 consecutive nudges into 1 snapshot and resets on window expiry, solid switch, or intervening edit", () => {
+    const ctx = makeEngine();
+    cleanups.push(ctx.cleanup);
+
+    let now = 1000;
+    ctx.internals.history = new SceneHistory(DEFAULT_HISTORY_LIMIT, {
+      coalesceWindowMs: DEFAULT_COALESCE_WINDOW_MS,
+      now: () => now,
+    });
+
+    ctx.engine.placeCurrentShape();
+    const startX = ctx.internals.spawnables[0].position.x;
+    const baseCount = ctx.internals.history.undoCount;
+    const exportSpy = vi.spyOn(ctx.engine, "exportScene");
+
+    for (let i = 0; i < 30; i++) {
+      now += 30;
+      ctx.engine.nudgeSelectedOrCursor(0.05, 0, 0);
+    }
+
+    expect(exportSpy).toHaveBeenCalledTimes(1);
+    expect(ctx.internals.history.undoCount).toBe(baseCount + 1);
+    expect(ctx.internals.spawnables[0].position.x).toBeCloseTo(startX + 1.5, 4);
+
+    ctx.engine.undo();
+    expect(ctx.internals.spawnables[0].position.x).toBeCloseTo(startX, 4);
+
+    // Place a second solid, nudge first, expire window, switch solid, intervening edit.
+    ctx.engine.placeCurrentShape();
+    ctx.engine.selectObjectByIndex(0);
+    const countBefore = ctx.internals.history.undoCount;
+    ctx.engine.nudgeSelectedOrCursor(0.1, 0, 0);
+    now += 50;
+    ctx.engine.nudgeSelectedOrCursor(0.1, 0, 0);
+    expect(ctx.internals.history.undoCount).toBe(countBefore + 1);
+
+    now += DEFAULT_COALESCE_WINDOW_MS;
+    ctx.engine.nudgeSelectedOrCursor(0.1, 0, 0);
+    expect(ctx.internals.history.undoCount).toBe(countBefore + 2);
+
+    ctx.engine.selectObjectByIndex(1);
+    now += 10;
+    ctx.engine.nudgeSelectedOrCursor(0.1, 0, 0);
+    expect(ctx.internals.history.undoCount).toBe(countBefore + 3);
+
+    ctx.engine.placeCurrentShape();
+    now += 10;
+    ctx.engine.nudgeSelectedOrCursor(0.1, 0, 0);
+    expect(ctx.internals.history.undoCount).toBe(countBefore + 5);
+  });
+
+  it("gates pushHistory emit on canUndo/canRedo flips and fires exactly 1 emit per placeCurrentShape, nudgeSelectedOrCursor, and deleteSelected", () => {
+    const ctx = makeEngine();
+    cleanups.push(ctx.cleanup);
+
+    // 1. placeCurrentShape: 1 emit, sceneVersion incremented once, onCount called before emit.
+    const callOrder: string[] = [];
+    ctx.onCount.mockImplementation(() => callOrder.push("onCount"));
+    ctx.emit.mockImplementation(() => callOrder.push("emit"));
+
+    ctx.engine.placeCurrentShape();
+    expect(ctx.emit).toHaveBeenCalledTimes(1);
+    expect(ctx.onCount).toHaveBeenCalledTimes(1);
+    expect(ctx.onCount).toHaveBeenCalledWith(1);
+    expect(callOrder).toEqual(["onCount", "emit"]);
+    const afterPlace = ctx.emit.mock.calls[0][0];
+    expect(afterPlace.count).toBe(1);
+    expect(afterPlace.sceneVersion).toBe(1);
+    expect(afterPlace.canUndo).toBe(true);
+
+    // 2. nudgeSelectedOrCursor: 1 emit.
+    ctx.emit.mockClear();
+    ctx.engine.nudgeSelectedOrCursor(0.2, 0, 0);
+    expect(ctx.emit).toHaveBeenCalledTimes(1);
+    expect(ctx.emit.mock.calls[0][0].sceneVersion).toBe(2);
+
+    // 3. deleteSelected: 1 emit.
+    ctx.emit.mockClear();
+    expect(ctx.engine.deleteSelected()).toBe(true);
+    expect(ctx.emit).toHaveBeenCalledTimes(1);
+    expect(ctx.emit.mock.calls[0][0].count).toBe(0);
+    expect(ctx.emit.mock.calls[0][0].sceneVersion).toBe(3);
+
+    // 4. pushHistory emit gating when non-silent:
+    ctx.internals.history.clear();
+    ctx.emit.mockClear();
+
+    // canUndo false -> true: emits once.
+    ctx.internals.pushHistory();
+    expect(ctx.emit).toHaveBeenCalledTimes(1);
+
+    // canUndo stays true, canRedo stays false: 0 emits.
+    ctx.emit.mockClear();
+    ctx.internals.pushHistory();
+    expect(ctx.emit).toHaveBeenCalledTimes(0);
+
+    // Undo sets canRedo = true; next non-silent pushHistory flips canRedo true -> false: emits once.
+    ctx.engine.undo();
+    ctx.emit.mockClear();
+    ctx.internals.pushHistory();
+    expect(ctx.emit).toHaveBeenCalledTimes(1);
+  });
 });
 
 const loadableManifestPath = join(
@@ -763,3 +887,188 @@ if (existsSync(loadableManifestPath)) {
     it("requires a production build", () => {});
   });
 }
+
+describe("VRHandLabEngine OrbitDragCoordinator integration", () => {
+  const cleanups: Array<() => void> = [];
+
+  afterEach(() => {
+    while (cleanups.length) cleanups.pop()?.();
+  });
+
+  it("locks OrbitControls while left-dragging a spawnable solid so the camera stays fixed, then unlocks on pointerup", () => {
+    const ctx = makeEngine();
+    cleanups.push(ctx.cleanup);
+
+    ctx.internals.controls!.enableDamping = false;
+    ctx.engine.importScene({
+      version: 1,
+      objects: [{ s: "cube", c: "#2563eb", p: [0, 0.4, 0], r: [0, 0, 0] }],
+      chains: [],
+    });
+    const solid = ctx.internals.spawnables[0];
+    const startX = solid.position.x;
+    const camStart = ctx.internals.camera.position.clone();
+    const quatStart = ctx.internals.camera.quaternion.clone();
+
+    // Left-press directly over the centered solid grabs it and locks OrbitControls.
+    ctx.canvas.dispatchEvent(
+      new MouseEvent("pointerdown", {
+        button: 0,
+        clientX: window.innerWidth / 2,
+        clientY: window.innerHeight / 2,
+        bubbles: true,
+      }),
+    );
+    expect(ctx.internals.grabbed).toBe(solid);
+    expect(ctx.internals.controls!.enabled).toBe(false);
+
+    // Drag moves the solid while the camera transform stays fixed.
+    ctx.canvas.dispatchEvent(
+      new MouseEvent("pointermove", {
+        clientX: window.innerWidth / 2 + 150,
+        clientY: window.innerHeight / 2,
+        bubbles: true,
+      }),
+    );
+    ctx.internals.tick();
+
+    expect(solid.position.x).not.toBeCloseTo(startX, 2);
+    expect(ctx.internals.camera.position.x).toBeCloseTo(camStart.x, 6);
+    expect(ctx.internals.camera.position.y).toBeCloseTo(camStart.y, 6);
+    expect(ctx.internals.camera.position.z).toBeCloseTo(camStart.z, 6);
+    expect(ctx.internals.camera.quaternion.x).toBeCloseTo(quatStart.x, 6);
+    expect(ctx.internals.camera.quaternion.y).toBeCloseTo(quatStart.y, 6);
+    expect(ctx.internals.camera.quaternion.z).toBeCloseTo(quatStart.z, 6);
+    expect(ctx.internals.camera.quaternion.w).toBeCloseTo(quatStart.w, 6);
+
+    window.dispatchEvent(
+      new MouseEvent("pointerup", { button: 0, bubbles: true }),
+    );
+    expect(ctx.internals.controls!.enabled).toBe(true);
+    expect(ctx.internals.grabbed).toBeNull();
+  });
+
+  it("orbits on empty-canvas left drag without placing a shape, while quick left click places a shape", () => {
+    const ctx = makeEngine();
+    cleanups.push(ctx.cleanup);
+
+    ctx.internals.controls!.enableDamping = false;
+    const camStartX = ctx.internals.camera.position.x;
+
+    ctx.canvas.dispatchEvent(
+      new MouseEvent("pointerdown", {
+        button: 0,
+        clientX: 400,
+        clientY: 300,
+        bubbles: true,
+      }),
+    );
+    expect(ctx.internals.controls!.enabled).toBe(true);
+
+    ctx.canvas.dispatchEvent(
+      new MouseEvent("pointermove", {
+        clientX: 560,
+        clientY: 300,
+        bubbles: true,
+      }),
+    );
+    ctx.internals.tick();
+    window.dispatchEvent(
+      new MouseEvent("pointerup", { button: 0, bubbles: true }),
+    );
+
+    expect(ctx.internals.camera.position.x).not.toBeCloseTo(camStartX, 3);
+    expect(ctx.internals.spawnables).toHaveLength(0);
+
+    // Quick left click on empty canvas still places a shape.
+    ctx.canvas.dispatchEvent(
+      new MouseEvent("pointerdown", {
+        button: 0,
+        clientX: 400,
+        clientY: 300,
+        bubbles: true,
+      }),
+    );
+    window.dispatchEvent(
+      new MouseEvent("pointerup", { button: 0, bubbles: true }),
+    );
+    expect(ctx.internals.spawnables).toHaveLength(1);
+  });
+
+  it("ignores right-click and middle-click presses so they never place, select, or grab shapes", () => {
+    const ctx = makeEngine();
+    cleanups.push(ctx.cleanup);
+
+    for (const button of [1, 2]) {
+      ctx.canvas.dispatchEvent(
+        new MouseEvent("pointerdown", {
+          button,
+          clientX: 400,
+          clientY: 300,
+          bubbles: true,
+        }),
+      );
+      expect(ctx.internals.controls!.enabled).toBe(true);
+      expect(ctx.internals.grabbed).toBeNull();
+      window.dispatchEvent(
+        new MouseEvent("pointerup", { button, bubbles: true }),
+      );
+    }
+
+    expect(ctx.internals.spawnables).toHaveLength(0);
+    expect(ctx.internals.selected).toBeNull();
+  });
+
+  it("unlocks OrbitControls on pointercancel/blur in desktop preview, but keeps it locked while presenting in WebXR", () => {
+    const ctx = makeEngine();
+    cleanups.push(ctx.cleanup);
+
+    ctx.engine.importScene({
+      version: 1,
+      objects: [{ s: "cube", c: "#2563eb", p: [0, 0.4, 0], r: [0, 0, 0] }],
+      chains: [],
+    });
+
+    // pointercancel mid-drag unlocks controls in desktop preview.
+    ctx.canvas.dispatchEvent(
+      new MouseEvent("pointerdown", {
+        button: 0,
+        clientX: window.innerWidth / 2,
+        clientY: window.innerHeight / 2,
+        bubbles: true,
+      }),
+    );
+    expect(ctx.internals.grabbed).not.toBeNull();
+    expect(ctx.internals.controls!.enabled).toBe(false);
+
+    ctx.canvas.dispatchEvent(new Event("pointercancel", { bubbles: true }));
+    expect(ctx.internals.controls!.enabled).toBe(true);
+    expect(ctx.internals.grabbed).toBeNull();
+    expect(ctx.internals.spawnables).toHaveLength(1);
+
+    // window blur mid-drag unlocks controls in desktop preview.
+    ctx.canvas.dispatchEvent(
+      new MouseEvent("pointerdown", {
+        button: 0,
+        clientX: window.innerWidth / 2,
+        clientY: window.innerHeight / 2,
+        bubbles: true,
+      }),
+    );
+    expect(ctx.internals.controls!.enabled).toBe(false);
+    window.dispatchEvent(new Event("blur"));
+    expect(ctx.internals.controls!.enabled).toBe(true);
+    expect(ctx.internals.grabbed).toBeNull();
+
+    // Entering WebXR locks controls; pointercancel and blur must not unlock them.
+    ctx.internals.onSessionStart();
+    expect(ctx.internals.controls!.enabled).toBe(false);
+    ctx.canvas.dispatchEvent(new Event("pointercancel", { bubbles: true }));
+    window.dispatchEvent(new Event("blur"));
+    expect(ctx.internals.controls!.enabled).toBe(false);
+
+    // Exiting WebXR restores OrbitControls cleanly.
+    ctx.internals.onSessionEnd();
+    expect(ctx.internals.controls!.enabled).toBe(true);
+  });
+});
