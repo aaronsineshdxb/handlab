@@ -54,6 +54,7 @@ import {
   sceneThemeNow,
   type ThemeName,
 } from "./theme";
+import { OrbitDragCoordinator } from "./three/orbitDragCoordinator";
 import {
   createMaterialCache,
   createSceneChrome,
@@ -689,6 +690,9 @@ export class HandLabEngine {
   private PLACE_MIN = new THREE.Vector3(-4, -2.5, -3.9);
   private PLACE_MAX = new THREE.Vector3(4, 2.5, 3.9);
   private mouseDown = false;
+  private mouseDownClientX = 0;
+  private mouseDownClientY = 0;
+  private orbitDrag: OrbitDragCoordinator;
   /** Shift held at press time — Shift+click places a shape even in line mode. */
   private shiftAtDown = false;
 
@@ -941,8 +945,13 @@ export class HandLabEngine {
     /* ---------- listeners ---------- */
     window.addEventListener("pointermove", this.onPointerMove);
     // Zoom disabled: camera stays fixed — no wheel listener.
-    opts.canvas.addEventListener("pointerdown", this.onCanvasPointerDown);
-    window.addEventListener("pointerup", this.onPointerUp);
+    this.orbitDrag = new OrbitDragCoordinator({
+      canvas: opts.canvas,
+      controls: this.controls,
+      onPrimaryPointerDown: this.onCanvasPointerDown,
+      onPointerUp: this.onPointerUp,
+      onPointerCancel: this.onPointerCancel,
+    });
     window.addEventListener("keydown", this.onKeyDown);
     window.addEventListener("resize", this.onResize);
     // iPad Safari toolbar show/hide + rotation don't always fire resize —
@@ -1167,11 +1176,7 @@ export class HandLabEngine {
     this.skelRenderer.dispose();
     window.removeEventListener("pointermove", this.onPointerMove);
     // No wheel listener (zoom disabled) — nothing to remove.
-    this.opts.canvas.removeEventListener(
-      "pointerdown",
-      this.onCanvasPointerDown,
-    );
-    window.removeEventListener("pointerup", this.onPointerUp);
+    this.orbitDrag.dispose();
     window.removeEventListener("keydown", this.onKeyDown);
     window.removeEventListener("resize", this.onResize);
     window.visualViewport?.removeEventListener("resize", this.onResize);
@@ -2406,7 +2411,7 @@ export class HandLabEngine {
   private pressUIAtCursor(down: boolean): boolean {
     const { x, y, behind } = this.screenOf(this.cursor.position);
     if (behind) return false;
-    const el = document.elementFromPoint(x, y);
+    const el = document.elementFromPoint?.(x, y) ?? null;
     const hit = el?.closest?.("button,input") as HTMLElement | null;
     const cursor2d = this.opts.cursor2d;
     if (!this.lastCur2dVis) {
@@ -2431,6 +2436,15 @@ export class HandLabEngine {
 
   private onPointerMove = (e: PointerEvent): void => {
     if (this.handActive) return;
+    if (
+      this.mouseDown &&
+      Math.hypot(
+        e.clientX - this.mouseDownClientX,
+        e.clientY - this.mouseDownClientY,
+      ) > 4
+    ) {
+      this.pinchMoved = true;
+    }
     this.ndc.set(
       (e.clientX / window.innerWidth) * 2 - 1,
       -(e.clientY / window.innerHeight) * 2 + 1,
@@ -2446,12 +2460,15 @@ export class HandLabEngine {
     this.requestRender(false);
   };
 
-  private onCanvasPointerDown = (e: PointerEvent): void => {
+  private onCanvasPointerDown = (e: PointerEvent): boolean => {
     this.opts.canvas.focus?.({ preventScroll: true });
-    if (this.handActive) return;
+    if (this.handActive) return false;
     this.mouseDown = true;
+    this.mouseDownClientX = e.clientX;
+    this.mouseDownClientY = e.clientY;
     this.shiftAtDown = e.shiftKey;
     this.onPinchDown();
+    return Boolean(this.grabbed || this.grabbedHandle);
   };
 
   private onPointerUp = (): void => {
@@ -2460,6 +2477,29 @@ export class HandLabEngine {
       this.mouseDown = false;
       this.onPinchUp();
     }
+  };
+
+  private onPointerCancel = (): void => {
+    if (this.handActive || !this.mouseDown) return;
+    this.mouseDown = false;
+    this.pinchHeld = false;
+    this.pinchMoved = false;
+    this.shiftAtDown = false;
+    this.pendingDragSnapshot = null;
+    this.uiDownEl = null;
+    (this.core.material as THREE.MeshBasicMaterial).color.setHex(
+      this.cursorRest,
+    );
+    (this.ring.material as THREE.MeshBasicMaterial).color.setHex(
+      this.cursorRest,
+    );
+    this.grabbed = null;
+    if (this.grabbedHandle) {
+      this.grabbedHandle = null;
+      this.rebuildJunctions();
+    }
+    this.requestRender(true);
+    this.emitMath();
   };
 
   /* ---------- lines + measurement ---------- */

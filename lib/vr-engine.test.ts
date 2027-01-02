@@ -68,6 +68,9 @@ interface EngineInternals {
     };
   };
   spawnables: THREE.Mesh[];
+  camera: THREE.PerspectiveCamera;
+  controls: { enabled: boolean; enableDamping: boolean } | null;
+  selected: THREE.Mesh | null;
   geoCache: Partial<Record<string, THREE.BufferGeometry>>;
   chainGroup: THREE.Group;
   ray: THREE.Raycaster;
@@ -94,6 +97,14 @@ function makeEngine() {
   const canvas = document.createElement("canvas");
   canvas.setPointerCapture = vi.fn();
   canvas.releasePointerCapture = vi.fn();
+  Object.defineProperty(canvas, "clientWidth", {
+    configurable: true,
+    value: 800,
+  });
+  Object.defineProperty(canvas, "clientHeight", {
+    configurable: true,
+    value: 600,
+  });
   const toast = document.createElement("div");
   document.body.appendChild(canvas);
   document.body.appendChild(toast);
@@ -763,3 +774,188 @@ if (existsSync(loadableManifestPath)) {
     it("requires a production build", () => {});
   });
 }
+
+describe("VRHandLabEngine OrbitDragCoordinator integration", () => {
+  const cleanups: Array<() => void> = [];
+
+  afterEach(() => {
+    while (cleanups.length) cleanups.pop()?.();
+  });
+
+  it("locks OrbitControls while left-dragging a spawnable solid so the camera stays fixed, then unlocks on pointerup", () => {
+    const ctx = makeEngine();
+    cleanups.push(ctx.cleanup);
+
+    ctx.internals.controls!.enableDamping = false;
+    ctx.engine.importScene({
+      version: 1,
+      objects: [{ s: "cube", c: "#2563eb", p: [0, 0.4, 0], r: [0, 0, 0] }],
+      chains: [],
+    });
+    const solid = ctx.internals.spawnables[0];
+    const startX = solid.position.x;
+    const camStart = ctx.internals.camera.position.clone();
+    const quatStart = ctx.internals.camera.quaternion.clone();
+
+    // Left-press directly over the centered solid grabs it and locks OrbitControls.
+    ctx.canvas.dispatchEvent(
+      new MouseEvent("pointerdown", {
+        button: 0,
+        clientX: window.innerWidth / 2,
+        clientY: window.innerHeight / 2,
+        bubbles: true,
+      }),
+    );
+    expect(ctx.internals.grabbed).toBe(solid);
+    expect(ctx.internals.controls!.enabled).toBe(false);
+
+    // Drag moves the solid while the camera transform stays fixed.
+    ctx.canvas.dispatchEvent(
+      new MouseEvent("pointermove", {
+        clientX: window.innerWidth / 2 + 150,
+        clientY: window.innerHeight / 2,
+        bubbles: true,
+      }),
+    );
+    ctx.internals.tick();
+
+    expect(solid.position.x).not.toBeCloseTo(startX, 2);
+    expect(ctx.internals.camera.position.x).toBeCloseTo(camStart.x, 6);
+    expect(ctx.internals.camera.position.y).toBeCloseTo(camStart.y, 6);
+    expect(ctx.internals.camera.position.z).toBeCloseTo(camStart.z, 6);
+    expect(ctx.internals.camera.quaternion.x).toBeCloseTo(quatStart.x, 6);
+    expect(ctx.internals.camera.quaternion.y).toBeCloseTo(quatStart.y, 6);
+    expect(ctx.internals.camera.quaternion.z).toBeCloseTo(quatStart.z, 6);
+    expect(ctx.internals.camera.quaternion.w).toBeCloseTo(quatStart.w, 6);
+
+    window.dispatchEvent(
+      new MouseEvent("pointerup", { button: 0, bubbles: true }),
+    );
+    expect(ctx.internals.controls!.enabled).toBe(true);
+    expect(ctx.internals.grabbed).toBeNull();
+  });
+
+  it("orbits on empty-canvas left drag without placing a shape, while quick left click places a shape", () => {
+    const ctx = makeEngine();
+    cleanups.push(ctx.cleanup);
+
+    ctx.internals.controls!.enableDamping = false;
+    const camStartX = ctx.internals.camera.position.x;
+
+    ctx.canvas.dispatchEvent(
+      new MouseEvent("pointerdown", {
+        button: 0,
+        clientX: 400,
+        clientY: 300,
+        bubbles: true,
+      }),
+    );
+    expect(ctx.internals.controls!.enabled).toBe(true);
+
+    ctx.canvas.dispatchEvent(
+      new MouseEvent("pointermove", {
+        clientX: 560,
+        clientY: 300,
+        bubbles: true,
+      }),
+    );
+    ctx.internals.tick();
+    window.dispatchEvent(
+      new MouseEvent("pointerup", { button: 0, bubbles: true }),
+    );
+
+    expect(ctx.internals.camera.position.x).not.toBeCloseTo(camStartX, 3);
+    expect(ctx.internals.spawnables).toHaveLength(0);
+
+    // Quick left click on empty canvas still places a shape.
+    ctx.canvas.dispatchEvent(
+      new MouseEvent("pointerdown", {
+        button: 0,
+        clientX: 400,
+        clientY: 300,
+        bubbles: true,
+      }),
+    );
+    window.dispatchEvent(
+      new MouseEvent("pointerup", { button: 0, bubbles: true }),
+    );
+    expect(ctx.internals.spawnables).toHaveLength(1);
+  });
+
+  it("ignores right-click and middle-click presses so they never place, select, or grab shapes", () => {
+    const ctx = makeEngine();
+    cleanups.push(ctx.cleanup);
+
+    for (const button of [1, 2]) {
+      ctx.canvas.dispatchEvent(
+        new MouseEvent("pointerdown", {
+          button,
+          clientX: 400,
+          clientY: 300,
+          bubbles: true,
+        }),
+      );
+      expect(ctx.internals.controls!.enabled).toBe(true);
+      expect(ctx.internals.grabbed).toBeNull();
+      window.dispatchEvent(
+        new MouseEvent("pointerup", { button, bubbles: true }),
+      );
+    }
+
+    expect(ctx.internals.spawnables).toHaveLength(0);
+    expect(ctx.internals.selected).toBeNull();
+  });
+
+  it("unlocks OrbitControls on pointercancel/blur in desktop preview, but keeps it locked while presenting in WebXR", () => {
+    const ctx = makeEngine();
+    cleanups.push(ctx.cleanup);
+
+    ctx.engine.importScene({
+      version: 1,
+      objects: [{ s: "cube", c: "#2563eb", p: [0, 0.4, 0], r: [0, 0, 0] }],
+      chains: [],
+    });
+
+    // pointercancel mid-drag unlocks controls in desktop preview.
+    ctx.canvas.dispatchEvent(
+      new MouseEvent("pointerdown", {
+        button: 0,
+        clientX: window.innerWidth / 2,
+        clientY: window.innerHeight / 2,
+        bubbles: true,
+      }),
+    );
+    expect(ctx.internals.grabbed).not.toBeNull();
+    expect(ctx.internals.controls!.enabled).toBe(false);
+
+    ctx.canvas.dispatchEvent(new Event("pointercancel", { bubbles: true }));
+    expect(ctx.internals.controls!.enabled).toBe(true);
+    expect(ctx.internals.grabbed).toBeNull();
+    expect(ctx.internals.spawnables).toHaveLength(1);
+
+    // window blur mid-drag unlocks controls in desktop preview.
+    ctx.canvas.dispatchEvent(
+      new MouseEvent("pointerdown", {
+        button: 0,
+        clientX: window.innerWidth / 2,
+        clientY: window.innerHeight / 2,
+        bubbles: true,
+      }),
+    );
+    expect(ctx.internals.controls!.enabled).toBe(false);
+    window.dispatchEvent(new Event("blur"));
+    expect(ctx.internals.controls!.enabled).toBe(true);
+    expect(ctx.internals.grabbed).toBeNull();
+
+    // Entering WebXR locks controls; pointercancel and blur must not unlock them.
+    ctx.internals.onSessionStart();
+    expect(ctx.internals.controls!.enabled).toBe(false);
+    ctx.canvas.dispatchEvent(new Event("pointercancel", { bubbles: true }));
+    window.dispatchEvent(new Event("blur"));
+    expect(ctx.internals.controls!.enabled).toBe(false);
+
+    // Exiting WebXR restores OrbitControls cleanly.
+    ctx.internals.onSessionEnd();
+    expect(ctx.internals.controls!.enabled).toBe(true);
+  });
+});
