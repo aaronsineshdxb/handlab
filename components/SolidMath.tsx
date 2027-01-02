@@ -61,6 +61,7 @@ export interface StudioState {
 interface SolidMathProps {
   shape: ShapeName;
   dims: ShapeDims;
+  target?: "selected" | "next";
   onReset: () => void;
   onClose?: () => void;
   isOpen?: boolean;
@@ -108,6 +109,7 @@ function Chip({
 function SolidMath({
   shape,
   dims,
+  target,
   onReset,
   onClose,
   isOpen = true,
@@ -149,13 +151,19 @@ function SolidMath({
   const unfoldable = hasUnfoldableNet(id);
   const activeTab: SolidMathTab = studio ? tab : "math";
 
+  const targetLabel =
+    target === "selected"
+      ? "Selected"
+      : target === "next"
+        ? "Next solid"
+        : "live math";
   return (
     <DrawerPanel
       id="solid-math-panel"
       className="solid-math"
       headClassName="solid-math__head"
       ariaLabel="Solid mathematics"
-      title={`${id === "knot" ? "Torus knot" : SHAPE_DEFS[id].label} · live math`}
+      title={`${id === "knot" ? "Torus knot" : SHAPE_DEFS[id].label} · ${targetLabel}`}
       onClose={onClose}
       closeClassName="solid-math__close"
       isOpen={isOpen}

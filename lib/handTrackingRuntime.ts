@@ -61,7 +61,7 @@ export interface HandTrackingRuntimeHooks<TTarget> {
     captureStart: (target: TTarget) => [number, number, number];
     applyScale: (target: TTarget, scaled: [number, number, number]) => void;
     onStart: () => void;
-    onEnd: (factor: number) => void;
+    onEnd: (factor: number, target: TTarget) => void;
   };
 }
 
@@ -95,8 +95,8 @@ export function createHandTrackingRuntime<TTarget>(
       hooks.toast("scaling — spread to enlarge, close to shrink");
       hooks.onAnnounce?.("Scaling started", "polite");
     },
-    onEnd: (_t, factor) => {
-      hooks.scale.onEnd(factor);
+    onEnd: (t, factor) => {
+      hooks.scale.onEnd(factor, t);
       hooks.toast(`scaled x${factor.toFixed(2)}`);
       hooks.onAnnounce?.(`Scaled ${factor.toFixed(2)} times`, "polite");
     },

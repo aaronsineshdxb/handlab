@@ -126,6 +126,7 @@ export interface LabEngine extends SceneControlApi {
   setDetail?: (level: number) => void;
   setClip?: (axis: ClipAxis, pos: number) => void;
   setSpawnScale?: (x: number, y: number, z: number) => void;
+  setSelectedScale?: (x: number, y: number, z: number) => void;
   setShape: (s: ShapeName) => void;
   setAllowedShapes?: (shapes: readonly ShapeName[]) => void;
   setColor: (c: string) => void;
@@ -162,6 +163,25 @@ export interface LabEngine extends SceneControlApi {
   dispose: () => void;
 }
 
+export interface SelectedSolidState {
+  shape: ShapeName;
+  scale: [number, number, number];
+}
+
+export function selectedStateEqual(
+  a: SelectedSolidState | null,
+  b: SelectedSolidState | null,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.shape === b.shape &&
+    a.scale[0] === b.scale[0] &&
+    a.scale[1] === b.scale[1] &&
+    a.scale[2] === b.scale[2]
+  );
+}
+
 export interface UiState {
   shape: ShapeName;
   color: string;
@@ -170,6 +190,7 @@ export interface UiState {
   spin: boolean;
   grid: boolean;
   cam: CamState;
+  selected: SelectedSolidState | null;
   canUndo: boolean;
   canRedo: boolean;
   camStage: CamStage;
@@ -184,6 +205,7 @@ export const initialUiState: UiState = {
   spin: false,
   grid: true,
   cam: "idle",
+  selected: null,
   canUndo: false,
   canRedo: false,
   camStage: "idle",
@@ -1194,6 +1216,12 @@ export class HandLabEngine {
 
   setShape(s: ShapeName): void {
     this.shape = s;
+    if (this.selected && this.shapeOf(this.selected) !== s) {
+      this.selected = null;
+      this.selectRing.visible = false;
+      this.requestRender?.(false);
+      this.opts.onScene?.();
+    }
     this.emit();
   }
 
@@ -1206,8 +1234,39 @@ export class HandLabEngine {
    *  blow up the scene. Existing meshes keep their scale. */
   setSpawnScale(x: number, y: number, z: number): void {
     const cl = (v: number): number =>
-      Number.isFinite(v) ? Math.min(4, Math.max(0.2, v)) : 1;
+      Number.isFinite(v) ? Math.min(SCALE_MAX, Math.max(SCALE_MIN, v)) : 1;
     this.spawnScale = [cl(x), cl(y), cl(z)];
+  }
+
+  /** Resize the currently selected mesh live (driven by dimension sliders).
+   *  Clamps each axis to SCALE_MIN..SCALE_MAX, updates hit radius, marks
+   *  shadows dirty, and resizes the selection ring immediately. */
+  setSelectedScale(x: number, y: number, z: number): void {
+    const m = this.selected;
+    if (!m) return;
+    const cl = (v: number): number =>
+      Number.isFinite(v) ? Math.min(SCALE_MAX, Math.max(SCALE_MIN, v)) : 1;
+    const sx = cl(x);
+    const sy = cl(y);
+    const sz = cl(z);
+    if (m.scale.x === sx && m.scale.y === sy && m.scale.z === sz) return;
+    // Emit only after resizing: the UI copies the emitted scale back into the
+    // sliders, so emitting the old one would snap them back mid-drag.
+    const historyChanged =
+      this.pushHistory?.(undefined, { action: "resize", target: m }, true) ??
+      false;
+    m.scale.set(sx, sy, sz);
+    const s = this.shapeOf(m);
+    const hr = this.hrFor(s) * Math.max(sx, sy, sz);
+    m.userData.hr = hr;
+    this.shadowsDirty = true;
+    if (this.selectRing.visible) {
+      this.selectRing.scale.setScalar(hr * 1.12);
+    }
+    this.requestRender?.(true);
+    if (historyChanged) this.emit();
+    this.opts?.onScene?.();
+    this.emitMath?.();
   }
 
   /** Place the current shape at the scene centre — the hero solid that
@@ -1219,8 +1278,15 @@ export class HandLabEngine {
   /** Place the current shape at the live cursor — works in any mode,
    *  including line mode, so solids stay creatable while drawing chains. */
   placeCurrentShape(): void {
-    this.pushHistory?.();
-    this.setSelected(this.placeAt(this.cursor.position));
+    const historyChanged =
+      this.pushHistory?.(undefined, undefined, true) ?? false;
+    const prevSel = this.selectedState?.() ?? null;
+    this.setSelected(this.placeAt(this.cursor.position), true);
+    const selChanged = !selectedStateEqual(
+      prevSel,
+      this.selectedState?.() ?? null,
+    );
+    if ((historyChanged || selChanged) && this.opts) this.emit?.();
     this.toast("placed " + this.shape);
     this.emitMath();
   }
@@ -1293,17 +1359,24 @@ export class HandLabEngine {
   deleteSelected(): boolean {
     const v = this.selected || this.grabbed || this.hovered;
     if (!v) return false;
-    this.pushHistory?.();
+    const historyChanged =
+      this.pushHistory?.(undefined, undefined, true) ?? false;
+    const prevSel = this.selectedState?.() ?? null;
     const idx = this.spawnables.indexOf(v);
     const s = this.shapeOf(v);
     this.scene.remove(v);
     if (idx !== -1) this.spawnables.splice(idx, 1);
     if (this.grabbed === v) this.grabbed = null;
     if (this.hovered === v) this.hovered = null;
-    if (this.selected === v) this.setSelected(null);
+    if (this.selected === v) this.setSelected(null, true);
+    const selChanged = !selectedStateEqual(
+      prevSel,
+      this.selectedState?.() ?? null,
+    );
     this.shadowsDirty = true;
     this.requestRender?.(true);
     this.setCount();
+    if ((historyChanged || selChanged) && this.opts) this.emit?.();
     const msg = `deleted ${s} (${this.spawnables.length} remaining)`;
     if (this.toastWithUndo) this.toastWithUndo(msg);
     else this.toast(msg);
@@ -1458,24 +1531,28 @@ export class HandLabEngine {
     };
   }
 
-  private pushHistory(snapshot?: EngineSnapshot, coalesce?: CoalesceKey): void {
-    if (!this.history) return;
+  private pushHistory(
+    snapshot?: EngineSnapshot,
+    coalesce?: CoalesceKey,
+    deferEmit = false,
+  ): boolean {
+    if (!this.history) return false;
     if (
       coalesce &&
       this.history.shouldCoalesce(coalesce.action, coalesce.target)
     ) {
-      return;
+      return false;
     }
     const prevCanUndo = this.history.canUndo;
     const prevCanRedo = this.history.canRedo;
     this.history.push(snapshot ?? this.captureSnapshot(), coalesce);
-    if (
-      this.opts &&
-      (this.history.canUndo !== prevCanUndo ||
-        this.history.canRedo !== prevCanRedo)
-    ) {
+    const changed =
+      this.history.canUndo !== prevCanUndo ||
+      this.history.canRedo !== prevCanRedo;
+    if (!deferEmit && this.opts && changed) {
       this.emit();
     }
+    return changed;
   }
 
   private populateSceneFromData(
@@ -1550,11 +1627,13 @@ export class HandLabEngine {
       this.spawnables.length,
       this.opts?.toast,
       () => {
-        this.pushHistory();
+        const hadSelected = this.selected !== null;
+        const historyChanged = this.pushHistory(undefined, undefined, true);
         this.clearObjectsSilent();
         this.shadowsDirty = true;
         this.requestRender?.(true);
         this.setCount();
+        if ((historyChanged || hadSelected) && this.opts) this.emit();
       },
       () => this.undo(),
       undefined,
@@ -1803,10 +1882,13 @@ export class HandLabEngine {
         onStart: () => {
           this.pendingScaleSnapshot = this.captureSnapshot();
         },
-        onEnd: () => {
+        onEnd: (_factor, t) => {
           if (this.pendingScaleSnapshot) {
             this.pushHistory(this.pendingScaleSnapshot);
             this.pendingScaleSnapshot = null;
+          }
+          if (t === this.selected) {
+            this.emit();
           }
           this.opts.onScene?.();
           this.requestRender?.(true);
@@ -1901,6 +1983,15 @@ export class HandLabEngine {
 
   /* ================= internals ================= */
 
+  private selectedState(): SelectedSolidState | null {
+    const m = this.selected;
+    if (!m) return null;
+    return {
+      shape: this.shapeOf(m),
+      scale: [m.scale.x, m.scale.y, m.scale.z],
+    };
+  }
+
   private emit(): void {
     this.opts.emit({
       shape: this.shape,
@@ -1910,6 +2001,7 @@ export class HandLabEngine {
       spin: this.controls.autoRotate,
       grid: this.chrome.gridVisible,
       cam: this.camState(),
+      selected: this.selectedState(),
       canUndo: this.history?.canUndo ?? false,
       canRedo: this.history?.canRedo ?? false,
       camStage: this._camStage,
@@ -2227,13 +2319,23 @@ export class HandLabEngine {
   }
 
   private setSelected(m: THREE.Mesh | null, silent = false): void {
+    const prevState = this.selectedState?.() ?? null;
     const changed = this.selected !== m;
     this.selected = m;
     this.selectRing.visible = !!m;
+    if (m) {
+      this.selectRing.position.copy(m.position);
+      this.selectRing.scale.setScalar(
+        ((m.userData.hr as number | undefined) || 1) * 1.12,
+      );
+    }
     if (changed) {
       this.history?.resetCoalescing();
       if (!silent) {
         this.requestRender?.(false);
+        if (!selectedStateEqual(prevState, this.selectedState?.() ?? null)) {
+          this.emit?.();
+        }
         this.opts.onScene?.();
       }
     }
@@ -2330,8 +2432,14 @@ export class HandLabEngine {
   private placeOrSelectAtCursor(): void {
     const hit = this.nearestTo(this.cursor.position, 0.8);
     if (!hit) {
-      this.pushHistory();
-      this.setSelected(this.placeAt(this.cursor.position));
+      const historyChanged = this.pushHistory(undefined, undefined, true);
+      const prevSel = this.selectedState?.() ?? null;
+      this.setSelected(this.placeAt(this.cursor.position), true);
+      const selChanged = !selectedStateEqual(
+        prevSel,
+        this.selectedState?.() ?? null,
+      );
+      if ((historyChanged || selChanged) && this.opts) this.emit?.();
       this.toast("placed " + this.shape);
     } else {
       this.setSelected(hit);
