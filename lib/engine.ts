@@ -1,19 +1,22 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import type { NormalizedLandmark } from "@mediapipe/tasks-vision";
-import { DEPTH_RANGE, fuseDepth } from "./depth/fusion";
-import { DepthAnythingV2Provider, type DepthStatus } from "./depth/monocular";
-import { PalmDepthProvider } from "./depth/palm";
+import type { DepthAnythingV2Provider, DepthStatus } from "./depth/monocular";
+import type { PalmDepthProvider } from "./depth/palm";
 import { perf } from "./perf/recorder";
 import type { TrackerFactory } from "./handTracker";
-import {
+import type {
+  CamErrorContext,
+  CamStage,
+  CamState,
   HandCameraPipeline,
-  unpackLandmarks,
-  type CamErrorContext,
-  type CamStage,
-  type CamState,
 } from "./handPipeline";
-import { HandSkeletonRenderer } from "./handSkeleton";
+import type { HandSkeletonRenderer } from "./handSkeleton";
+import type {
+  HandTrackingRuntimeInstance,
+  HandTrackingRuntimeModule,
+} from "./handTrackingRuntime";
+import { DEPTH_RANGE, SCALE_MAX, SCALE_MIN } from "./sceneLimits";
 import { nextPixelRatio, PR_MAX_CAP } from "./adaptivePr";
 import { isIPadOS } from "./caps";
 import {
@@ -27,13 +30,7 @@ import {
 } from "./geometry/chainMath";
 import { onReducedMotionChange, prefersReducedMotion } from "./motion";
 import { clearToast, showToast } from "./toast";
-import {
-  SCALE_MAX,
-  SCALE_MIN,
-  TwoHandScaleController,
-  clampedUniformScale,
-  nextPinchState,
-} from "./twoHandScale";
+import type { TwoHandScaleController } from "./twoHandScale";
 import {
   importSceneJsonText,
   isValidSceneData,
@@ -498,9 +495,6 @@ export function toCheckSnap(
   };
 }
 
-// Re-exported from lib/handPipeline.ts so existing callers keep the same import path.
-export { unpackLandmarks };
-
 /* ================= the engine ================= */
 
 export class HandLabEngine {
@@ -579,42 +573,10 @@ export class HandLabEngine {
 
   // two-hand pinch-scale: both hands pinched -> spread/shrink to scale shape
   private pinchState2 = false;
-  private scaleCtrl = new TwoHandScaleController<
+  private scaleCtrl: TwoHandScaleController<
     THREE.Mesh,
     [number, number, number]
-  >({
-    pickTarget: () =>
-      this.grabbed ??
-      this.selected ??
-      this.hovered ??
-      this.nearestTo(this.cursor.position, 1.0),
-    isTargetAlive: (t) => this.spawnables.includes(t),
-    captureStart: (t) => [t.scale.x, t.scale.y, t.scale.z],
-    applyScale: (t, start, factor) => {
-      const [x, y, z] = clampedUniformScale(start, factor);
-      t.scale.set(x, y, z);
-      const s = this.shapeOf(t);
-      const maxK = Math.max(x, y, z);
-      t.userData.hr = this.hrFor(s) * maxK;
-      this.shadowsDirty = true;
-      this.requestRender?.(true);
-    },
-    onStart: () => {
-      this.pendingScaleSnapshot = this.captureSnapshot();
-      this.toast("scaling — spread to enlarge, close to shrink");
-      this.opts.onAnnounce?.("Scaling started", "polite");
-    },
-    onEnd: (_t, factor) => {
-      if (this.pendingScaleSnapshot) {
-        this.pushHistory(this.pendingScaleSnapshot);
-        this.pendingScaleSnapshot = null;
-      }
-      this.toast(`scaled x${factor.toFixed(2)}`);
-      this.opts.onAnnounce?.(`Scaled ${factor.toFixed(2)} times`, "polite");
-      this.opts.onScene?.();
-      this.requestRender?.(true);
-    },
-  });
+  > | null = null;
 
   // Bounded snapshot undo/redo history (30 states max).
   private history = new SceneHistory<EngineSnapshot>(DEFAULT_HISTORY_LIMIT);
@@ -701,10 +663,14 @@ export class HandLabEngine {
   /** Shift held at press time — Shift+click places a shape even in line mode. */
   private shiftAtDown = false;
 
-  // hand tracking
+  // hand tracking (lazy-loaded on enableWebcam)
   private handActive = false;
-  private pipeline: HandCameraPipeline;
-  private skelRenderer: HandSkeletonRenderer;
+  private handRuntime: HandTrackingRuntimeInstance<THREE.Mesh> | null = null;
+  private runtimeLoadPromise: Promise<HandTrackingRuntimeModule> | null = null;
+  private runtimeStarting = false;
+  private webcamLoadCancelled = false;
+  private pipeline: HandCameraPipeline | null = null;
+  private skelRenderer: HandSkeletonRenderer | null = null;
   private anchor: Anchor | null = null;
   private lastCur2dVis = false;
   private lastHandOn: boolean | null = null;
@@ -732,9 +698,9 @@ export class HandLabEngine {
   private fistFrames = 0;
   private mathTick = 0;
 
-  // depth providers: Depth Anything V2 fused with palm-size baseline (always on)
-  private palm = new PalmDepthProvider();
-  private mono = new DepthAnythingV2Provider();
+  // depth providers: Depth Anything V2 fused with palm-size baseline (lazy-loaded with webcam runtime)
+  private palm: PalmDepthProvider | null = null;
+  private mono: DepthAnythingV2Provider | null = null;
   private depthStarted = false;
   private depthHandIdle = true;
   private depthPauseTimer: ReturnType<typeof setTimeout> | undefined;
@@ -966,39 +932,6 @@ export class HandLabEngine {
     opts.canvas.addEventListener("webglcontextlost", this.onCtxLost);
     document.addEventListener("visibilitychange", this.onDocVisibility);
 
-    this.skelRenderer = new HandSkeletonRenderer({
-      canvas: opts.skel,
-      video: opts.video,
-      observeResize: true,
-      hashSkip: true,
-      defer: true,
-      getAccentColor: () => this.cursorRest,
-    });
-    this.pipeline = new HandCameraPipeline({
-      video: opts.video,
-      trackerFactory: opts.trackerFactory ?? null,
-      frameRate: { ideal: ipad ? 20 : 30, max: ipad ? 24 : 30 },
-      inlineDelegate: "gpu-first",
-      modelLiveLabel: (usedCpu) =>
-        usedCpu ? "hand model: live (cpu)" : "hand model: live",
-      liveToast: "webcam live — move your index finger",
-      fpsSuffix: " fps",
-      setHudText: (id, text) => this.setText(id, text),
-      emitCam: (state) => this.emitCam(state),
-      onCamStage: (stage) => {
-        this._camStage = stage;
-        this.emit();
-      },
-      onCamError: (error, context) => {
-        this.opts.onError?.({ source: "camera", error, context });
-      },
-      toast: (msg) => this.toast(msg),
-      onHands: (hands, handednesses) => this.processHands(hands, handednesses),
-      onHandLost: () => this.handLost(),
-      onCamLive: () => this.onCamLive(),
-      onCamLost: () => this.onCamLost(),
-    });
-
     /* ---------- start with an empty scene — user places shapes ---------- */
 
     // Debug handle (console: __lab.polylines / __lab.target / __lab.cursor).
@@ -1028,13 +961,13 @@ export class HandLabEngine {
     this._depthEnabled = on;
     if (!on) {
       this.depthStarted = false;
-      this.mono.stop();
+      this.mono?.stop();
       this._depthStatus = "off";
       this._depthDetail = "";
       this.emit();
       return;
     }
-    if (!this.disposed && this.pipeline?.isLive) {
+    if (!this.disposed && this.pipeline?.isLive && this.mono) {
       this.depthStarted = true;
       this.attachDepthListener();
       void this.mono.start(this.opts.video);
@@ -1043,7 +976,7 @@ export class HandLabEngine {
   }
 
   private syncDepthPaused(): void {
-    this.mono.setPaused(document.hidden || this.depthHandIdle);
+    this.mono?.setPaused(document.hidden || this.depthHandIdle);
   }
 
   private clearDepthPauseTimer(): void {
@@ -1081,7 +1014,7 @@ export class HandLabEngine {
       document.removeEventListener("visibilitychange", this.onVisibility);
       this.onVisibility = null;
     }
-    this.mono.stop();
+    this.mono?.stop();
     this._depthStatus = "off";
     this._depthDetail = "";
     this.emit();
@@ -1095,7 +1028,8 @@ export class HandLabEngine {
       this._depthEnabled &&
       !this.depthStarted &&
       !this.disposed &&
-      this.pipeline.isLive
+      this.pipeline?.isLive &&
+      this.mono
     ) {
       this.depthStarted = true;
       this.attachDepthListener();
@@ -1104,7 +1038,7 @@ export class HandLabEngine {
   }
 
   private attachDepthListener(): void {
-    if (this.depthListenerAttached) return;
+    if (this.depthListenerAttached || !this.mono) return;
     this.depthListenerAttached = true;
     this.mono.setStatusListener((s, detail) => {
       if (this.disposed) return;
@@ -1157,6 +1091,8 @@ export class HandLabEngine {
 
   dispose(): void {
     this.disposed = true;
+    this.webcamLoadCancelled = true;
+    this.runtimeStarting = false;
     this.themeOff?.();
     this.themeOff = null;
     this.motionOff?.();
@@ -1178,7 +1114,7 @@ export class HandLabEngine {
     this.depthStarted = false;
     cancelAnimationFrame(this.tickRaf);
     this.tickRaf = 0;
-    this.skelRenderer.dispose();
+    this.skelRenderer?.dispose();
     window.removeEventListener("pointermove", this.onPointerMove);
     // No wheel listener (zoom disabled) — nothing to remove.
     this.orbitDrag.dispose();
@@ -1188,8 +1124,8 @@ export class HandLabEngine {
     window.removeEventListener("orientationchange", this.onResize);
     this.opts.canvas.removeEventListener("webglcontextlost", this.onCtxLost);
     clearToast(this.opts.toast);
-    this.mono.stop();
-    this.pipeline.dispose();
+    this.mono?.stop();
+    this.pipeline?.dispose();
     delete (window as unknown as Record<string, unknown>).__lab;
     // Lines / junctions own label sprites + CanvasTextures — dispose those,
     // but shared SEG/HANDLE meshes are flagged userData.shared and skipped.
@@ -1457,7 +1393,7 @@ export class HandLabEngine {
    *  state so the chip reflects reality even if the engine re-arms around it. */
   toggleRuler(): boolean {
     this.rulerOn = !this.rulerOn;
-    if (this.rulerOn && this.scaleCtrl.active) this.scaleCtrl.end(true);
+    if (this.rulerOn && this.scaleCtrl?.active) this.scaleCtrl.end(true);
     if (this.rulerOn) {
       // A span set before arming must still calibrate on the next pinch.
       this.rulerCalibrating = this.rulerSpanCm > 0;
@@ -1622,8 +1558,8 @@ export class HandLabEngine {
   recenter(): void {
     this.anchor = null;
     this.smoothZ = 0;
-    this.palm.reset();
-    this.mono.resetAnchor();
+    this.palm?.reset();
+    this.mono?.resetAnchor();
     this.toast("recentered — hold hand still, move from here");
   }
 
@@ -1830,16 +1766,118 @@ export class HandLabEngine {
     this.emit();
   }
 
-  enableWebcam(): Promise<void> {
-    return this.pipeline.enableWebcam();
+  private loadHandRuntime(): Promise<HandTrackingRuntimeModule> {
+    if (!this.runtimeLoadPromise) {
+      this.runtimeLoadPromise = import("./handTrackingRuntime");
+    }
+    return this.runtimeLoadPromise;
+  }
+
+  private initHandRuntime(mod: HandTrackingRuntimeModule): void {
+    if (this.pipeline) return;
+    const rt = mod.createHandTrackingRuntime<THREE.Mesh>({
+      video: this.opts.video,
+      skel: this.opts.skel,
+      isIPad: this.isIPad,
+      trackerFactory: this.opts.trackerFactory,
+      getAccentColor: () => this.cursorRest,
+      setHudText: (id, text) => this.setText(id, text),
+      emitCam: (state) => this.emitCam(state),
+      onCamStage: (stage) => {
+        this._camStage = stage;
+        this.emit();
+      },
+      onCamError: (error, context) => {
+        this.opts.onError?.({ source: "camera", error, context });
+      },
+      toast: (msg) => this.toast(msg),
+      onAnnounce: this.opts.onAnnounce,
+      onHands: (hands, handednesses) => this.processHands(hands, handednesses),
+      onHandLost: () => this.handLost(),
+      onCamLive: () => this.onCamLive(),
+      onCamLost: () => this.onCamLost(),
+      scale: {
+        pickTarget: () =>
+          this.grabbed ??
+          this.selected ??
+          this.hovered ??
+          this.nearestTo(this.cursor.position, 1.0),
+        isTargetAlive: (t) => this.spawnables.includes(t),
+        captureStart: (t) => [t.scale.x, t.scale.y, t.scale.z],
+        applyScale: (t, [x, y, z]) => {
+          t.scale.set(x, y, z);
+          const s = this.shapeOf(t);
+          const maxK = Math.max(x, y, z);
+          t.userData.hr = this.hrFor(s) * maxK;
+          this.shadowsDirty = true;
+          this.requestRender?.(true);
+        },
+        onStart: () => {
+          this.pendingScaleSnapshot = this.captureSnapshot();
+        },
+        onEnd: () => {
+          if (this.pendingScaleSnapshot) {
+            this.pushHistory(this.pendingScaleSnapshot);
+            this.pendingScaleSnapshot = null;
+          }
+          this.opts.onScene?.();
+          this.requestRender?.(true);
+        },
+      },
+    });
+    this.handRuntime = rt;
+    this.palm = rt.palm;
+    this.mono = rt.mono;
+    this.scaleCtrl = rt.scaleCtrl;
+    this.skelRenderer = rt.skelRenderer;
+    this.pipeline = rt.pipeline;
+  }
+
+  async enableWebcam(): Promise<void> {
+    if (this.disposed) return;
+    if (this.pipeline) {
+      return this.pipeline.enableWebcam();
+    }
+    this.webcamLoadCancelled = false;
+    if (!this.runtimeStarting) {
+      this.runtimeStarting = true;
+      this._camStage = "loading-model";
+      this.emitCam("loading");
+    }
+    let mod: HandTrackingRuntimeModule;
+    try {
+      mod = await this.loadHandRuntime();
+    } catch (error) {
+      this.runtimeStarting = false;
+      this.runtimeLoadPromise = null;
+      if (!this.disposed && !this.webcamLoadCancelled) {
+        this._camStage = "idle";
+        this.emitCam("idle");
+        this.opts.onError?.({ source: "camera", error, context: "start" });
+      }
+      return;
+    }
+    this.runtimeStarting = false;
+    if (this.disposed || this.webcamLoadCancelled) return;
+    this.initHandRuntime(mod);
+    return this.pipeline!.enableWebcam();
   }
 
   cancelWebcamLoad(): void {
-    this.pipeline.cancelWebcamLoad();
+    this.webcamLoadCancelled = true;
+    if (this.pipeline) {
+      this.pipeline.cancelWebcamLoad();
+      return;
+    }
+    if (this.runtimeStarting || this._cam === "loading") {
+      this.runtimeStarting = false;
+      this._camStage = "idle";
+      this.emitCam("idle");
+    }
   }
 
   stopWebcam(): void {
-    this.pipeline.stopWebcam();
+    this.pipeline?.stopWebcam();
   }
 
   /** Tracking is gone — the hand left, or the camera was released: drop
@@ -1855,11 +1893,11 @@ export class HandLabEngine {
     // when it was last seen. Re-acquiring the hand at a different distance
     // would otherwise report a stale delta and lunge the cursor in Z.
     // Same reset as recenter().
-    this.palm.reset();
-    this.mono.resetAnchor();
+    this.palm?.reset();
+    this.mono?.resetAnchor();
     if (
       !this.disposed &&
-      this.pipeline.isLive &&
+      this.pipeline?.isLive &&
       !this.depthHandIdle &&
       this.depthPauseTimer === undefined
     ) {
@@ -1867,7 +1905,7 @@ export class HandLabEngine {
         this.depthPauseTimer = undefined;
         if (this.disposed) return;
         this.depthHandIdle = true;
-        this.mono.resetAnchor(true);
+        this.mono?.resetAnchor(true);
         this.syncDepthPaused();
       }, DEPTH_IDLE_GRACE_MS);
     }
@@ -2329,7 +2367,7 @@ export class HandLabEngine {
       this.pinchMoved = true;
     // Two-hand scale owns the gesture: freeze drag so spread maps to size,
     // not position. pinchMoved still updates so a scale never becomes a tap.
-    if (this.scaleCtrl.active) return;
+    if (this.scaleCtrl?.active) return;
     if (this.grabbed)
       this.grabbed.position.copy(this.cursor.position).add(this.grabOffset);
     if (this.grabbedHandle) {
@@ -2418,7 +2456,7 @@ export class HandLabEngine {
       this.shadowsDirty = true;
       this.setCount();
       if (this.grabbed === v) this.grabbed = null;
-      if (this.scaleCtrl.target === v) this.scaleCtrl.end(true);
+      if (this.scaleCtrl?.target === v) this.scaleCtrl.end(true);
       this.hovered = null;
       if (this.selected === v) this.setSelected(null);
       this.toastWithUndo("deleted");
@@ -3047,7 +3085,7 @@ export class HandLabEngine {
     hands: NormalizedLandmark[][],
     handednesses?: { categoryName?: string }[][],
   ): void {
-    this.skelRenderer.queue(hands, () => this.pinchState);
+    this.skelRenderer?.queue(hands, () => this.pinchState);
     if (!hands.length) {
       // hysteresis: tolerate a few dropped frames before declaring loss
       if (++this.lostFrames >= 4) this.handLost();
@@ -3085,7 +3123,7 @@ export class HandLabEngine {
       this.handActive = false;
       this.pinchState = false;
       this.pinchState2 = false;
-      this.scaleCtrl.end(true);
+      this.scaleCtrl?.end(true);
       // ruler measurement is lost with the hands — never leave a stuck label
       if (this.rulerLabel) this.rulerLabel.visible = false;
       this.pinchHeld = false;
@@ -3164,9 +3202,11 @@ export class HandLabEngine {
       const oSize = Math.max(D(other[0], other[9]), 1e-4);
       const oPd = dist(other[4], other[8]);
       otherRatio = oPd / oSize;
-      this.pinchState2 = nextPinchState(this.pinchState2, otherRatio, oSize);
+      this.pinchState2 = this.handRuntime
+        ? this.handRuntime.nextPinchState(this.pinchState2, otherRatio, oSize)
+        : false;
     } else {
-      if (this.pinchState2 && this.scaleCtrl.active) this.scaleCtrl.end();
+      if (this.pinchState2 && this.scaleCtrl?.active) this.scaleCtrl.end();
       this.pinchState2 = false;
     }
     // `this.pinchState` still holds the PREVIOUS frame's value here (the
@@ -3202,12 +3242,15 @@ export class HandLabEngine {
     // depth: palm-size baseline fused with Depth Anything V2.
     // The neural sample is ignored while stale/low-confidence, so the cursor
     // never depends on it — worst case is pure palm baseline.
-    this.palm.observe(size);
-    const palmS = this.palm.sample();
-    const dzRaw = fuseDepth(
-      palmS ? palmS.dzMeters : 0,
-      this.mono.sample(tipX, tipY),
-    );
+    this.palm?.observe(size);
+    const palmS = this.palm?.sample() ?? null;
+    const palmDz = palmS ? palmS.dzMeters : 0;
+    const dzRaw = this.handRuntime
+      ? this.handRuntime.fuseDepth(
+          palmDz,
+          this.mono?.sample(tipX, tipY) ?? null,
+        )
+      : palmDz;
     // Fast responsive depth smoothing while preventing sudden teleports.
     // The per-frame cap is a fraction of the usable range (1.1 of the old
     // ±9 clamp), so retuning the gains changes how far the cursor travels,
@@ -3260,18 +3303,18 @@ export class HandLabEngine {
         // Ruler owns the two-hand gesture while armed — measure, never scale;
         // the single-hand drag path stays frozen exactly as while scaling.
         this.updateRulerLabel(main, other);
-        if (this.scaleCtrl.active) this.scaleCtrl.end(true);
+        if (this.scaleCtrl?.active) this.scaleCtrl.end(true);
       } else {
-        this.scaleCtrl.update(main, other);
+        this.scaleCtrl?.update(main, other);
         // While scaling, the single-hand drag path stays frozen (see
         // onPinchMove early-return + tick guard) so spread maps to size only.
-        if (!this.scaleCtrl.active && this.pinchState) this.onPinchMove();
+        if (!this.scaleCtrl?.active && this.pinchState) this.onPinchMove();
       }
     } else {
       // ruler armed but hands not both pinched → hide the label (also no
       // per-frame work at all while this.rulerOn is false)
       if (this.rulerOn && this.rulerLabel) this.rulerLabel.visible = false;
-      if (this.scaleCtrl.active) this.scaleCtrl.end();
+      if (this.scaleCtrl?.active) this.scaleCtrl.end();
       if (this.pinchState) this.onPinchMove();
     }
 
@@ -3297,7 +3340,7 @@ export class HandLabEngine {
     const handOpen = open === 4 && thumbOpen;
     this.setText(
       "t-pinch",
-      this.scaleCtrl.active
+      this.scaleCtrl?.active
         ? `SCALE x${this.scaleCtrl.factor.toFixed(2)}`
         : this.pinchState
           ? `PINCH ${ratio.toFixed(2)}`
@@ -3516,12 +3559,12 @@ export class HandLabEngine {
         ((this.selected.userData.hr as number | undefined) || 1) * 1.12,
       );
     }
-    if (this.grabbed && !this.scaleCtrl.active) {
+    if (this.grabbed && !this.scaleCtrl?.active) {
       this.grabbed.position.copy(this.cursor.position).add(this.grabOffset);
       this.shadowsDirty = true;
     }
     if (this.grabbedHandle) this.shadowsDirty = true;
-    if (this.scaleCtrl.active) this.shadowsDirty = true;
+    if (this.scaleCtrl?.active) this.shadowsDirty = true;
 
     if (this.handActive) {
       const s = this.screenOf(this.cursor.position);

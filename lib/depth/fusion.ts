@@ -1,4 +1,7 @@
+import { DEPTH_RANGE } from "../sceneLimits";
 import type { DepthSample } from "./types";
+
+export { DEPTH_RANGE };
 
 /**
  * Pure depth-fusion helpers (DOM-free, unit-tested).
@@ -10,18 +13,6 @@ import type { DepthSample } from "./types";
  * the monocular provider converts its z-score deltas with MONO_GAIN so both
  * samples share the same scale and can be blended directly.
  */
-
-/**
- * Usable cursor-depth range, in world units.
- *
- * The cursor is clamped to the scene box (z: -4..4) and the second-hand
- * height slider spans exactly this range, so it is also the depth the
- * palm/monocular providers can actually deliver. Everything below is scaled
- * against this number: a gain that over-drives it just pins the cursor
- * against the wall (the old ±9 clamp against a ±4 box did exactly that —
- * depth read as a near/far switch instead of a slider).
- */
-export const DEPTH_RANGE = 4;
 
 /**
  * Palm-size delta to cursor-depth gain.

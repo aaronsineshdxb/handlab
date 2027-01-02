@@ -33,6 +33,7 @@ import { PalmDepthProvider } from "./depth/palm";
 import { DEPTH_RANGE } from "./depth/fusion";
 import { HandCameraPipeline, type CamStage } from "./handPipeline";
 import { HandSkeletonRenderer } from "./handSkeleton";
+import { createWorkerTracker } from "./handTracker";
 import {
   importSceneJsonText,
   isValidSceneData,
@@ -301,7 +302,10 @@ export class HandLabFallbackEngine {
     });
     this.pipeline = new HandCameraPipeline({
       video: opts.video,
-      trackerFactory: opts.trackerFactory ?? null,
+      trackerFactory:
+        opts.trackerFactory !== undefined
+          ? opts.trackerFactory
+          : createWorkerTracker,
       frameRate: { ideal: 30, max: 30 },
       inlineDelegate: "cpu-only",
       modelLiveLabel: () => "hand model: live (2D)",
