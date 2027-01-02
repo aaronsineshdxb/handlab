@@ -23,6 +23,15 @@ const harness = vi.hoisted(() => ({
   rulerOn: false,
   enableWebcam: vi.fn(),
   cancelWebcamLoad: vi.fn(),
+  stopWebcam: vi.fn(),
+  onCamLive: null as (() => void) | null,
+  onError: null as
+    | ((err: {
+        source: "camera" | "depth";
+        error: unknown;
+        context?: "start" | "restart" | "disconnected";
+      }) => void)
+    | null,
   setLineMode: vi.fn(),
   toggleRuler: vi.fn(),
   setRulerSpanCm: vi.fn(),
@@ -45,10 +54,18 @@ vi.mock("../lib/fallback2d", () => {
     constructor(opts: {
       emit?: (ui: UiState) => void;
       onScene?: () => void;
+      onCamLive?: () => void;
+      onError?: (err: {
+        source: "camera" | "depth";
+        error: unknown;
+        context?: "start" | "restart" | "disconnected";
+      }) => void;
       hud?: HudNodes;
     }) {
       harness.emit = opts.emit ?? null;
       harness.onScene = opts.onScene ?? null;
+      harness.onCamLive = opts.onCamLive ?? null;
+      harness.onError = opts.onError ?? null;
       harness.hud = opts.hud ?? null;
       harness.ui = { ...initialUiState };
     }
@@ -75,6 +92,14 @@ vi.mock("../lib/fallback2d", () => {
     });
     cancelWebcamLoad = vi.fn(() => {
       harness.cancelWebcamLoad();
+    });
+    stopWebcam = vi.fn(() => {
+      harness.stopWebcam();
+      if (harness.hud) harness.hud["t-model"].textContent = "Camera off";
+      if (harness.ui && harness.emit) {
+        harness.ui = { ...harness.ui, cam: "idle", camStage: "idle" };
+        harness.emit(harness.ui);
+      }
     });
     setLineMode = vi.fn((on: boolean) => {
       harness.setLineMode(on);
@@ -135,11 +160,14 @@ describe("ShowcaseLab mouse-first cues and contextualized hand telemetry", () =>
     localStorage.clear();
     harness.emit = null;
     harness.onScene = null;
+    harness.onCamLive = null;
+    harness.onError = null;
     harness.hud = null;
     harness.ui = null;
     harness.rulerOn = false;
     harness.enableWebcam.mockClear();
     harness.cancelWebcamLoad.mockClear();
+    harness.stopWebcam.mockClear();
     harness.setLineMode.mockClear();
     harness.toggleRuler.mockClear();
     harness.setRulerSpanCm.mockClear();
@@ -410,5 +438,69 @@ describe("ShowcaseLab mouse-first cues and contextualized hand telemetry", () =>
     ]) {
       expect(text).toContain(token);
     }
+  });
+
+  it("turns off the webcam in one click from the header, collapses #video-dock, clears camera errors, and exposes Restart inside #video-dock when live", async () => {
+    const container = await mountLab();
+    const headerCamBtn = container.querySelector(
+      "header.sc-header button.sc-btn",
+    ) as HTMLButtonElement;
+    expect(headerCamBtn.textContent?.trim()).toBe("Enable hand tracking");
+    expect(container.querySelector(".video-dock__restart")).toBeNull();
+
+    // Go live -> header switches to crimson Turn off camera, dock opens with Restart.
+    act(() => {
+      harness.ui = { ...harness.ui!, cam: "live", camStage: "live" };
+      harness.emit?.(harness.ui);
+      harness.onCamLive?.();
+    });
+
+    expect(headerCamBtn.textContent?.trim()).toBe("Turn off camera");
+    expect(headerCamBtn.className).toContain("hl-btn--danger");
+    const dock = container.querySelector("#video-dock")!;
+    expect(dock.classList.contains("is-collapsed")).toBe(false);
+
+    const restartBtn = dock.querySelector(
+      ".video-dock__restart",
+    ) as HTMLButtonElement | null;
+    expect(restartBtn).not.toBeNull();
+    expect(restartBtn?.textContent?.trim()).toBe("Restart");
+
+    // Clicking Restart calls enableWebcam().
+    await act(async () => {
+      restartBtn!.click();
+    });
+    expect(harness.enableWebcam).toHaveBeenCalledTimes(1);
+
+    // Simulate returning to live with a camera error banner (e.g. failed restart).
+    act(() => {
+      harness.ui = { ...harness.ui!, cam: "live", camStage: "live" };
+      harness.emit?.(harness.ui);
+      harness.onError?.({
+        source: "camera",
+        error: new Error("Permission denied"),
+        context: "restart",
+      });
+    });
+    expect(
+      container.querySelector('#sc-async-banner[role="alert"]'),
+    ).not.toBeNull();
+
+    // Clicking Turn off camera calls stopWebcam(), collapses dock, clears error banner,
+    // returns status to Mouse mode, and preserves placed count.
+    act(() => {
+      headerCamBtn.click();
+    });
+
+    expect(harness.stopWebcam).toHaveBeenCalledTimes(1);
+    expect(headerCamBtn.textContent?.trim()).toBe("Enable hand tracking");
+    expect(dock.classList.contains("is-collapsed")).toBe(true);
+    expect(
+      container.querySelector('#sc-async-banner[role="alert"]'),
+    ).toBeNull();
+    expect(container.querySelector(".sc-status")?.textContent).toContain(
+      "Mouse mode",
+    );
+    expect(container.querySelector("#t-count")?.textContent).toBe("1");
   });
 });

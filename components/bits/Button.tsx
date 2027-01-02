@@ -5,10 +5,10 @@ import type {
   Ref,
 } from "react";
 
-export type ButtonVariant = "primary" | "secondary" | "compact";
+export type ButtonVariant = "primary" | "secondary" | "compact" | "danger";
 
 interface ButtonBaseProps {
-  /** Visual hierarchy: primary (solid ink), secondary (paper-2 pill), or compact (dense drawer pill). */
+  /** Visual hierarchy: primary (solid ink), secondary (paper-2 pill), compact (dense drawer pill), or danger (crimson-outlined stop/destructive pill). */
   variant?: ButtonVariant;
   /** Visual active/selected state (e.g. active lesson item). */
   active?: boolean;
@@ -19,6 +19,8 @@ interface ButtonBaseProps {
 export type ButtonAsButtonProps = ButtonBaseProps &
   Omit<ButtonHTMLAttributes<HTMLButtonElement>, "className" | "children"> & {
     href?: undefined;
+    /** Focus-preserving busy state: sets aria-busy and aria-disabled, omits native disabled, and suppresses activation. */
+    loading?: boolean;
     ref?: Ref<HTMLButtonElement>;
   };
 
@@ -72,12 +74,27 @@ export default function Button(props: ButtonProps) {
     active: _active,
     className: _className,
     children: _children,
+    loading,
+    disabled,
+    onClick,
+    "aria-disabled": ariaDisabled,
+    "aria-busy": ariaBusy,
     ref,
     type = "button",
     ...buttonProps
   } = props;
+  const suppress = loading || ariaDisabled === true || ariaDisabled === "true";
   return (
-    <button ref={ref} type={type} className={classes} {...buttonProps}>
+    <button
+      ref={ref}
+      type={type}
+      className={classes}
+      disabled={loading ? undefined : disabled}
+      aria-disabled={loading ? true : ariaDisabled}
+      aria-busy={loading ? true : ariaBusy}
+      onClick={suppress ? (e) => e.preventDefault() : onClick}
+      {...buttonProps}
+    >
       {children}
     </button>
   );

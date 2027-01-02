@@ -138,7 +138,7 @@ describe("Accessible control primitives", () => {
     );
   });
 
-  it("SolidMath exposes stable 2D net disclosure and formatted slider aria-valuetext", () => {
+  it("SolidMath exposes Studio math tabs and formatted slider aria-valuetext", () => {
     vi.stubGlobal("matchMedia", () => ({
       matches: false,
       addEventListener: () => {},
@@ -167,6 +167,14 @@ describe("Accessible control primitives", () => {
       />,
     );
 
+    const meshBtn = [...dom.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent === "Mesh",
+    )!;
+    expect(meshBtn).toBeDefined();
+    expect(meshBtn.getAttribute("aria-pressed")).toBe("false");
+    act(() => meshBtn.click());
+    expect(meshBtn.getAttribute("aria-pressed")).toBe("true");
+
     const tessSlider = dom.querySelector<HTMLInputElement>(
       'input[aria-label="Tessellation level"]',
     )!;
@@ -176,16 +184,11 @@ describe("Accessible control primitives", () => {
       (b) => b.textContent === "2D net",
     )!;
     expect(netBtn).toBeDefined();
-    expect(netBtn.getAttribute("aria-expanded")).toBe("false");
-    expect(netBtn.getAttribute("aria-pressed")).toBeNull();
-    expect(netBtn.getAttribute("aria-controls")).toBeNull();
+    expect(netBtn.getAttribute("aria-pressed")).toBe("false");
 
     act(() => netBtn.click());
     expect(netBtn.textContent).toBe("2D net");
-    expect(netBtn.getAttribute("aria-expanded")).toBe("true");
-    const controlsId = netBtn.getAttribute("aria-controls");
-    expect(controlsId).toBeTruthy();
-    expect(dom.querySelector(`[id="${controlsId}"]`)).not.toBeNull();
+    expect(netBtn.getAttribute("aria-pressed")).toBe("true");
 
     const spacingSlider = dom.querySelector<HTMLInputElement>(
       'input[aria-label="Face spacing"]',

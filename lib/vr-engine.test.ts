@@ -3,7 +3,12 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as THREE from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { VRHandLabEngine, type VrSceneData, type VrUiState } from "./vr-engine";
+import {
+  VR_SHAPES,
+  VRHandLabEngine,
+  type VrSceneData,
+  type VrUiState,
+} from "./vr-engine";
 import {
   DEFAULT_COALESCE_WINDOW_MS,
   DEFAULT_HISTORY_LIMIT,
@@ -826,6 +831,61 @@ describe("VRHandLabEngine lazy XRHandModelFactory loading", () => {
     ctx.emit.mockClear();
     ctx.internals.pushHistory();
     expect(ctx.emit).toHaveBeenCalledTimes(1);
+  });
+  it("supports all 15 desktop solids with exact geometry and zero fallback substitution", () => {
+    const ctx = makeEngine();
+    cleanups.push(ctx.cleanup);
+
+    expect(VR_SHAPES).toHaveLength(15);
+    const desktopOnly = [
+      "prism",
+      "pyramid",
+      "dome",
+      "hexPrism",
+      "triPrism",
+    ] as const;
+    for (const s of desktopOnly) {
+      expect(VR_SHAPES).toContain(s);
+    }
+
+    const data: VrSceneData = {
+      version: 1,
+      objects: desktopOnly.map((s, i) => ({
+        s,
+        c: "#2563eb",
+        p: [i * 0.5 - 1, 0.3, -1.5],
+        r: [0, 0, 0],
+      })),
+      chains: [],
+    };
+
+    expect(ctx.engine.importScene(data)).toBe(true);
+    expect(ctx.toast.textContent).not.toContain("nearest headset solid");
+
+    const exported = ctx.engine.exportScene();
+    expect(exported.objects.map((o) => o.s)).toEqual([...desktopOnly]);
+    for (const s of desktopOnly) {
+      expect(ctx.internals.geoCache[s]).toBeInstanceOf(THREE.BufferGeometry);
+    }
+  });
+
+  it("supports silent importScene for automatic working-draft hydration", () => {
+    const ctx = makeEngine();
+    cleanups.push(ctx.cleanup);
+
+    const data: VrSceneData = {
+      version: 1,
+      objects: [
+        { s: "prism", c: "#2563eb", p: [-0.5, 0.2, -1.5], r: [0, 0, 0] },
+        { s: "pyramid", c: "#2563eb", p: [0.5, 0.2, -1.5], r: [0, 0, 0] },
+      ],
+      chains: [],
+    };
+
+    expect(ctx.engine.importScene(data, { silent: true })).toBe(true);
+    expect(ctx.internals.spawnables).toHaveLength(2);
+    expect(ctx.toast.textContent).toBe("");
+    expect(ctx.emit.mock.calls.at(-1)?.[0].canUndo).toBe(false);
   });
 });
 

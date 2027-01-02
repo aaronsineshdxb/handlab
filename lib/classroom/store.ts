@@ -28,6 +28,7 @@ import {
   type ClassSession,
   type ClassState,
   type ClassStudent,
+  type StudentClassState,
 } from "./types";
 
 /**
@@ -265,7 +266,7 @@ async function loadLesson(code: string): Promise<Lesson | null> {
   }
 }
 
-function getLessonMeta(session: ClassSession): ClassLessonMeta | null {
+export function getLessonMeta(session: ClassSession): ClassLessonMeta | null {
   if (session.lessonMeta !== undefined) return session.lessonMeta;
   if (session.lesson) {
     return { id: session.lesson.id, title: session.lesson.title };
@@ -715,6 +716,53 @@ export async function teacherState(
       createdAt: session.createdAt,
       lesson: getLessonMeta(session),
       students,
+    },
+  };
+}
+
+export type StudentStateResult =
+  | { ok: true; modified: false; etag: string }
+  | { ok: true; modified: true; etag: string; state: StudentClassState }
+  | { ok: false; status: number; error: string };
+
+/** Read-only student sync snapshot. Computes ETag strictly from `code`,
+ *  `closed`, and `lessonMeta` so unchanged 304 polls never read
+ *  `<code>.lesson.json` from disk. Never returns roster or teacher data. */
+export async function studentState(
+  code: unknown,
+  ifNoneMatch?: string | null,
+): Promise<StudentStateResult> {
+  if (!isValidCode(code)) {
+    return { ok: false, status: 400, error: "invalid class code" };
+  }
+  const session = await loadSession(code);
+  if (!session) {
+    return {
+      ok: false,
+      status: 404,
+      error: "no class with that code is live",
+    };
+  }
+  const lessonMeta = getLessonMeta(session);
+  const etag = computeStateEtag(
+    JSON.stringify({
+      code: session.code,
+      closed: session.closed,
+      lessonMeta,
+    }),
+  );
+  if (etagMatches(ifNoneMatch ?? null, etag)) {
+    return { ok: true, modified: false, etag };
+  }
+  const lesson = session.closed ? null : await resolveSessionLesson(session);
+  return {
+    ok: true,
+    modified: true,
+    etag,
+    state: {
+      closed: session.closed,
+      lessonMeta,
+      lesson,
     },
   };
 }

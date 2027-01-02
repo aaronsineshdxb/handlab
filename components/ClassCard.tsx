@@ -6,7 +6,6 @@ import {
   clearJoinState,
   getStudentId,
   joinClass,
-  loadJoinState,
   saveJoinState,
   type JoinState,
 } from "../lib/classroom/client";
@@ -23,7 +22,12 @@ export interface ClassCardProps {
   initialCode?: string;
   /** Focus the name input on mount when arriving via a deep link. */
   autoFocusName?: boolean;
-  /** Joined (or re-joined) with the assigned lesson, if one is set. */
+  /** Optional error/status message driven by the parent sync runtime
+   *  (e.g. when polling detects that the teacher closed the class). */
+  externalError?: string | null;
+  /** Called when the student interacts with the form to dismiss externalError. */
+  onClearExternalError?: () => void;
+  /** Joined with the assigned lesson, if one is set. */
   onJoined: (state: JoinState, lesson: Lesson | null) => void;
   /** Left the class. */
   onLeft: () => void;
@@ -31,28 +35,36 @@ export interface ClassCardProps {
 
 /**
  * Student join card in the Lessons drawer: enter the teacher's code, get the
- * assigned lesson injected into the lab, and keep the join state across
- * reloads (re-joining on mount refreshes presence + any reassignment).
+ * assigned lesson injected into the lab, or leave an active class. Live
+ * polling and class-closure sync are owned by LessonsDrawerFeature so they
+ * continue while the drawer is closed.
  */
 export default function ClassCard({
   classState,
   initialCode,
   autoFocusName = false,
+  externalError = null,
+  onClearExternalError,
   onJoined,
   onLeft,
 }: ClassCardProps) {
   const errorId = useId();
+  const formId = useId();
   const normalizedInitialCode = (initialCode ?? "")
     .trim()
     .toUpperCase()
     .slice(0, CODE_LENGTH);
+  const [expanded, setExpanded] = useState(() =>
+    Boolean(normalizedInitialCode),
+  );
   const [name, setName] = useState(classState?.name ?? "");
   const [code, setCode] = useState(classState?.code ?? normalizedInitialCode);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // Set by Leave: a re-join that is still in flight must not undo it.
-  const leftRef = useRef(false);
   const cardRef = useRef<HTMLElement>(null);
+  const focusInsideRef = useRef(false);
+  const prevJoinedRef = useRef(Boolean(classState));
+  const toggleBtnRef = useRef<HTMLButtonElement>(null);
   const leaveBtnRef = useRef<HTMLButtonElement>(null);
   const codeInputRef = useRef<HTMLInputElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
@@ -60,10 +72,29 @@ export default function ClassCard({
   const { announce } = useStatusAnnouncer();
 
   useEffect(() => {
+    if (normalizedInitialCode) {
+      setExpanded(true);
+    }
+  }, [normalizedInitialCode]);
+
+  useEffect(() => {
     if (autoFocusName && !classState) {
+      setExpanded(true);
       nameInputRef.current?.focus();
     }
   }, [autoFocusName, classState]);
+
+  // If the class ends in the background while focus is inside the joined card
+  // (e.g. on Leave), move focus to the Class code input so it doesn't fall to
+  // document.body. If focus is elsewhere on the page, leave it undisturbed.
+  useEffect(() => {
+    const wasJoined = prevJoinedRef.current;
+    const isJoined = Boolean(classState);
+    prevJoinedRef.current = isJoined;
+    if (wasJoined && !isJoined && focusInsideRef.current) {
+      codeInputRef.current?.focus();
+    }
+  }, [classState]);
 
   const doJoin = async (
     joinCode: string,
@@ -82,54 +113,10 @@ export default function ClassCard({
     return res.lesson;
   };
 
-  // Silent re-join on mount: refreshes presence and re-fetches the assigned
-  // lesson (which may have been re-assigned, and isn't persisted locally).
-  // The card lives in the Lessons drawer, so "mount" means every drawer open;
-  // the lab only restarts the lesson when the assignment actually changed.
-  useEffect(() => {
-    const existing = loadJoinState();
-    if (!existing) return;
-    let cancelled = false;
-    void joinClass(existing.code, existing.name)
-      .then((res) => {
-        if (cancelled || leftRef.current) return;
-        const state: JoinState = {
-          ...existing,
-          studentId: res.studentId || existing.studentId,
-          lessonId: res.lesson?.id ?? "",
-        };
-        saveJoinState(state);
-        onJoined(state, res.lesson);
-      })
-      .catch((err: unknown) => {
-        if (cancelled || leftRef.current) return;
-        // 404 (no such live class) and 410 (closed) are definitive: drop the
-        // saved join so the form comes back. The form is the only place this
-        // message shows, and it is hidden while a join is saved — so an
-        // ended class used to leave a dead "class" card and no explanation.
-        const status = (err as { status?: unknown } | null)?.status;
-        if (status === 404 || status === 410) {
-          if (cardRef.current?.contains(document.activeElement)) {
-            requestFocus(codeInputRef);
-          }
-          clearJoinState();
-          onLeft();
-          setError("class ended — ask your teacher for a new code");
-        } else {
-          setError("couldn't reach the class — check your connection");
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-    // Run once on mount; onJoined identity is stable via useCallback.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
   const handleJoin = async (): Promise<void> => {
     setBusy(true);
     setError(null);
-    leftRef.current = false;
+    onClearExternalError?.();
     try {
       const normalizedCode = code.trim().toUpperCase();
       const lesson = await doJoin(normalizedCode, name.trim());
@@ -149,6 +136,7 @@ export default function ClassCard({
   const handleSubmit = (e: FormEvent<HTMLFormElement>): void => {
     e.preventDefault();
     if (busy) return;
+    onClearExternalError?.();
     const trimmedCode = code.trim().toUpperCase();
     const trimmedName = name.trim();
     if (trimmedCode.length < CODE_LENGTH && trimmedName.length === 0) {
@@ -172,11 +160,24 @@ export default function ClassCard({
   };
 
   const leave = (): void => {
-    leftRef.current = true;
+    setExpanded(true);
     requestFocus(codeInputRef);
     clearJoinState();
     onLeft();
     announce("Left class.", "polite");
+  };
+
+  const displayError = error ?? externalError;
+
+  const focusHandlers = {
+    onFocusCapture: () => {
+      focusInsideRef.current = true;
+    },
+    onBlurCapture: (e: React.FocusEvent<HTMLElement>) => {
+      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+        focusInsideRef.current = false;
+      }
+    },
   };
 
   if (classState) {
@@ -185,6 +186,7 @@ export default function ClassCard({
         ref={cardRef}
         className="class-card class-card--joined"
         aria-label="Class"
+        {...focusHandlers}
       >
         <span className="class-card__label">class</span>
         <b className="class-card__code">{classState.code}</b>
@@ -192,25 +194,82 @@ export default function ClassCard({
         <Button ref={leaveBtnRef} variant="secondary" onClick={leave}>
           Leave
         </Button>
-        {error && (
+        {displayError && (
           <p className="class-card__error" role="alert">
-            {error}
+            {displayError}
           </p>
         )}
       </section>
     );
   }
 
+  const isExpanded = expanded || Boolean(displayError);
+
+  if (!isExpanded) {
+    return (
+      <section
+        ref={cardRef}
+        className="class-card class-card--collapsed"
+        aria-label="Join a class"
+      >
+        <button
+          ref={toggleBtnRef}
+          type="button"
+          className="class-card__disclosure"
+          aria-expanded={false}
+          aria-controls={formId}
+          onClick={() => {
+            requestFocus(codeInputRef);
+            setExpanded(true);
+          }}
+        >
+          <span className="class-card__disclosure-label">Join a class</span>
+          <span className="class-card__disclosure-hint" aria-hidden="true">
+            Code +
+          </span>
+        </button>
+      </section>
+    );
+  }
+
   return (
-    <section ref={cardRef} className="class-card" aria-label="Join a class">
-      <span className="class-card__label">Join your teacher&apos;s class</span>
-      <form className="class-card__form" onSubmit={handleSubmit} noValidate>
+    <section
+      ref={cardRef}
+      className="class-card"
+      aria-label="Join a class"
+      {...focusHandlers}
+    >
+      <div className="class-card__head">
+        <span className="class-card__label">
+          Join your teacher&apos;s class
+        </span>
+        <button
+          type="button"
+          className="class-card__collapse"
+          aria-expanded={true}
+          aria-controls={formId}
+          onClick={() => {
+            setError(null);
+            onClearExternalError?.();
+            requestFocus(toggleBtnRef);
+            setExpanded(false);
+          }}
+        >
+          Hide
+        </button>
+      </div>
+      <form
+        id={formId}
+        className="class-card__form"
+        onSubmit={handleSubmit}
+        noValidate
+      >
         <div className="class-card__fields">
           <FormField
             label="Class code"
             hint={`${CODE_LENGTH}-character code from your teacher`}
-            invalid={Boolean(error)}
-            describedBy={error ? errorId : undefined}
+            invalid={Boolean(displayError)}
+            describedBy={displayError ? errorId : undefined}
             className="class-card__field class-card__field--code"
           >
             {(controlProps) => (
@@ -222,6 +281,7 @@ export default function ClassCard({
                 onChange={(e) => {
                   setCode(e.target.value.toUpperCase().slice(0, CODE_LENGTH));
                   if (error) setError(null);
+                  if (externalError) onClearExternalError?.();
                 }}
                 placeholder="ABCDE"
                 aria-label="Class code"
@@ -234,8 +294,8 @@ export default function ClassCard({
           </FormField>
           <FormField
             label="Your name"
-            invalid={Boolean(error)}
-            describedBy={error ? errorId : undefined}
+            invalid={Boolean(displayError)}
+            describedBy={displayError ? errorId : undefined}
             className="class-card__field class-card__field--name"
           >
             {(controlProps) => (
@@ -247,6 +307,7 @@ export default function ClassCard({
                 onChange={(e) => {
                   setName(e.target.value.slice(0, 40));
                   if (error) setError(null);
+                  if (externalError) onClearExternalError?.();
                 }}
                 placeholder="Your name"
                 aria-label="Your name"
@@ -260,13 +321,13 @@ export default function ClassCard({
           type="submit"
           variant="primary"
           className="class-card__submit"
-          disabled={busy}
+          loading={busy}
         >
           Join
         </Button>
-        {error && (
+        {displayError && (
           <p id={errorId} className="class-card__error" role="alert">
-            {error}
+            {displayError}
           </p>
         )}
       </form>

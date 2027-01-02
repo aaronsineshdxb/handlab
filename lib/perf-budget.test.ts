@@ -113,6 +113,21 @@ if (hasBuild) {
           marker: "class ended — ask your teacher for a new code",
         },
         { name: "sanitizeLesson", marker: "sanitizeLesson" },
+        {
+          name: "HandCameraPipeline",
+          marker: "requesting camera & loading hand model…",
+        },
+        { name: "HandSkeletonRenderer", marker: "rgba(61,220,132,.95)" },
+        { name: "PalmDepthProvider", marker: "Palm size (baseline)" },
+        {
+          name: "DepthAnythingV2Provider",
+          marker: "Depth Anything V2 (monocular)",
+        },
+        {
+          name: "DepthAnythingV2Config",
+          marker: "onnx-community/depth-anything-v2-small",
+        },
+        { name: "WorkerHandTracker", marker: "worker script failed to load" },
       ];
 
       const violations: string[] = [];
@@ -128,6 +143,94 @@ if (hasBuild) {
       expect(
         violations,
         `Lazy-only modules found in ShowcaseLab initial chunks: ${violations.join(", ")}`,
+      ).toHaveLength(0);
+    });
+
+    it("keeps LiveClassDesk and classroom errorMessages out of /teacher/page eager chunks", () => {
+      const jsFiles = pages["/teacher/page"].filter((f) => f.endsWith(".js"));
+      expect(jsFiles.length).toBeGreaterThan(0);
+
+      const forbiddenMarkers: Array<{ name: string; marker: string }> = [
+        {
+          name: "mapClassroomError (404)",
+          marker: "This class session is no longer active on the server.",
+        },
+        {
+          name: "mapClassroomError (401)",
+          marker: "This teacher desk is no longer authorized for that class.",
+        },
+        {
+          name: "mapClassroomError (network)",
+          marker: "Couldn't reach the classroom server.",
+        },
+        {
+          name: "LiveClassDesk roster table",
+          marker: "Student progress roster",
+        },
+        {
+          name: "LiveClassDesk empty roster copy",
+          marker: "No students yet — share the code.",
+        },
+        {
+          name: "LiveClassDesk close confirmation",
+          marker: "Close this live class?",
+        },
+      ];
+
+      const violations: string[] = [];
+      for (const file of jsFiles) {
+        const src = readFileSync(join(process.cwd(), ".next", file), "utf8");
+        for (const { name, marker } of forbiddenMarkers) {
+          if (src.includes(marker)) {
+            violations.push(`${name} (${file})`);
+          }
+        }
+      }
+
+      expect(
+        violations,
+        `Live-only modules found in /teacher/page eager chunks: ${violations.join(", ")}`,
+      ).toHaveLength(0);
+    });
+
+    it("keeps SceneController out of HandLabVR initial chunks", () => {
+      const loadablePath = join(
+        process.cwd(),
+        ".next/react-loadable-manifest.json",
+      );
+      expect(
+        existsSync(loadablePath),
+        "react-loadable-manifest.json missing from .next build",
+      ).toBe(true);
+
+      const loadable = JSON.parse(readFileSync(loadablePath, "utf8")) as Record<
+        string,
+        { files?: string[] }
+      >;
+      const vrEntry = Object.entries(loadable).find(
+        ([key]) => key.includes("VrEntry") && key.includes("HandLabVR"),
+      );
+      expect(
+        vrEntry,
+        "HandLabVR dynamic chunk group missing from react-loadable-manifest.json",
+      ).toBeDefined();
+
+      const jsFiles = (vrEntry![1].files ?? []).filter((f) =>
+        f.endsWith(".js"),
+      );
+      expect(jsFiles.length).toBeGreaterThan(0);
+
+      const violations: string[] = [];
+      for (const file of jsFiles) {
+        const src = readFileSync(join(process.cwd(), ".next", file), "utf8");
+        if (src.includes("scene-ctrl__section")) {
+          violations.push(`SceneController (${file})`);
+        }
+      }
+
+      expect(
+        violations,
+        `Lazy-only modules found in HandLabVR initial chunks: ${violations.join(", ")}`,
       ).toHaveLength(0);
     });
   });
