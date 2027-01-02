@@ -456,10 +456,21 @@ export class HandLabFallbackEngine {
     if (!o) return;
     const cl = (v: number): number =>
       Number.isFinite(v) ? Math.min(SCALE_MAX, Math.max(SCALE_MIN, v)) : 1;
-    o.sx = cl(x);
-    o.sy = cl(y);
-    o.sz = cl(z);
+    const sx = cl(x);
+    const sy = cl(y);
+    const sz = cl(z);
+    if (o.sx === sx && o.sy === sy && o.sz === sz) return;
+    // Emit only after resizing, as in HandLabEngine.setSelectedScale.
+    const historyChanged =
+      this.pushHistory?.(undefined, { action: "resize", target: o }, true) ??
+      false;
+    o.sx = sx;
+    o.sy = sy;
+    o.sz = sz;
     this.requestRender?.(true);
+    if (historyChanged) this.emit();
+    this.opts?.onScene?.();
+    this.emitMath?.();
   }
   setLineMode(on: boolean): void {
     this.lineMode = on;
@@ -1416,17 +1427,13 @@ export class HandLabFallbackEngine {
       this.pinchHeld = false;
     } else if (this.sw3d) {
       // In Rust/WASM 3D mode, left-dragging empty space orbits the camera
-      // (matching Three.js OrbitControls), while a quick click deselects
-      // (when a solid is selected) or places a shape (when nothing is selected).
+      // (matching Three.js OrbitControls), while a quick click places a shape.
       this.pendingOrbit = true;
       this.orbitStartX = e.clientX;
       this.orbitStartY = e.clientY;
       this.orbitLastX = e.clientX;
       this.orbitLastY = e.clientY;
       this.requestRender(false);
-    } else if (this.selected) {
-      this.setSelected(null);
-      this.toast("selection cleared");
     } else {
       this.placeShapeAt(p);
     }
@@ -1448,12 +1455,7 @@ export class HandLabFallbackEngine {
       this.pinchHeld ||
       this.dragging !== null;
     if (this.pendingOrbit && !this.orbiting) {
-      if (this.selected) {
-        this.setSelected(null);
-        this.toast("selection cleared");
-      } else {
-        this.placeShapeAt(this.downPos);
-      }
+      this.placeShapeAt(this.downPos);
     }
     this.pendingOrbit = false;
     this.orbiting = false;

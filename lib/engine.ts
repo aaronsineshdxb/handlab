@@ -1249,6 +1249,12 @@ export class HandLabEngine {
     const sx = cl(x);
     const sy = cl(y);
     const sz = cl(z);
+    if (m.scale.x === sx && m.scale.y === sy && m.scale.z === sz) return;
+    // Emit only after resizing: the UI copies the emitted scale back into the
+    // sliders, so emitting the old one would snap them back mid-drag.
+    const historyChanged =
+      this.pushHistory?.(undefined, { action: "resize", target: m }, true) ??
+      false;
     m.scale.set(sx, sy, sz);
     const s = this.shapeOf(m);
     const hr = this.hrFor(s) * Math.max(sx, sy, sz);
@@ -1258,6 +1264,9 @@ export class HandLabEngine {
       this.selectRing.scale.setScalar(hr * 1.12);
     }
     this.requestRender?.(true);
+    if (historyChanged) this.emit();
+    this.opts?.onScene?.();
+    this.emitMath?.();
   }
 
   /** Place the current shape at the scene centre — the hero solid that
@@ -2390,7 +2399,7 @@ export class HandLabEngine {
           /* tapped a vertex — nothing to place */
         } else if (this.shiftAtDown) {
           // Shift+tap forces shape creation even in line mode.
-          this.placeOrSelectAtCursor(true);
+          this.placeOrSelectAtCursor();
         } else if (this.lineMode) {
           if (this.grabbed) {
             // Press started on a solid — select it instead of dropping a
@@ -2401,7 +2410,7 @@ export class HandLabEngine {
             this.placeLinePoint(this.cursor.position);
           }
         } else {
-          this.placeOrSelectAtCursor(false);
+          this.placeOrSelectAtCursor();
         }
       }
       this.grabbed = null;
@@ -2412,14 +2421,9 @@ export class HandLabEngine {
     this.emitMath();
   }
 
-  private placeOrSelectAtCursor(forcePlace = false): void {
+  private placeOrSelectAtCursor(): void {
     const hit = this.nearestTo(this.cursor.position, 0.8);
     if (!hit) {
-      if (!forcePlace && this.selected) {
-        this.setSelected(null);
-        this.toast("selection cleared");
-        return;
-      }
       const historyChanged = this.pushHistory(undefined, undefined, true);
       const prevSel = this.selectedState?.() ?? null;
       this.setSelected(this.placeAt(this.cursor.position), true);

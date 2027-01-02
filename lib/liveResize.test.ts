@@ -34,7 +34,7 @@ describe("live-resize and selection sync parity", () => {
     expect(mesh.scale.z).toBe(1);
   });
 
-  it("HandLabEngine.setSelected emits selected shape/scale and placeOrSelectAtCursor deselects on empty click", () => {
+  it("HandLabEngine.setSelected emits selected shape/scale and placeOrSelectAtCursor keeps placing on empty clicks", () => {
     const m = new THREE.Mesh();
     m.scale.set(1.5, 1.2, 1.5);
     m.position.set(0, 0.2, 0);
@@ -82,18 +82,12 @@ describe("live-resize and selection sync parity", () => {
     });
     expect(onScene).toHaveBeenCalledTimes(1);
 
-    // First empty-space click clears selection instead of spawning a new solid
-    HandLabEngine.prototype["placeOrSelectAtCursor"].call(fake, false);
-    expect(fake.selected).toBeNull();
-    expect(placed).toHaveLength(0);
-    expect(fake.pushHistory).not.toHaveBeenCalled();
-    expect((emitted.at(-1) as { selected: unknown }).selected).toBeNull();
-
-    // Second empty-space click (when nothing is selected) spawns a new solid
-    HandLabEngine.prototype["placeOrSelectAtCursor"].call(fake, false);
-    expect(placed).toHaveLength(1);
-    expect(fake.pushHistory).toHaveBeenCalledTimes(1);
-    expect(fake.selected).toBe(placed[0]);
+    // Every empty-space click places a solid, even while one is selected.
+    HandLabEngine.prototype["placeOrSelectAtCursor"].call(fake);
+    HandLabEngine.prototype["placeOrSelectAtCursor"].call(fake);
+    expect(placed).toHaveLength(2);
+    expect(fake.pushHistory).toHaveBeenCalledTimes(2);
+    expect(fake.selected).toBe(placed[1]);
   });
 
   it("HandLabFallbackEngine supports setSpawnScale, setSelectedScale, per-axis export, and selection emit", () => {
@@ -169,5 +163,43 @@ describe("live-resize and selection sync parity", () => {
       sy: SCALE_MAX,
       sz: 1,
     });
+  });
+
+  it("records one undo step per resize and emits only the new size", () => {
+    const mesh = new THREE.Mesh();
+    const obj = { s: "cube" as ShapeName, sx: 1, sy: 1, sz: 1 };
+    const gl = {
+      selected: mesh,
+      selectRing: new THREE.Mesh(),
+      shapeOf: () => "cube" as ShapeName,
+      hrFor: () => 1,
+      pushHistory: vi.fn(() => true),
+      emit: vi.fn(() => expect(mesh.scale.x).toBe(2)),
+      opts: { onScene: vi.fn() },
+    };
+    const flat = {
+      selected: obj,
+      pushHistory: vi.fn(() => true),
+      emit: vi.fn(() => expect(obj.sx).toBe(2)),
+      opts: { onScene: vi.fn() },
+    };
+    for (let i = 0; i < 2; i++) {
+      HandLabEngine.prototype.setSelectedScale.call(gl, 2, 2, 2);
+      HandLabFallbackEngine.prototype.setSelectedScale.call(flat, 2, 2, 2);
+    }
+    for (const [fake, target] of [
+      [gl, mesh],
+      [flat, obj],
+    ] as const) {
+      // The repeated call changes nothing, so it must not add an undo step.
+      expect(fake.pushHistory).toHaveBeenCalledTimes(1);
+      expect(fake.pushHistory).toHaveBeenCalledWith(
+        undefined,
+        { action: "resize", target },
+        true,
+      );
+      expect(fake.emit).toHaveBeenCalledTimes(1);
+      expect(fake.opts.onScene).toHaveBeenCalledTimes(1);
+    }
   });
 });

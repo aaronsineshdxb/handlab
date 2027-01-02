@@ -680,37 +680,30 @@ function UnifiedLab() {
   const uiSelectedRef = useRef(ui.selected);
   uiSelectedRef.current = ui.selected;
 
-  const setDim = useCallback((key: keyof ShapeDims, value: number) => {
-    setDims((prev) => {
-      const next = { ...prev, [key]: value };
-      const eng = engineRef.current;
-      if (eng) {
-        const sel = uiSelectedRef.current;
-        const targetShape = sel ? sel.shape : uiShapeRef.current;
-        const [x, y, z] = scaleForDims(targetShape, next);
-        if (sel) {
-          eng.setSelectedScale?.(x, y, z);
-        }
-        eng.setSpawnScale?.(x, y, z);
-      }
-      return next;
-    });
-  }, []);
+  const dimsRef = useRef(dims);
+  dimsRef.current = dims;
 
-  const resetDims = useCallback(() => {
-    const sel = uiSelectedRef.current;
-    const targetShape = sel ? sel.shape : uiShapeRef.current;
-    const next = defaultsFor(targetShape);
+  const applyDims = useCallback((next: ShapeDims) => {
+    dimsRef.current = next;
     setDims(next);
     const eng = engineRef.current;
-    if (eng) {
-      const [x, y, z] = scaleForDims(targetShape, next);
-      if (sel) {
-        eng.setSelectedScale?.(x, y, z);
-      }
-      eng.setSpawnScale?.(x, y, z);
-    }
+    if (!eng) return;
+    const sel = uiSelectedRef.current;
+    const [x, y, z] = scaleForDims(sel ? sel.shape : uiShapeRef.current, next);
+    if (sel) eng.setSelectedScale?.(x, y, z);
+    eng.setSpawnScale?.(x, y, z);
   }, []);
+
+  const setDim = useCallback(
+    (key: keyof ShapeDims, value: number) => {
+      applyDims({ ...dimsRef.current, [key]: value });
+    },
+    [applyDims],
+  );
+
+  const resetDims = useCallback(() => {
+    applyDims(defaultsFor(uiSelectedRef.current?.shape ?? uiShapeRef.current));
+  }, [applyDims]);
 
   const setWireframe = useCallback((wireframe: boolean) => {
     setStudioState((s) => ({ ...s, wireframe }));
