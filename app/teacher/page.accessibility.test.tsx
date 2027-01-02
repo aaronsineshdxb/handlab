@@ -9,6 +9,10 @@ import { LiveAnnouncerProvider } from "../../components/LiveAnnouncer";
 import type { ClassStateFetchResult } from "../../lib/classroom/client";
 import type { ClassState } from "../../lib/classroom/types";
 import TeacherPage from "./page";
+// Warm lazy modules so initial render assertions resolve within flushMicrotasks().
+import "../../components/bits/StatusBanner";
+import "./LiveClassDesk";
+import "./teacherActions";
 
 const clientMocks = vi.hoisted(() => ({
   closeClass: vi.fn(),

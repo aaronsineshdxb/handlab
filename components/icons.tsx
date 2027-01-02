@@ -57,6 +57,16 @@ export function CameraIcon({ size = 18, ...props }: IconProps) {
   );
 }
 
+export function CameraOffIcon({ size = 16, ...props }: IconProps) {
+  return (
+    <svg {...base(size, props)}>
+      <path d="M13 12.5A2 2 0 0 1 11 14.5H4.5A2 2 0 0 1 2.5 12.5V7.5A2 2 0 0 1 4.5 5.5H5.5" />
+      <path d="M9 5.5H11A2 2 0 0 1 13 7.5V8.5L17.5 6.25V13.75L14.5 12.25" />
+      <path d="M2.5 2.5L17.5 17.5" />
+    </svg>
+  );
+}
+
 export function MathSigmaIcon({ size = 18, ...props }: IconProps) {
   return (
     <svg {...base(size, props)}>
