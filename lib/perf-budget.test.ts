@@ -113,6 +113,21 @@ if (hasBuild) {
           marker: "class ended — ask your teacher for a new code",
         },
         { name: "sanitizeLesson", marker: "sanitizeLesson" },
+        {
+          name: "HandCameraPipeline",
+          marker: "requesting camera & loading hand model…",
+        },
+        { name: "HandSkeletonRenderer", marker: "rgba(61,220,132,.95)" },
+        { name: "PalmDepthProvider", marker: "Palm size (baseline)" },
+        {
+          name: "DepthAnythingV2Provider",
+          marker: "Depth Anything V2 (monocular)",
+        },
+        {
+          name: "DepthAnythingV2Config",
+          marker: "onnx-community/depth-anything-v2-small",
+        },
+        { name: "WorkerHandTracker", marker: "worker script failed to load" },
       ];
 
       const violations: string[] = [];
@@ -175,6 +190,47 @@ if (hasBuild) {
       expect(
         violations,
         `Live-only modules found in /teacher/page eager chunks: ${violations.join(", ")}`,
+      ).toHaveLength(0);
+    });
+
+    it("keeps SceneController out of HandLabVR initial chunks", () => {
+      const loadablePath = join(
+        process.cwd(),
+        ".next/react-loadable-manifest.json",
+      );
+      expect(
+        existsSync(loadablePath),
+        "react-loadable-manifest.json missing from .next build",
+      ).toBe(true);
+
+      const loadable = JSON.parse(readFileSync(loadablePath, "utf8")) as Record<
+        string,
+        { files?: string[] }
+      >;
+      const vrEntry = Object.entries(loadable).find(
+        ([key]) => key.includes("VrEntry") && key.includes("HandLabVR"),
+      );
+      expect(
+        vrEntry,
+        "HandLabVR dynamic chunk group missing from react-loadable-manifest.json",
+      ).toBeDefined();
+
+      const jsFiles = (vrEntry![1].files ?? []).filter((f) =>
+        f.endsWith(".js"),
+      );
+      expect(jsFiles.length).toBeGreaterThan(0);
+
+      const violations: string[] = [];
+      for (const file of jsFiles) {
+        const src = readFileSync(join(process.cwd(), ".next", file), "utf8");
+        if (src.includes("scene-ctrl__section")) {
+          violations.push(`SceneController (${file})`);
+        }
+      }
+
+      expect(
+        violations,
+        `Lazy-only modules found in HandLabVR initial chunks: ${violations.join(", ")}`,
       ).toHaveLength(0);
     });
   });

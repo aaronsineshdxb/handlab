@@ -1,5 +1,5 @@
 import { onReducedMotionChange, prefersReducedMotion } from "./motion";
-import { clearToast, showToast } from "./toast";
+import { clearToast, showToast, showToastWithUndo } from "./toast";
 /**
  * Standalone VR engine for the isolated `/vr` page.
  * No MediaPipe, no Depth Anything, no 2D fallback — WebXR only.
@@ -42,14 +42,15 @@ import {
 } from "./three/sceneChrome";
 import {
   buildSceneObjectSummaries,
+  cycleMeshSelection,
   findNearestMesh,
   orbitThreeCamera,
   selectMeshByIndex,
   serializeSceneMeshes,
+  updateOrbitControlsDirty,
   zoomThreeCamera,
 } from "./three/sceneHelpers";
 import {
-  cycleSelectionIndex,
   dispatchSceneKeyDown,
   formatCoords,
   type SceneControlApi,
@@ -57,8 +58,9 @@ import {
 } from "./sceneControl";
 import {
   type CoalesceKey,
-  DEFAULT_HISTORY_LIMIT,
   SceneHistory,
+  clearWithUndo,
+  stepHistory,
 } from "./sceneHistory";
 
 export type VrShapeName =
@@ -71,7 +73,12 @@ export type VrShapeName =
   | "knot"
   | "tetra"
   | "octa"
-  | "capsule";
+  | "capsule"
+  | "prism"
+  | "pyramid"
+  | "dome"
+  | "hexPrism"
+  | "triPrism";
 
 export const VR_SHAPES: VrShapeName[] = [
   "cube",
@@ -84,25 +91,15 @@ export const VR_SHAPES: VrShapeName[] = [
   "tetra",
   "octa",
   "capsule",
+  "prism",
+  "pyramid",
+  "dome",
+  "hexPrism",
+  "triPrism",
 ];
 
-/** Desktop solids the headset has no geometry for, and the nearest one it
- *  does. Both labs share one scene format, and rejecting the whole file — as
- *  this used to — lost a student's scene over a rectangular prism. */
-const VR_SHAPE_FALLBACK: Record<string, VrShapeName> = {
-  prism: "cube",
-  pyramid: "cone",
-  dome: "sphere",
-  hexPrism: "cylinder",
-  triPrism: "cylinder",
-};
-
 const vrShapeFor = (s: unknown): VrShapeName | null =>
-  VR_SHAPES.includes(s as VrShapeName)
-    ? (s as VrShapeName)
-    : Object.hasOwn(VR_SHAPE_FALLBACK, s as string)
-      ? VR_SHAPE_FALLBACK[s as string]
-      : null;
+  VR_SHAPES.includes(s as VrShapeName) ? (s as VrShapeName) : null;
 
 /** Frames a hand may go unposed before its pinch is released: one dropped
  *  pose (tracking jitter) must not drop a held object. */
@@ -189,7 +186,7 @@ export class VRHandLabEngine implements SceneControlApi {
   private grabOffset = new THREE.Vector3();
   private sceneVersion = 0;
   private _sph = new THREE.Spherical();
-  private history = new SceneHistory<VrSnapshot>(DEFAULT_HISTORY_LIMIT);
+  private history = new SceneHistory<VrSnapshot>();
   private pendingDragSnapshot: VrSnapshot | null = null;
 
   // tap vs hold per input source ("c0" | "c1" | "h0" | "h1")
@@ -807,6 +804,32 @@ export class VRHandLabEngine implements SceneControlApi {
       case "capsule":
         g = new THREE.CapsuleGeometry(0.28, 0.5, 6, 14);
         break;
+      case "prism":
+        g = new THREE.BoxGeometry(0.55, 0.6, 0.5);
+        break;
+      case "pyramid": {
+        const pg = new THREE.ConeGeometry(0.42, 0.7, 4);
+        pg.rotateY(Math.PI / 4);
+        g = pg;
+        break;
+      }
+      case "dome":
+        g = new THREE.SphereGeometry(
+          0.4,
+          24,
+          12,
+          0,
+          Math.PI * 2,
+          0,
+          Math.PI / 2,
+        );
+        break;
+      case "hexPrism":
+        g = new THREE.CylinderGeometry(0.36, 0.36, 0.6, 6);
+        break;
+      case "triPrism":
+        g = new THREE.CylinderGeometry(0.4, 0.4, 0.6, 3);
+        break;
     }
     this.geoCache[s] = g;
     return g;
@@ -917,8 +940,10 @@ export class VRHandLabEngine implements SceneControlApi {
       if (prev) this.addChainSegment(prev, pt);
     }
     this.addChainHandle(pt);
+    this.sceneVersion = (this.sceneVersion ?? 0) + 1;
     this.renderer.shadowMap.needsUpdate = true;
     this.requestRender?.();
+    if (this.opts) this.emit();
     this.toast(`line point ${this.activeChain.length} — Finish to end`);
   }
 
@@ -1001,13 +1026,13 @@ export class VRHandLabEngine implements SceneControlApi {
   }
 
   cycleSelection(delta = 1): void {
-    const next = cycleSelectionIndex(
-      this.spawnables.length,
-      this.selected ? this.spawnables.indexOf(this.selected) : -1,
+    cycleMeshSelection(
+      this.spawnables,
+      this.selected,
       delta,
+      (i) => this.selectObjectByIndex(i),
+      (msg) => this.toast(msg),
     );
-    if (next === null) this.toast("no placed solids to select");
-    else this.selectObjectByIndex(next);
   }
 
   nudgeSelectedOrCursor(dx: number, dy: number, dz: number): void {
@@ -1162,44 +1187,51 @@ export class VRHandLabEngine implements SceneControlApi {
     }
   }
 
-  private applySceneSnapshot(snap: VrSnapshot): void {
+  private populateSceneFromData(
+    data: VrSceneData,
+    activeChainIdx: number | null,
+  ): void {
     this.clearObjectsSilent();
     this.clearLinesSilent();
     const pos = new THREE.Vector3();
-    for (const o of snap.scene.objects) {
+    for (const o of data.objects) {
       const shape = vrShapeFor(o.s) ?? "cube";
-      pos.set(o.p[0], o.p[1], o.p[2]);
+      pos.set(...o.p);
       this.placeAt(pos, shape, o.c, o.r, o.k, true);
     }
-    for (const ch of snap.scene.chains) {
+    for (const ch of data.chains) {
       if (!ch.length) continue;
-      this.chains.push(ch.map((p) => new THREE.Vector3(p[0], p[1], p[2])));
+      this.chains.push(ch.map((p) => new THREE.Vector3(...p)));
     }
     this.activeChain =
-      snap.activeChainIdx !== null
-        ? (this.chains[snap.activeChainIdx] ?? null)
-        : null;
+      activeChainIdx !== null ? (this.chains[activeChainIdx] ?? null) : null;
     this.rebuildChains();
+  }
+
+  private applySceneSnapshot(snap: VrSnapshot): void {
+    this.populateSceneFromData(snap.scene, snap.activeChainIdx);
     this.renderer.shadowMap.needsUpdate = true;
     this.requestRender?.();
     this.setCount();
     if (this.opts) this.emit();
   }
 
+  private step(dir: "undo" | "redo"): void {
+    stepHistory(
+      this.history,
+      dir,
+      this.opts?.toast,
+      () => this.captureSnapshot(),
+      (snap) => this.applySceneSnapshot(snap),
+    );
+  }
+
   undo(): void {
-    if (!this.history) return;
-    const prev = this.history.undo(this.captureSnapshot());
-    if (!prev) return;
-    this.applySceneSnapshot(prev);
-    this.toast("Undone");
+    this.step("undo");
   }
 
   redo(): void {
-    if (!this.history) return;
-    const next = this.history.redo(this.captureSnapshot());
-    if (!next) return;
-    this.applySceneSnapshot(next);
-    this.toast("Redone");
+    this.step("redo");
   }
 
   private clearObjectsSilent(): void {
@@ -1223,35 +1255,36 @@ export class VRHandLabEngine implements SceneControlApi {
   }
 
   clearAll(): void {
-    if (this.spawnables.length === 0) {
-      this.toast("no solids to clear");
-      return;
-    }
-    const removed = this.spawnables.length;
-    this.pushHistory(undefined, true);
-    this.clearObjectsSilent();
-    this.renderer.shadowMap.needsUpdate = true;
-    this.requestRender?.();
-    this.setCount();
-    this.toastWithUndo(
-      `Scene cleared · ${removed} ${removed === 1 ? "solid" : "solids"} removed`,
+    clearWithUndo(
+      "solids",
+      this.spawnables.length,
+      this.opts?.toast,
+      () => {
+        this.pushHistory(undefined, true);
+        this.clearObjectsSilent();
+        this.renderer.shadowMap.needsUpdate = true;
+        this.requestRender?.();
+        this.setCount();
+      },
+      () => this.undo(),
+      () => this.emit(),
     );
-    this.emit();
   }
   clearLines(): void {
-    if (this.chains.length === 0) {
-      this.toast("no lines to clear");
-      return;
-    }
-    const removed = this.chains.length;
-    this.pushHistory(undefined, true);
-    this.clearLinesSilent();
-    this.renderer.shadowMap.needsUpdate = true;
-    this.requestRender?.();
-    this.toastWithUndo(
-      `Lines cleared · ${removed} ${removed === 1 ? "chain" : "chains"} removed`,
+    clearWithUndo(
+      "lines",
+      this.chains.length,
+      this.opts?.toast,
+      () => {
+        this.pushHistory(undefined, true);
+        this.clearLinesSilent();
+        this.sceneVersion += 1;
+        this.renderer.shadowMap.needsUpdate = true;
+        this.requestRender?.();
+      },
+      () => this.undo(),
+      () => this.emit(),
     );
-    this.emit();
   }
 
   exportScene(): VrSceneData {
@@ -1264,7 +1297,8 @@ export class VRHandLabEngine implements SceneControlApi {
     };
   }
 
-  importScene(data: VrSceneData): boolean {
+  importScene(data: VrSceneData, opts?: { silent?: boolean }): boolean {
+    const silent = opts?.silent ?? false;
     if (
       !isValidSceneData(data, {
         isValidShape: (s) => Boolean(vrShapeFor(s)),
@@ -1272,42 +1306,27 @@ export class VRHandLabEngine implements SceneControlApi {
         validateScale: false,
       })
     ) {
-      this.toast("scene data invalid — nothing loaded");
+      if (!silent) this.toast("scene data invalid — nothing loaded");
       return false;
     }
-    this.pushHistory(undefined, true);
-    this.clearObjectsSilent();
-    this.clearLinesSilent();
-    let substituted = 0;
-    const pos = new THREE.Vector3();
-    for (const o of data.objects) {
-      const shape = vrShapeFor(o.s)!;
-      if (shape !== o.s) substituted++;
-      pos.set(o.p[0], o.p[1], o.p[2]);
-      this.placeAt(pos, shape, o.c, o.r, o.k, true);
-    }
-    for (const ch of data.chains) {
-      if (!ch.length) continue;
-      const chain = ch.map((p) => new THREE.Vector3(p[0], p[1], p[2]));
-      this.chains.push(chain);
-    }
-    this.activeChain = null;
-    this.rebuildChains();
+    if (!silent) this.pushHistory(undefined, true);
+    this.populateSceneFromData(data, null);
     this.sceneVersion += 1;
     this.setCount();
-    this.toastWithUndo(
-      `Scene loaded — ${data.objects.length} objects` +
-        (substituted ? ` (${substituted} as the nearest headset solid)` : ""),
-    );
+    if (!silent) {
+      this.toastWithUndo(`Scene loaded — ${data.objects.length} objects`);
+    }
     this.emit();
     return true;
   }
 
-  importSceneJson(text: string): boolean {
+  importSceneJson(text: string, opts?: { silent?: boolean }): boolean {
     return importSceneJsonText<VrSceneData>(
       text,
-      (data) => this.importScene(data),
-      (msg) => this.toast(msg),
+      (data) => this.importScene(data, opts),
+      (msg) => {
+        if (!opts?.silent) this.toast(msg);
+      },
     );
   }
 
@@ -1462,42 +1481,13 @@ export class VRHandLabEngine implements SceneControlApi {
     } else {
       this.dirty = false;
       if (this.controls) {
-        const px = this.camera.position.x;
-        const py = this.camera.position.y;
-        const pz = this.camera.position.z;
-        const qx = this.camera.quaternion.x;
-        const qy = this.camera.quaternion.y;
-        const qz = this.camera.quaternion.z;
-        const qw = this.camera.quaternion.w;
-        const tx = this.controls.target.x;
-        const ty = this.controls.target.y;
-        const tz = this.controls.target.z;
-        this.inTick = true;
-        let updated = false;
-        try {
-          updated = Boolean(this.controls.update());
-        } finally {
-          this.inTick = false;
-        }
-        const posDeltaSq =
-          (this.camera.position.x - px) ** 2 +
-          (this.camera.position.y - py) ** 2 +
-          (this.camera.position.z - pz) ** 2;
-        const tgtDeltaSq =
-          (this.controls.target.x - tx) ** 2 +
-          (this.controls.target.y - ty) ** 2 +
-          (this.controls.target.z - tz) ** 2;
-        const quatDot = Math.abs(
-          this.camera.quaternion.x * qx +
-            this.camera.quaternion.y * qy +
-            this.camera.quaternion.z * qz +
-            this.camera.quaternion.w * qw,
+        controlsChanged = updateOrbitControlsDirty(
+          this.camera,
+          this.controls,
+          (inTick) => {
+            this.inTick = inTick;
+          },
         );
-        controlsChanged =
-          updated ||
-          posDeltaSq > 1e-10 ||
-          tgtDeltaSq > 1e-10 ||
-          1 - quatDot > 1e-10;
       }
       if (this.pointerHoverDirty && !this.grabbed) {
         this.pointerHoverDirty = false;
@@ -1681,14 +1671,7 @@ export class VRHandLabEngine implements SceneControlApi {
   }
 
   private toastWithUndo(s: string): void {
-    if (this.opts?.toast) {
-      showToast(this.opts.toast, s, 5000, {
-        label: "Undo",
-        onAction: () => this.undo(),
-      });
-    } else {
-      this.toast(s);
-    }
+    showToastWithUndo(this.opts?.toast, s, () => this.undo());
   }
 
   private emit(hint?: string): void {

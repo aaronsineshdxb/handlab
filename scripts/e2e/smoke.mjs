@@ -489,6 +489,7 @@ if (part === "all" || part === "lessons") {
       (await page.textContent("#sc-drawer-lessons .lesson-panel")) ?? "";
 
     await openLessons();
+    await page.click('#sc-drawer-lessons button:has-text("Join a class")');
     await page.fill('input[aria-label="Class code"]', hosted.code);
     await page.fill('input[aria-label="Your name"]', "Smoke");
     await page.click('#sc-drawer-lessons button:has-text("Join")');
@@ -553,7 +554,14 @@ if (part === "all" || part === "lessons") {
     await page.click('#sc-drawer-lessons button:has-text("Back")');
     await sleep(300);
     const onStep = /Step 2[\s\S]*Step two/.test(await panelText());
-    // Browse tab: Courses, then close + reopen.
+    await closeLessons();
+    await openLessons();
+    await joined();
+    await sleep(600); // let the mount re-join land: it used to restart the lesson
+    const stillStep2 = /Step 2[\s\S]*Step two/.test(await panelText());
+    // Browse tab: switch to All lessons, select Courses, then close + reopen.
+    await page.click('#sc-drawer-lessons button:has-text("All lessons")');
+    await sleep(200);
     const tabs = page.locator(
       '#sc-drawer-lessons [aria-label="Browse mode"] button',
     );
@@ -562,8 +570,7 @@ if (part === "all" || part === "lessons") {
     await closeLessons();
     await openLessons();
     await joined();
-    await sleep(600); // let the mount re-join land: it used to restart the lesson
-    const stillStep2 = /Step 2[\s\S]*Step two/.test(await panelText());
+    await sleep(400);
     const coursesKept =
       (await tabs.nth(1).getAttribute("aria-pressed")) === "true";
     check(
@@ -599,6 +606,7 @@ if (part === "all" || part === "lessons") {
       )})`,
     );
     await late.page.click(rail, { force: true });
+    await late.page.click('#sc-drawer-lessons button:has-text("Join a class")');
     await late.page.fill('input[aria-label="Class code"]', hosted.code);
     await late.page.fill('input[aria-label="Your name"]', "Zed");
     await late.page.click('#sc-drawer-lessons button:has-text("Join")');
@@ -993,7 +1001,7 @@ if (part === "all" || part === "layout") {
     await context.close();
   }
 
-  // 2. Mobile / (390x844): 8 rail pills form two balanced rows of 4 with >= 44px touch targets.
+  // 2. Mobile / (390x844): 8 rail pills form a single-row scrollable dock with >= 44px touch targets and zero page overflow.
   {
     const { context, page, pageErrors } = await openPage({
       viewport: { width: 390, height: 844 },
@@ -1004,6 +1012,7 @@ if (part === "all" || part === "layout") {
     await page.waitForSelector("nav.sc-rail .sc-fab", { timeout: 15000 });
     await sleep(300);
     const mobileRail = await page.evaluate(() => {
+      const rail = document.querySelector("nav.sc-rail");
       const buttons = [...document.querySelectorAll("nav.sc-rail .sc-fab")];
       const byRow = new Map();
       const overflows = [];
@@ -1038,16 +1047,20 @@ if (part === "all" || part === "layout") {
       return {
         count: buttons.length,
         rowCounts: [...byRow.values()],
+        scrollable: !!rail && rail.scrollWidth > rail.clientWidth,
+        pageOverflow:
+          document.documentElement.scrollWidth > window.innerWidth + 1,
         overflows,
         tooSmall,
       };
     });
     check(
-      "mobile showcase rail: 8 pills form two balanced rows of 4 with zero overflow and >= 44px targets",
+      "mobile showcase rail: 8 pills form a single-row scrollable dock with zero overflow and >= 44px targets",
       mobileRail.count === 8 &&
-        mobileRail.rowCounts.length === 2 &&
-        mobileRail.rowCounts[0] === 4 &&
-        mobileRail.rowCounts[1] === 4 &&
+        mobileRail.rowCounts.length === 1 &&
+        mobileRail.rowCounts[0] === 8 &&
+        mobileRail.scrollable &&
+        !mobileRail.pageOverflow &&
         mobileRail.overflows.length === 0 &&
         mobileRail.tooSmall.length === 0,
       JSON.stringify(mobileRail),

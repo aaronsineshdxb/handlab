@@ -645,19 +645,27 @@ function LessonsDrawerFeature({
     [showToast],
   );
 
+  const showClassCard =
+    !lessonId ||
+    Boolean(classState) ||
+    Boolean(initialClassCode) ||
+    Boolean(classNoticeError);
+
   if (!isOpen || !portalTarget) return null;
 
   return createPortal(
     <>
-      <ClassCard
-        classState={classState}
-        initialCode={initialClassCode}
-        autoFocusName={autoFocusJoinName}
-        externalError={classNoticeError}
-        onClearExternalError={() => setClassNoticeError(null)}
-        onJoined={handleClassJoined}
-        onLeft={handleClassLeft}
-      />
+      {showClassCard && (
+        <ClassCard
+          classState={classState}
+          initialCode={initialClassCode}
+          autoFocusName={autoFocusJoinName}
+          externalError={classNoticeError}
+          onClearExternalError={() => setClassNoticeError(null)}
+          onJoined={handleClassJoined}
+          onLeft={handleClassLeft}
+        />
+      )}
       {classState && pendingAssignment && (
         <section
           className="class-update-banner"
