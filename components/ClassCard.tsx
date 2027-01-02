@@ -321,7 +321,7 @@ export default function ClassCard({
           type="submit"
           variant="primary"
           className="class-card__submit"
-          disabled={busy}
+          loading={busy}
         >
           Join
         </Button>

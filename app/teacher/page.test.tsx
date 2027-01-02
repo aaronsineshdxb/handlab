@@ -694,7 +694,9 @@ describe("TeacherPage loading row, pending labels, and 404/401 poll recovery", (
       );
       await flushMicrotasks();
     });
-    expect(hostBtn.disabled).toBe(true);
+    expect(hostBtn.disabled).toBe(false);
+    expect(hostBtn.getAttribute("aria-disabled")).toBe("true");
+    expect(hostBtn.getAttribute("aria-busy")).toBe("true");
     expect(hostBtn.textContent).toBe("Hosting class…");
 
     await act(async () => {
@@ -719,7 +721,9 @@ describe("TeacherPage loading row, pending labels, and 404/401 poll recovery", (
       confirmBtn!.click();
       await flushMicrotasks();
     });
-    expect(confirmBtn!.disabled).toBe(true);
+    expect(confirmBtn!.disabled).toBe(false);
+    expect(confirmBtn!.getAttribute("aria-disabled")).toBe("true");
+    expect(confirmBtn!.getAttribute("aria-busy")).toBe("true");
     expect(confirmBtn!.textContent).toBe("Closing class…");
 
     await act(async () => {

@@ -218,6 +218,9 @@ function LessonPanel({
   const allLessonsBtnRef = useRef<HTMLButtonElement>(null);
   const returnLessonIdRef = useRef<string | null>(null);
   const returnLessonBtnRef = useRef<HTMLButtonElement>(null);
+  const lessonBtnMapRef = useRef(new Map<string, HTMLButtonElement>());
+  const activeLessonBtnRef = useRef<HTMLButtonElement | null>(null);
+  const firstLessonBtnRef = useRef<HTMLButtonElement | null>(null);
   const requestFocus = useFocusTransition();
   const { announce } = useStatusAnnouncer();
   const visibleStepIndexes = lesson
@@ -406,6 +409,29 @@ function LessonPanel({
           ? "both"
           : null;
   const completionScorePercent = progress ? scorePercent : 100;
+  const prevFinalStepCompleteRef = useRef(isFinalStepComplete);
+
+  useEffect(() => {
+    if (isFinalStepComplete && !prevFinalStepCompleteRef.current && lesson) {
+      announce(
+        `${lesson.title} complete. Score: ${completionScorePercent}%.`,
+        "polite",
+      );
+    }
+    prevFinalStepCompleteRef.current = isFinalStepComplete;
+  }, [announce, completionScorePercent, isFinalStepComplete, lesson]);
+
+  const primeLessonListRefs = (targetLessonId: string): void => {
+    activeLessonBtnRef.current =
+      lessonBtnMapRef.current.get(targetLessonId) ?? null;
+    firstLessonBtnRef.current = null;
+    for (const el of lessonBtnMapRef.current.values()) {
+      if (el.isConnected && !el.disabled) {
+        firstLessonBtnRef.current = el;
+        break;
+      }
+    }
+  };
 
   const resetQuiz = () => {
     setCompletedQuizKey(null);
@@ -425,6 +451,8 @@ function LessonPanel({
   const bindLessonBtnRef =
     (id: string) =>
     (el: HTMLButtonElement | null): void => {
+      if (el) lessonBtnMapRef.current.set(id, el);
+      else lessonBtnMapRef.current.delete(id);
       if (el && id === returnLessonIdRef.current) {
         returnLessonBtnRef.current = el;
       } else if (!el && id === returnLessonIdRef.current) {
@@ -444,6 +472,14 @@ function LessonPanel({
     if (embedded) {
       returnLessonIdRef.current = lesson.id;
       requestFocus(returnLessonBtnRef);
+    } else {
+      primeLessonListRefs(lesson.id);
+      requestFocus([
+        activeLessonBtnRef,
+        firstLessonBtnRef,
+        stepHeadingRef,
+        backBtnRef,
+      ]);
     }
     resetQuiz();
     onSelect(lesson.id);
@@ -943,6 +979,13 @@ function LessonPanel({
                     }
                     onClick={() => {
                       if (!nextLessonCandidate.unlocked) return;
+                      primeLessonListRefs(nextLessonCandidate.lesson.id);
+                      requestFocus([
+                        stepHeadingRef,
+                        backBtnRef,
+                        activeLessonBtnRef,
+                        firstLessonBtnRef,
+                      ]);
                       resetQuiz();
                       onSelect(nextLessonCandidate.lesson.id);
                     }}
