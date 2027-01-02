@@ -147,7 +147,7 @@ export interface LabEngine extends SceneControlApi {
   exportPNG: () => string | null;
   exportScene: () => SceneData;
   exportCheckSnap: (quizAnswers?: Record<string, number>) => SceneSnap;
-  importSceneJson: (text: string) => boolean;
+  importSceneJson: (text: string, opts?: { silent?: boolean }) => boolean;
   /** Ghost overlay: render a target scene JSON as a translucent overlay the
    *  student can match. 3D-only; the 2D fallback does not implement these. */
   setGhostScene?: (text: string) => boolean;
@@ -1616,7 +1616,8 @@ export class HandLabEngine {
     };
   }
 
-  importScene(data: SceneData): boolean {
+  importScene(data: SceneData, opts?: { silent?: boolean }): boolean {
+    const silent = opts?.silent ?? false;
     if (
       !isValidSceneData(data, {
         isValidShape: (s) => SHAPES.includes(s as ShapeName),
@@ -1624,25 +1625,29 @@ export class HandLabEngine {
         validateScale: true,
       })
     ) {
-      this.toast("scene data invalid — nothing loaded");
+      if (!silent) this.toast("scene data invalid — nothing loaded");
       return false;
     }
-    this.pushHistory();
+    if (!silent) this.pushHistory();
     // spawnScale is deliberately kept: imported objects carry their own
     // scale, and resetting it only shrank solids placed afterwards while the
     // dimension sliders still showed the values it had just discarded.
     this.populateSceneFromData(data, null);
-    this.toastWithUndo(
-      `Scene loaded — ${data.objects.length} objects, ${data.chains.length} chains`,
-    );
+    if (!silent) {
+      this.toastWithUndo(
+        `Scene loaded — ${data.objects.length} objects, ${data.chains.length} chains`,
+      );
+    }
     return true;
   }
 
-  importSceneJson(text: string): boolean {
+  importSceneJson(text: string, opts?: { silent?: boolean }): boolean {
     return importSceneJsonText<SceneData>(
       text,
-      (data) => this.importScene(data),
-      (msg) => this.toast(msg),
+      (data) => this.importScene(data, opts),
+      (msg) => {
+        if (!opts?.silent) this.toast(msg);
+      },
     );
   }
 

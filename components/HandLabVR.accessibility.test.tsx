@@ -161,6 +161,18 @@ describe("HandLabVR accessibility", () => {
     expect(mainIndex).toBeGreaterThan(headerIndex);
     expect(backLinkIndex).toBeLessThan(mainIndex);
   });
+
+  it("renders symmetric workspace navigation links and ARIA tab semantics", () => {
+    expect(markup).toContain('href="/"');
+    expect(markup).toContain("Desktop lab");
+    expect(markup).toContain('href="/teacher"');
+    expect(markup).toContain("Teacher desk");
+    expect(markup).toContain("Synced with desktop lab");
+    expect(markup).toContain('role="tablist"');
+    expect(markup).toContain('role="tab"');
+    expect(markup).toContain('aria-selected="true"');
+    expect(markup).toContain('role="tabpanel"');
+  });
 });
 
 describe("HandLabVR mobile drawer focus and Escape handling", () => {
@@ -419,6 +431,72 @@ describe("HandLabVR mobile drawer focus and Escape handling", () => {
     expect(hint!.textContent).toContain("Space");
     expect(hint!.textContent).toContain("Arrows");
     localStorage.clear();
+  });
+
+  it("switches Build/Scene/Display tabs via click and Arrow/Home/End keys", async () => {
+    mockViewport(1280);
+    const container = await mountVr();
+
+    const tabs = Array.from(
+      container.querySelectorAll<HTMLButtonElement>(
+        '#vr-toolbar [role="tablist"] [role="tab"]',
+      ),
+    );
+    expect(tabs.map((t) => t.textContent?.trim())).toEqual([
+      "Build",
+      "Scene",
+      "Display",
+    ]);
+    expect(tabs[0].getAttribute("aria-selected")).toBe("true");
+    expect(
+      container.querySelector("#vr-panel-build")?.hasAttribute("hidden"),
+    ).toBe(false);
+    expect(
+      container.querySelector("#vr-panel-scene")?.hasAttribute("hidden"),
+    ).toBe(true);
+    expect(
+      container.querySelector("#vr-panel-display")?.hasAttribute("hidden"),
+    ).toBe(true);
+
+    // ArrowRight moves to Scene tab.
+    await act(async () => {
+      tabs[0].focus();
+      tabs[0].dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
+      );
+      await Promise.resolve();
+    });
+    expect(tabs[1].getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tabs[1]);
+    expect(
+      container.querySelector("#vr-panel-scene")?.hasAttribute("hidden"),
+    ).toBe(false);
+    expect(
+      container.querySelector("#vr-panel-build")?.hasAttribute("hidden"),
+    ).toBe(true);
+
+    // End moves to Display tab.
+    await act(async () => {
+      tabs[1].dispatchEvent(
+        new KeyboardEvent("keydown", { key: "End", bubbles: true }),
+      );
+      await Promise.resolve();
+    });
+    expect(tabs[2].getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tabs[2]);
+    expect(
+      container.querySelector("#vr-panel-display")?.hasAttribute("hidden"),
+    ).toBe(false);
+
+    // Home moves back to Build tab.
+    await act(async () => {
+      tabs[2].dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Home", bubbles: true }),
+      );
+      await Promise.resolve();
+    });
+    expect(tabs[0].getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tabs[0]);
   });
 });
 

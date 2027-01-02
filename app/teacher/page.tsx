@@ -43,7 +43,6 @@ export default function TeacherPage() {
   const fileRef = useRef<HTMLInputElement>(null);
   const lessonSelectRef = useRef<HTMLSelectElement>(null);
   const importBtnRef = useRef<HTMLButtonElement>(null);
-  const hostBtnRef = useRef<HTMLButtonElement>(null);
   const requestFocus = useFocusTransition();
   const { announce } = useStatusAnnouncer();
   const prevAssignedRef = useRef<string | null>(null);
@@ -67,6 +66,7 @@ export default function TeacherPage() {
   }, []);
 
   const host = async (): Promise<void> => {
+    if (isHosting) return;
     const trimmedSecret = hostSecret.trim();
     if (!trimmedSecret) {
       setHostError(
@@ -74,7 +74,6 @@ export default function TeacherPage() {
       );
       return;
     }
-    const returnFocusToHost = document.activeElement === hostBtnRef.current;
     setIsHosting(true);
     setHostError(null);
     setBannerError(null);
@@ -91,13 +90,6 @@ export default function TeacherPage() {
       setHosting(res);
     } catch (err) {
       setHostError(err instanceof Error ? err.message : "could not host");
-      if (
-        returnFocusToHost &&
-        (document.activeElement === document.body ||
-          document.activeElement === hostBtnRef.current)
-      ) {
-        requestFocus(hostBtnRef);
-      }
     } finally {
       setIsHosting(false);
     }
@@ -154,7 +146,7 @@ export default function TeacherPage() {
         <Button
           ref={liveOpts ? undefined : importBtnRef}
           variant="secondary"
-          disabled={disabled}
+          aria-disabled={disabled || undefined}
           onClick={() => fileRef.current?.click()}
         >
           Import lesson JSON
@@ -162,7 +154,7 @@ export default function TeacherPage() {
         {importedLesson && (
           <Button
             variant="secondary"
-            disabled={disabled}
+            aria-disabled={disabled || undefined}
             onClick={() => {
               if (!liveOpts) requestFocus(lessonSelectRef);
               setImportedLesson(null);
@@ -253,12 +245,10 @@ export default function TeacherPage() {
               )}
             </FormField>
             <Button
-              ref={hostBtnRef}
               type="submit"
               variant="primary"
               className="teacher-host-btn"
-              disabled={isHosting}
-              aria-busy={isHosting}
+              loading={isHosting}
             >
               {isHosting ? "Hosting class…" : "Host a class"}
             </Button>

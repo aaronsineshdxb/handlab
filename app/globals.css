@@ -114,6 +114,12 @@ h3,
   gap: 10px;
   flex-wrap: wrap;
 }
+.vr-nav-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
 .brand p {
   font-family: var(--font-body);
   font-weight: 500;
@@ -229,13 +235,234 @@ h3,
   scrollbar-color: var(--color-rule) transparent;
   box-shadow: var(--shadow-card);
 }
+.toolbar.vr-toolbar {
+  width: 252px;
+  height: 100%;
+  padding: 10px;
+  gap: 6px;
+  overflow: hidden;
+  justify-content: space-between;
+}
+.vr-toolbar__top {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.vr-toolbar__body {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-rule) transparent;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.vr-tabpanel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.vr-tabpanel[hidden] {
+  display: none;
+}
+.toolbar.vr-toolbar .shape-btn.vr-enter-btn {
+  flex-direction: row;
+  min-height: 30px;
+  padding: 5px 10px;
+  gap: 6px;
+  border-radius: 9px;
+  font-size: 11.5px;
+}
+.vr-quick-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.vr-place-btn {
+  width: 100%;
+  min-height: 32px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--color-ink);
+  background: var(--color-ink);
+  color: var(--color-paper);
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    opacity var(--dur-micro) var(--ease-out),
+    transform 100ms var(--ease-out);
+}
+.vr-place-btn:active {
+  transform: scale(0.98);
+}
+.vr-place-btn:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+.vr-quick-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+.vr-quick-row .mini {
+  min-height: 28px;
+  padding: 4px 5px;
+  font-size: 10.5px;
+  border-radius: 7px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vr-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--color-paper);
+  border: 1px solid var(--color-rule);
+}
+.vr-tab {
+  min-height: 26px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--color-muted);
+  font-family: var(--font-body);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-micro) var(--ease-out),
+    color var(--dur-micro) var(--ease-out);
+}
+.vr-tab.is-active {
+  background: var(--color-ink);
+  color: var(--color-paper);
+  font-weight: 600;
+}
+.vr-tab:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 1px;
+}
+.shape-grid.vr-shape-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+.shape-btn.vr-shape-btn {
+  min-height: 44px;
+  padding: 5px 3px;
+  gap: 2px;
+  border-radius: 9px;
+  font-size: 9.5px;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+.vr-color-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px;
+  border-radius: 9px;
+  border: 1px solid var(--color-control-border);
+  background: var(--color-paper-2);
+}
+.vr-color-row .color-well {
+  margin-top: 0;
+  gap: 7px;
+}
+.vr-color-row .color-well__input {
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+}
+.vr-color-row .color-well__value {
+  font-size: 11px;
+  text-transform: uppercase;
+}
+.vr-color-tag {
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+}
+.vr-line-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.shape-btn.vr-line-btn {
+  flex-direction: row;
+  min-height: 30px;
+  padding: 5px 8px;
+  gap: 6px;
+  border-radius: 9px;
+  font-size: 11px;
+}
+.vr-line-controls .tool-row {
+  gap: 5px;
+}
+.vr-line-controls .mini {
+  min-height: 28px;
+  padding: 4px 8px;
+  font-size: 11px;
+  border-radius: 8px;
+}
+.vr-toolbar__footer {
+  flex-shrink: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding-top: 7px;
+  border-top: 1px solid var(--color-rule);
+}
+.vr-toolbar__footer .mini {
+  min-height: 28px;
+  padding: 4px 5px;
+  font-size: 10.5px;
+  border-radius: 7px;
+  white-space: nowrap;
+}
+.vr-toolbar__footer .theme-toggle {
+  width: 100%;
+  min-width: 0;
+  min-height: 28px;
+  padding: 4px 5px;
+  gap: 0;
+  justify-content: center;
+  border-radius: 7px;
+  font-size: 10.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.vr-toolbar__footer .theme-toggle[aria-checked="true"] {
+  background: var(--color-ink);
+  border-color: var(--color-ink);
+  color: var(--color-paper);
+}
+.vr-toolbar__footer .theme-toggle__icon,
+.vr-toolbar__footer .theme-toggle__track {
+  display: none;
+}
+.vr-toolbar__footer .theme-toggle__label {
+  flex: 0 1 auto;
+  text-align: center;
+}
 .toolbar__scroll-fade {
   position: sticky;
-  bottom: -12px;
+  bottom: 0;
   left: 0;
   right: 0;
-  height: 36px;
-  margin: -44px -12px -12px;
+  height: 28px;
+  margin: -34px 0 0;
   flex-shrink: 0;
   pointer-events: none;
   z-index: 2;
@@ -819,6 +1046,57 @@ h3,
 .lesson-panel {
   display: block;
 }
+.lesson-panel__active-top {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.lesson-panel__active-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.lesson-panel__all-btn {
+  padding: 6px 12px;
+  font-size: 12px;
+}
+.lesson-panel__active-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+.lesson-panel__active-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  color: var(--color-ink);
+}
+.lesson-panel__level-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--radius-chip);
+  border: 1px solid var(--color-rule);
+  background: var(--color-paper-2);
+  color: var(--color-muted);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+.lesson-panel__reroll-btn {
+  margin-left: auto;
+}
+.lesson-panel__step-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-ink);
+}
 .lesson-panel__seg {
   margin-bottom: 8px;
 }
@@ -892,7 +1170,10 @@ h3,
   margin-top: 10px;
 }
 .lesson-panel__nav {
-  margin-top: 14px;
+  margin-top: 12px;
+}
+.lesson-panel__nav .hl-btn {
+  flex: 1;
 }
 .lesson-panel__blocked {
   margin-top: 6px;
@@ -1418,8 +1699,14 @@ h3,
   .toolbar {
     width: 150px;
   }
+  .toolbar.vr-toolbar {
+    width: 244px;
+  }
   .toolbar .shape-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .toolbar.vr-toolbar .shape-grid.vr-shape-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
   .video-dock {
     width: 180px;
@@ -1474,16 +1761,26 @@ h3,
       transform var(--dur-short) var(--ease-out),
       visibility var(--dur-short);
   }
+  .toolbar.vr-toolbar {
+    width: min(332px, 100%);
+    height: auto;
+    max-height: 100%;
+    padding: 8px;
+  }
   .toolbar.is-mobile-hidden {
     display: none;
   }
   .toolbar__scroll-fade {
-    bottom: -10px;
-    margin: -44px -10px -10px;
+    bottom: 0;
+    margin: -34px 0 0;
   }
   .toolbar .shape-grid {
     grid-template-columns: minmax(0, 1fr);
     gap: 6px;
+  }
+  .toolbar.vr-toolbar .shape-grid.vr-shape-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
   }
   .toolbar .shape-btn {
     flex-direction: row;
@@ -1493,6 +1790,21 @@ h3,
     min-height: 40px;
     padding: 8px 10px;
   }
+  .toolbar.vr-toolbar .shape-btn.vr-enter-btn,
+  .toolbar.vr-toolbar .shape-btn.vr-line-btn {
+    justify-content: center;
+    text-align: center;
+    min-height: 30px;
+    padding: 5px 8px;
+  }
+  .toolbar.vr-toolbar .shape-btn.vr-shape-btn {
+    flex-direction: column;
+    justify-content: center;
+    text-align: center;
+    gap: 2px;
+    min-height: 42px;
+    padding: 4px 2px;
+  }
   .toolbar .color-well {
     gap: 8px;
   }
@@ -1500,6 +1812,11 @@ h3,
     width: 36px;
     height: 36px;
     min-width: 36px;
+  }
+  .toolbar.vr-toolbar .vr-color-row .color-well__input {
+    width: 24px;
+    height: 24px;
+    min-width: 24px;
   }
   .toolbar .color-well__value {
     font-size: 11px;
