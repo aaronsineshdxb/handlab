@@ -148,6 +148,7 @@ export interface LabEngine extends SceneControlApi {
   clearGhost?: () => void;
   enableWebcam: () => Promise<void> | void;
   cancelWebcamLoad: () => void;
+  stopWebcam: () => void;
   setDepthEnabled?: (on: boolean) => void;
   setCameraDistance?: (d: number) => void;
   placeCenter: () => void;
@@ -1800,6 +1801,10 @@ export class HandLabEngine {
 
   cancelWebcamLoad(): void {
     this.pipeline.cancelWebcamLoad();
+  }
+
+  stopWebcam(): void {
+    this.pipeline.stopWebcam();
   }
 
   /** Tracking is gone — the hand left, or the camera was released: drop
