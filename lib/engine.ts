@@ -122,6 +122,7 @@ export interface LabEngine extends SceneControlApi {
   setClip?: (axis: ClipAxis, pos: number) => void;
   setSpawnScale?: (x: number, y: number, z: number) => void;
   setShape: (s: ShapeName) => void;
+  setAllowedShapes?: (shapes: readonly ShapeName[]) => void;
   setColor: (c: string) => void;
   setLineMode: (on: boolean) => void;
   setShortcutsEnabled: (on: boolean) => void;
@@ -766,6 +767,7 @@ export class HandLabEngine {
     }
   };
   private shortcutsEnabled = true;
+  private allowedShapes: readonly ShapeName[] = SHAPES;
 
   constructor(opts: EngineOpts) {
     this.opts = opts;
@@ -1457,6 +1459,11 @@ export class HandLabEngine {
   /** Enable or disable single-character keyboard shortcuts (WCAG 2.1.4). */
   setShortcutsEnabled(on: boolean): void {
     this.shortcutsEnabled = on;
+  }
+
+  /** Restrict keyboard shape shortcuts to the active mode's shape palette. */
+  setAllowedShapes(shapes: readonly ShapeName[]): void {
+    this.allowedShapes = shapes;
   }
 
   /** Student enters their real hand span (cm) — next both-hands pinch arms
@@ -2943,7 +2950,7 @@ export class HandLabEngine {
         }
       },
       lineMode: this.lineMode,
-      shapes: SHAPES,
+      shapes: this.allowedShapes ?? SHAPES,
       shortcutsEnabled: this.shortcutsEnabled,
     });
   }
