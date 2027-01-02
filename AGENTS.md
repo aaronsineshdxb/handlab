@@ -4,7 +4,7 @@ Instructions for developers and coding agents working in `handlab` (Next.js + Re
 
 ## Prerequisites
 
-- Node.js 22 (matches `.github/workflows/ci.yml`)
+- Node.js 26 (matches `.github/workflows/ci.yml`)
 - Install dependencies:
 
 ```bash
