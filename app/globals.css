@@ -749,14 +749,15 @@ h3,
 #toast.toast--action {
   display: inline-flex;
   align-items: center;
-  gap: 12px;
-  padding: 8px 10px 8px 18px;
+  gap: 8px;
+  padding: 6px 8px 6px 18px;
   pointer-events: auto;
 }
 .toast__msg {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  margin-right: 4px;
 }
 .toast__action {
   flex: 0 0 auto;
@@ -765,6 +766,7 @@ h3,
   color: var(--color-paper);
   border-radius: var(--radius-pill);
   padding: 5px 12px;
+  min-height: 28px;
   font-family: var(--font-body);
   font-size: 12px;
   font-weight: 600;
@@ -776,16 +778,39 @@ h3,
     border-color var(--dur-micro) var(--ease-out),
     transform 100ms var(--ease-out);
 }
+.toast__dismiss {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 1px solid color-mix(in oklch, var(--color-paper) 24%, transparent);
+  background: transparent;
+  color: var(--color-paper);
+  border-radius: 50%;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-micro) var(--ease-out),
+    border-color var(--dur-micro) var(--ease-out),
+    transform 100ms var(--ease-out);
+}
 @media (hover: hover) and (pointer: fine) {
-  .toast__action:hover {
+  .toast__action:hover,
+  .toast__dismiss:hover {
     background: color-mix(in oklch, var(--color-paper) 26%, transparent);
     border-color: var(--color-paper);
   }
 }
-.toast__action:active {
+.toast__action:active,
+.toast__dismiss:active {
   transform: translateY(1px);
 }
-.toast__action:focus-visible {
+.toast__action:focus-visible,
+.toast__dismiss:focus-visible {
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
 }

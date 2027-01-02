@@ -1866,15 +1866,23 @@ export class HandLabEngine {
   }
 
   private toast(s: string): void {
-    showToast(this.opts.toast, s, 1400);
+    showToast(this.opts?.toast, s, 1400, undefined, {
+      announce: this.opts?.onAnnounce,
+    });
   }
 
   private toastWithUndo(s: string): void {
     if (this.opts?.toast) {
-      showToast(this.opts.toast, s, 5000, {
-        label: "Undo",
-        onAction: () => this.undo(),
-      });
+      showToast(
+        this.opts.toast,
+        s,
+        null,
+        {
+          label: "Undo",
+          onAction: () => this.undo(),
+        },
+        { announce: this.opts?.onAnnounce },
+      );
     } else {
       this.toast(s);
     }

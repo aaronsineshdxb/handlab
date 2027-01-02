@@ -290,7 +290,9 @@ function UnifiedLab() {
   }, []);
 
   const showToast = useCallback((msg: string) => {
-    showToastEl(toastRef.current, msg, 2600);
+    showToastEl(toastRef.current, msg, 2600, undefined, {
+      announce: announceRef.current,
+    });
   }, []);
 
   const dismissHint = useCallback(() => {
@@ -1892,13 +1894,7 @@ function UnifiedLab() {
       <span id="t-xyz" ref={tXyzRef} className="sr-only">
         0, 0, 0
       </span>
-      <div
-        id="toast"
-        ref={toastRef}
-        role="status"
-        aria-live="polite"
-        aria-atomic="true"
-      ></div>
+      <div id="toast" ref={toastRef}></div>
     </PageShell>
   );
 }
