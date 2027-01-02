@@ -81,7 +81,6 @@ interface Sw3dExports {
     flags: number,
   ): void;
   sw3d_begin_line(closed: number, rgb: number): void;
-  sw3d_push_line_pt(x: number, y: number, z: number): void;
   sw3d_line_scratch(n: number): number;
   sw3d_push_line_pts(ptr: number, len: number): void;
   sw3d_set_cursor(
@@ -258,8 +257,7 @@ export class Sw3dRenderer {
 
   /**
    * Push a polyline via the batched path: points are packed into a scratch
-   * region of wasm linear memory and handed over in one FFI call (the old
-   * per-vertex `sw3d_push_line_pt` remains for callers that want it).
+   * region of wasm linear memory and handed over in one FFI call.
    * `pts` items may omit z.
    */
   pushLine(

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 /**
@@ -52,5 +54,43 @@ describe("sw3d adaptive resolution scaling", () => {
     expect(nextSw3dAdaptiveScale(0.5, 4)).toBe(0.6);
     expect(nextSw3dAdaptiveScale(0.85, 4)).toBe(1);
     expect(nextSw3dAdaptiveScale(1, 4)).toBe(1);
+  });
+});
+
+describe("sw3d wasm FFI parity", () => {
+  it("matches every exported sw3d_* function with Sw3dExports declarations and call sites in lib/sw3d.ts", () => {
+    const wasmBytes = readFileSync(
+      resolve(process.cwd(), "public/wasm/handlab_sw3d.wasm"),
+    );
+    const mod = new WebAssembly.Module(wasmBytes);
+    const wasmExports = WebAssembly.Module.exports(mod)
+      .filter((e) => e.kind === "function" && e.name.startsWith("sw3d_"))
+      .map((e) => e.name)
+      .sort();
+
+    const tsSource = readFileSync(
+      resolve(process.cwd(), "lib/sw3d.ts"),
+      "utf8",
+    );
+    const ifaceMatch = tsSource.match(
+      /interface Sw3dExports\s*\{([\s\S]*?)\n\}/,
+    );
+    expect(ifaceMatch).not.toBeNull();
+
+    const declared = [...ifaceMatch![1].matchAll(/\b(sw3d_[a-z0-9_]+)\s*\(/g)]
+      .map((m) => m[1])
+      .sort();
+
+    const called = [
+      ...new Set(
+        [...tsSource.matchAll(/\bthis\.ex\.(sw3d_[a-z0-9_]+)\s*\(/g)].map(
+          (m) => m[1],
+        ),
+      ),
+    ].sort();
+
+    expect(wasmExports.length).toBeGreaterThan(0);
+    expect(declared).toEqual(wasmExports);
+    expect(called).toEqual(wasmExports);
   });
 });
