@@ -160,6 +160,17 @@ describe("HandLabVR accessibility", () => {
     expect(markup).toContain('aria-selected="true"');
     expect(markup).toContain('role="tabpanel"');
   });
+
+  it("renders header.hud-top and .vr-back-link before #main-content in DOM order", () => {
+    const headerIndex = markup.indexOf('<header class="hud-top">');
+    const backLinkIndex = markup.indexOf('class="vr-back-link"');
+    const mainIndex = markup.indexOf('<main id="main-content" tabindex="-1">');
+
+    expect(headerIndex).toBeGreaterThan(-1);
+    expect(backLinkIndex).toBeGreaterThan(headerIndex);
+    expect(mainIndex).toBeGreaterThan(headerIndex);
+    expect(backLinkIndex).toBeLessThan(mainIndex);
+  });
 });
 
 describe("HandLabVR mobile drawer focus and Escape handling", () => {
@@ -321,6 +332,46 @@ describe("HandLabVR mobile drawer focus and Escape handling", () => {
     const vrBtn = container.querySelector<HTMLButtonElement>(".shape-btn--vr");
     expect(vrBtn?.disabled).toBe(true);
     expect(vrBtn?.textContent).toContain("VR unavailable");
+
+    delete (navigator as Navigator & { xr?: unknown }).xr;
+  });
+
+  it("places header back link and status banner actions before #main-content in mounted DOM order", async () => {
+    mockViewport(390);
+    Object.defineProperty(navigator, "xr", {
+      value: { isSessionSupported: vi.fn().mockResolvedValue(false) },
+      configurable: true,
+    });
+    const container = await mountVr();
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const header = container.querySelector("header.hud-top");
+    const backLink = container.querySelector(".vr-back-link");
+    const bannerButtons = container.querySelectorAll(
+      "#vr-status-banner button",
+    );
+    const main = container.querySelector("#main-content");
+
+    expect(header).not.toBeNull();
+    expect(backLink).not.toBeNull();
+    expect(bannerButtons.length).toBeGreaterThanOrEqual(2);
+    expect(main).not.toBeNull();
+
+    expect(
+      header!.compareDocumentPosition(main!) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      backLink!.compareDocumentPosition(main!) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    for (const btn of bannerButtons) {
+      expect(
+        btn.compareDocumentPosition(main!) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    }
 
     delete (navigator as Navigator & { xr?: unknown }).xr;
   });

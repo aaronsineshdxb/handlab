@@ -202,6 +202,8 @@ function UnifiedLab() {
   });
   const [studio, setStudio] = useState(false);
   const [studioState, setStudioState] = useState<StudioState>(DEFAULT_STUDIO);
+  const [netOpen, setNetOpen] = useState(false);
+  const [netSpacing, setNetSpacing] = useState(0);
   const [shortcutsOn, setShortcutsOn] = useState(() => loadShortcutsEnabled());
   const [drawer, setDrawer] = useState<DrawerId | null>(null);
   const drawerRef = useRef<DrawerId | null>(drawer);
@@ -228,6 +230,7 @@ function UnifiedLab() {
     source: "camera" | "depth";
     message: string;
     recovery?: string;
+    retryable: boolean;
   } | null>(null);
   const [engineRev, setEngineRev] = useState(0);
   const camLoadingAtRef = useRef(0);
@@ -375,6 +378,7 @@ function UnifiedLab() {
             source: "camera",
             message: mapped.message,
             recovery: mapped.recovery,
+            retryable: mapped.retryable ?? true,
           });
         } else {
           const mapped = mapDepthError(err.error);
@@ -382,6 +386,7 @@ function UnifiedLab() {
             source: "depth",
             message: mapped.message,
             recovery: mapped.recovery,
+            retryable: mapped.retryable ?? true,
           });
         }
       },
@@ -590,6 +595,12 @@ function UnifiedLab() {
   const setClipPos = useCallback((clipPos: number) => {
     setStudioState((s) => ({ ...s, clipPos }));
   }, []);
+  const handleNetOpen = useCallback((open: boolean) => {
+    setNetOpen(open);
+  }, []);
+  const handleNetSpacing = useCallback((spacing: number) => {
+    setNetSpacing(spacing);
+  }, []);
 
   // Live spawn size (ratios vs defaults keep legacy mesh sizes at defaults).
   useEffect(() => {
@@ -684,6 +695,9 @@ function UnifiedLab() {
     (next: LabMode) => {
       const isStudio = next === "studio";
       setStudio(isStudio);
+      if (!isStudio && !FOUNDATIONS.includes(ui.shape)) {
+        engineRef.current?.setShape(FOUNDATIONS[0]);
+      }
       const activeDrawerId = lastDrawerRef.current;
       const activeDrawerEl = activeDrawerId
         ? document.getElementById(`sc-drawer-${activeDrawerId}`)
@@ -699,7 +713,7 @@ function UnifiedLab() {
         }
       }
     },
-    [closeDrawer],
+    [closeDrawer, ui.shape],
   );
 
   const download = (name: string, url: string) => {
@@ -769,6 +783,10 @@ function UnifiedLab() {
   }, []);
 
   const shapes = useMemo(() => (studio ? [...SHAPES] : FOUNDATIONS), [studio]);
+
+  useEffect(() => {
+    engineRef.current?.setAllowedShapes?.(shapes);
+  }, [shapes, engineRev]);
 
   const mid = mathIdFor(ui.shape);
   const shapeLabel = SHAPE_LABELS[ui.shape];
@@ -1018,19 +1036,23 @@ function UnifiedLab() {
                 tone="error"
                 message={asyncError.message}
                 detail={asyncError.recovery}
-                action={{
-                  label: "Retry",
-                  onClick: () => {
-                    const src = asyncError.source;
-                    setAsyncError(null);
-                    if (src === "depth") {
-                      engineRef.current?.setDepthEnabled?.(true);
-                    } else {
-                      camLoadingAtRef.current = performance.now();
-                      void engineRef.current?.enableWebcam();
-                    }
-                  },
-                }}
+                action={
+                  asyncError.retryable
+                    ? {
+                        label: "Retry",
+                        onClick: () => {
+                          const src = asyncError.source;
+                          setAsyncError(null);
+                          if (src === "depth") {
+                            engineRef.current?.setDepthEnabled?.(true);
+                          } else {
+                            camLoadingAtRef.current = performance.now();
+                            void engineRef.current?.enableWebcam();
+                          }
+                        },
+                      }
+                    : undefined
+                }
                 onDismiss={() => setAsyncError(null)}
                 dismissLabel="Dismiss error banner"
               />
@@ -1232,7 +1254,7 @@ function UnifiedLab() {
                     {!ui.depth.enabled
                       ? "Depth AI is off — using palm-size depth estimation."
                       : ui.depth.status === "loading"
-                        ? "Loading Depth Anything V2 weights (~27–50 MB)…"
+                        ? "Loading Depth Anything V2 weights (~19–27 MB)…"
                         : ui.depth.status === "live"
                           ? "Depth AI is live and fused with palm-size depth."
                           : ui.depth.status === "error"
@@ -1658,6 +1680,10 @@ function UnifiedLab() {
             onDetail={setDetail}
             onClipAxis={setClipAxis}
             onClipPos={setClipPos}
+            netOpen={netOpen}
+            netSpacing={netSpacing}
+            onNetOpen={handleNetOpen}
+            onNetSpacing={handleNetSpacing}
           />
         )}
 

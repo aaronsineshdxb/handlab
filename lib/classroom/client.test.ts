@@ -183,7 +183,7 @@ describe("postProgress", () => {
 });
 
 describe("updateClassLesson", () => {
-  it("posts code, token, and lesson to /api/class/lesson", async () => {
+  it("sends code in query, token in x-host-token header, and lesson in body", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(
         JSON.stringify({
@@ -218,12 +218,33 @@ describe("updateClassLesson", () => {
     });
 
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(url).toBe("/api/class/lesson");
+    expect(url).toBe("/api/class/lesson?code=K7M4P");
     expect(init.method).toBe("POST");
-    expect(JSON.parse(String(init.body))).toEqual({
-      code: "K7M4P",
-      token: "tok-1",
-      lesson,
+    expect(init.headers).toEqual({
+      "content-type": "application/json",
+      "x-host-token": "tok-1",
     });
+    expect(JSON.parse(String(init.body))).toEqual({ lesson });
+  });
+
+  it("supports clearing the assigned lesson with lesson: null", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ ok: true, lesson: null }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await updateClassLesson("K7M4P", "tok-1", null);
+    expect(res).toEqual({ ok: true, lesson: null });
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("/api/class/lesson?code=K7M4P");
+    expect(init.headers).toEqual({
+      "content-type": "application/json",
+      "x-host-token": "tok-1",
+    });
+    expect(JSON.parse(String(init.body))).toEqual({ lesson: null });
   });
 });

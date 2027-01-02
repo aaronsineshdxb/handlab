@@ -275,6 +275,7 @@ export class HandLabFallbackEngine {
     },
   });
   private shortcutsEnabled = true;
+  private allowedShapes: readonly ShapeName[] = SHAPES;
 
   constructor(opts: EngineOpts) {
     this.opts = opts;
@@ -419,6 +420,9 @@ export class HandLabFallbackEngine {
   }
   setShortcutsEnabled(on: boolean): void {
     this.shortcutsEnabled = on;
+  }
+  setAllowedShapes(shapes: readonly ShapeName[]): void {
+    this.allowedShapes = shapes;
   }
   toggleSnap(): void {
     this.snapOn = !this.snapOn;
@@ -1391,7 +1395,7 @@ export class HandLabFallbackEngine {
   private handleKeyDown(e: KeyboardEvent): void {
     dispatchSceneKeyDown(e, this.opts.canvas, this, {
       lineMode: this.lineMode,
-      shapes: SHAPES,
+      shapes: this.allowedShapes ?? SHAPES,
       shortcutsEnabled: this.shortcutsEnabled,
       onEscape: () => {
         this.activeLine = null;
