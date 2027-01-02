@@ -534,6 +534,170 @@ describe("TeacherPage lifecycle focus transitions", () => {
     );
     expect(document.activeElement).toBe(confirmCloseBtn);
   });
+
+  it("keeps focus on Switch lesson during and after in-flight requests", async () => {
+    localStorage.setItem(
+      HOSTING_KEY,
+      JSON.stringify({ code: "4G4XD", token: "tok-123" }),
+    );
+    clientMocks.fetchClassState.mockResolvedValue({
+      modified: true,
+      state: sampleState,
+      etag: '"etag-1"',
+    });
+    let resolveSwitch!: (res: {
+      lesson: { id: string; title: string } | null;
+    }) => void;
+    clientMocks.updateClassLesson.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSwitch = resolve;
+        }),
+    );
+
+    const dom = await mountTeacherPage();
+    const switchBtn = findButton(dom, "Switch lesson");
+    switchBtn.focus();
+    expect(document.activeElement).toBe(switchBtn);
+
+    await act(async () => {
+      switchBtn.click();
+      await flushMicrotasks();
+    });
+
+    expect(switchBtn.disabled).toBe(false);
+    expect(switchBtn.getAttribute("aria-disabled")).toBe("true");
+    expect(switchBtn.getAttribute("aria-busy")).toBe("true");
+    expect(document.activeElement).toBe(switchBtn);
+
+    await act(async () => {
+      resolveSwitch({ lesson: { id: "shapes-101", title: "Shapes 101" } });
+      await flushMicrotasks();
+    });
+
+    expect(switchBtn.getAttribute("aria-disabled")).toBeNull();
+    expect(switchBtn.getAttribute("aria-busy")).toBeNull();
+    expect(document.activeElement).toBe(switchBtn);
+  });
+
+  it("renders .teacher-confirm adjacent in DOM order, moves focus in, and returns focus on Escape or Cancel", async () => {
+    localStorage.setItem(
+      HOSTING_KEY,
+      JSON.stringify({ code: "4G4XD", token: "tok-123" }),
+    );
+    clientMocks.fetchClassState.mockResolvedValue({
+      modified: true,
+      state: sampleState,
+      etag: '"etag-1"',
+    });
+
+    const dom = await mountTeacherPage();
+    const closeBtn = findButton(dom, "Close class");
+    const unbindBtn = findButton(dom, "Unbind this desk");
+
+    // Open Close class confirmation
+    closeBtn.focus();
+    act(() => {
+      closeBtn.click();
+    });
+
+    const closeConfirm = dom.querySelector<HTMLDivElement>(
+      '.teacher-confirm[aria-label="Confirm close class"]',
+    )!;
+    expect(closeConfirm).not.toBeNull();
+    expect(closeBtn.nextElementSibling).toBe(closeConfirm);
+    expect(closeConfirm.nextElementSibling).toBe(unbindBtn);
+    expect(document.activeElement).toBe(closeConfirm);
+
+    // Dismiss via Escape -> focus returns to Close class
+    act(() => {
+      closeConfirm.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+    });
+    expect(dom.querySelector(".teacher-confirm")).toBeNull();
+    expect(document.activeElement).toBe(closeBtn);
+
+    // Reopen Close class confirmation and dismiss via Cancel -> focus returns to Close class
+    act(() => {
+      closeBtn.click();
+    });
+    const closeCancelBtn = findButton(dom, "Cancel");
+    closeCancelBtn.focus();
+    act(() => {
+      closeCancelBtn.click();
+    });
+    expect(dom.querySelector(".teacher-confirm")).toBeNull();
+    expect(document.activeElement).toBe(closeBtn);
+
+    // Open Unbind confirmation -> renders immediately after Unbind this desk
+    unbindBtn.focus();
+    act(() => {
+      unbindBtn.click();
+    });
+    const unbindConfirm = dom.querySelector<HTMLDivElement>(
+      '.teacher-confirm[aria-label="Confirm unbind desk"]',
+    )!;
+    expect(unbindConfirm).not.toBeNull();
+    expect(unbindBtn.nextElementSibling).toBe(unbindConfirm);
+    expect(document.activeElement).toBe(unbindConfirm);
+
+    // Dismiss via Escape -> focus returns to Unbind this desk
+    act(() => {
+      unbindConfirm.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+    });
+    expect(dom.querySelector(".teacher-confirm")).toBeNull();
+    expect(document.activeElement).toBe(unbindBtn);
+  });
+
+  it("keeps focus on Confirm close during in-flight closeClass and moves to Start a new class on resolve", async () => {
+    localStorage.setItem(
+      HOSTING_KEY,
+      JSON.stringify({ code: "4G4XD", token: "tok-123" }),
+    );
+    clientMocks.fetchClassState.mockResolvedValue({
+      modified: true,
+      state: sampleState,
+      etag: '"etag-1"',
+    });
+    let resolveClose!: () => void;
+    clientMocks.closeClass.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveClose = resolve;
+        }),
+    );
+
+    const dom = await mountTeacherPage();
+    const closeBtn = findButton(dom, "Close class");
+    act(() => {
+      closeBtn.click();
+    });
+
+    const confirmCloseBtn = findButton(dom, "Confirm close");
+    confirmCloseBtn.focus();
+    expect(document.activeElement).toBe(confirmCloseBtn);
+
+    await act(async () => {
+      confirmCloseBtn.click();
+      await flushMicrotasks();
+    });
+
+    expect(confirmCloseBtn.disabled).toBe(false);
+    expect(confirmCloseBtn.getAttribute("aria-disabled")).toBe("true");
+    expect(confirmCloseBtn.getAttribute("aria-busy")).toBe("true");
+    expect(document.activeElement).toBe(confirmCloseBtn);
+
+    await act(async () => {
+      resolveClose();
+      await flushMicrotasks();
+    });
+
+    const startNewClassBtn = findButton(dom, "Start a new class");
+    expect(document.activeElement).toBe(startNewClassBtn);
+  });
 });
 
 function setNativeInputValue(input: HTMLInputElement, value: string): void {

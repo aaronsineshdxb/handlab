@@ -19,6 +19,8 @@ interface ButtonBaseProps {
 export type ButtonAsButtonProps = ButtonBaseProps &
   Omit<ButtonHTMLAttributes<HTMLButtonElement>, "className" | "children"> & {
     href?: undefined;
+    /** Focus-preserving busy state: sets aria-busy and aria-disabled, omits native disabled, and suppresses activation. */
+    loading?: boolean;
     ref?: Ref<HTMLButtonElement>;
   };
 
@@ -72,12 +74,27 @@ export default function Button(props: ButtonProps) {
     active: _active,
     className: _className,
     children: _children,
+    loading,
+    disabled,
+    onClick,
+    "aria-disabled": ariaDisabled,
+    "aria-busy": ariaBusy,
     ref,
     type = "button",
     ...buttonProps
   } = props;
+  const suppress = loading || ariaDisabled === true || ariaDisabled === "true";
   return (
-    <button ref={ref} type={type} className={classes} {...buttonProps}>
+    <button
+      ref={ref}
+      type={type}
+      className={classes}
+      disabled={loading ? undefined : disabled}
+      aria-disabled={loading ? true : ariaDisabled}
+      aria-busy={loading ? true : ariaBusy}
+      onClick={suppress ? (e) => e.preventDefault() : onClick}
+      {...buttonProps}
+    >
       {children}
     </button>
   );

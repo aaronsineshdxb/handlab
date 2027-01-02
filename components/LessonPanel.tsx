@@ -183,6 +183,9 @@ function LessonPanel({
   const stepHeadingRef = useRef<HTMLHeadingElement>(null);
   const backBtnRef = useRef<HTMLButtonElement>(null);
   const nextBtnRef = useRef<HTMLButtonElement>(null);
+  const lessonBtnMapRef = useRef(new Map<string, HTMLButtonElement>());
+  const activeLessonBtnRef = useRef<HTMLButtonElement | null>(null);
+  const firstLessonBtnRef = useRef<HTMLButtonElement | null>(null);
   const requestFocus = useFocusTransition();
   const { announce } = useStatusAnnouncer();
   const visibleStepIndexes = lesson
@@ -341,6 +344,39 @@ function LessonPanel({
       ? `Resume · Step ${resumeStepIdx + 1}`
       : `Step ${activeStepNumber} of ${totalVisibleSteps}`;
   const completionScorePercent = progress ? scorePercent : 100;
+  const prevFinalStepCompleteRef = useRef(isFinalStepComplete);
+
+  useEffect(() => {
+    if (isFinalStepComplete && !prevFinalStepCompleteRef.current && lesson) {
+      announce(
+        `${lesson.title} complete. Score: ${completionScorePercent}%.`,
+        "polite",
+      );
+    }
+    prevFinalStepCompleteRef.current = isFinalStepComplete;
+  }, [announce, completionScorePercent, isFinalStepComplete, lesson]);
+
+  const setLessonBtnRef =
+    (id: string) =>
+    (el: HTMLButtonElement | null): void => {
+      if (el) {
+        lessonBtnMapRef.current.set(id, el);
+      } else {
+        lessonBtnMapRef.current.delete(id);
+      }
+    };
+
+  const primeLessonListRefs = (targetLessonId: string): void => {
+    activeLessonBtnRef.current =
+      lessonBtnMapRef.current.get(targetLessonId) ?? null;
+    firstLessonBtnRef.current = null;
+    for (const el of lessonBtnMapRef.current.values()) {
+      if (el.isConnected && !el.disabled) {
+        firstLessonBtnRef.current = el;
+        break;
+      }
+    }
+  };
 
   const resetQuiz = () => {
     setCompletedQuizKey(null);
@@ -427,6 +463,7 @@ function LessonPanel({
             {lessons.map(({ id, title, level }) => (
               <Button
                 key={id}
+                ref={setLessonBtnRef(id)}
                 variant="compact"
                 active={active === id}
                 aria-pressed={active === id}
@@ -474,6 +511,7 @@ function LessonPanel({
                     return (
                       <li key={id}>
                         <Button
+                          ref={setLessonBtnRef(id)}
                           variant="compact"
                           active={active === id}
                           aria-pressed={active === id}
@@ -716,6 +754,13 @@ function LessonPanel({
                     }
                     onClick={() => {
                       if (!nextLessonCandidate.unlocked) return;
+                      primeLessonListRefs(nextLessonCandidate.lesson.id);
+                      requestFocus([
+                        stepHeadingRef,
+                        backBtnRef,
+                        activeLessonBtnRef,
+                        firstLessonBtnRef,
+                      ]);
                       resetQuiz();
                       onSelect(nextLessonCandidate.lesson.id);
                     }}
@@ -726,6 +771,13 @@ function LessonPanel({
                 <Button
                   variant="secondary"
                   onClick={() => {
+                    primeLessonListRefs(lesson.id);
+                    requestFocus([
+                      activeLessonBtnRef,
+                      firstLessonBtnRef,
+                      stepHeadingRef,
+                      backBtnRef,
+                    ]);
                     resetQuiz();
                     onSelect(lesson.id);
                   }}

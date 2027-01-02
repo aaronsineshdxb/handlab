@@ -41,8 +41,10 @@ type BannerError = {
 
 type Hosting = { code: string; token: string };
 
-function buildJoinUrl(origin: string, classCode: string): string {
-  return `${origin}/?class=${encodeURIComponent(classCode)}`;
+const loadClient = () => import("../../lib/classroom/client");
+
+function buildJoinUrl(classCode: string): string {
+  return `${window.location.origin}/?class=${encodeURIComponent(classCode)}`;
 }
 
 function isLoopbackUrl(url: string): boolean {
@@ -63,47 +65,38 @@ function relativeTime(ts: number): string {
 const tickListeners = new Set<() => void>();
 let tickTimer: ReturnType<typeof setInterval> | null = null;
 
-function isDocumentHidden(): boolean {
-  return typeof document !== "undefined" && document.hidden;
-}
+const isDocumentHidden = (): boolean =>
+  typeof document !== "undefined" && document.hidden;
 
-function stopTickTimer(): void {
-  if (tickTimer !== null) {
+function syncTickTimer(): void {
+  const active = tickListeners.size > 0 && !isDocumentHidden();
+  if (active && tickTimer === null) {
+    tickTimer = setInterval(() => {
+      if (isDocumentHidden()) syncTickTimer();
+      else tickListeners.forEach((fn) => fn());
+    }, 5000);
+  } else if (!active && tickTimer !== null) {
     clearInterval(tickTimer);
     tickTimer = null;
   }
 }
 
-function startTickTimer(): void {
-  if (tickTimer !== null || isDocumentHidden()) return;
-  tickTimer = setInterval(() => {
-    if (isDocumentHidden()) stopTickTimer();
-    else tickListeners.forEach((fn) => fn());
-  }, 5000);
-}
-
 function onTickVisibility(): void {
-  if (isDocumentHidden()) stopTickTimer();
-  else {
-    tickListeners.forEach((fn) => fn());
-    startTickTimer();
-  }
+  if (!isDocumentHidden()) tickListeners.forEach((fn) => fn());
+  syncTickTimer();
 }
 
 function subscribeTimeTick(listener: () => void): () => void {
-  const first = tickListeners.size === 0;
-  tickListeners.add(listener);
-  if (first && typeof document !== "undefined") {
+  if (tickListeners.size === 0 && typeof document !== "undefined") {
     document.addEventListener("visibilitychange", onTickVisibility);
   }
-  startTickTimer();
+  tickListeners.add(listener);
+  syncTickTimer();
   return () => {
     tickListeners.delete(listener);
-    if (tickListeners.size === 0) {
-      stopTickTimer();
-      if (typeof document !== "undefined") {
-        document.removeEventListener("visibilitychange", onTickVisibility);
-      }
+    syncTickTimer();
+    if (tickListeners.size === 0 && typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", onTickVisibility);
     }
   };
 }
@@ -143,9 +136,9 @@ export default function TeacherPage() {
   const liveLessonId = useId();
   const lessonSelectRef = useRef<HTMLSelectElement>(null);
   const importBtnRef = useRef<HTMLButtonElement>(null);
-  const hostBtnRef = useRef<HTMLButtonElement>(null);
   const liveSectionRef = useRef<HTMLElement>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
+  const confirmRegionRef = useRef<HTMLDivElement>(null);
   const confirmCloseBtnRef = useRef<HTMLButtonElement>(null);
   const unbindBtnRef = useRef<HTMLButtonElement>(null);
   const requestFocus = useFocusTransition();
@@ -170,7 +163,7 @@ export default function TeacherPage() {
     return stopPolling;
   }, []);
 
-  const resetDesk = useCallback((): void => {
+  const resetDesk = (): void => {
     // Unbinding must work with site data blocked too.
     try {
       localStorage.removeItem(HOSTING_KEY);
@@ -187,7 +180,7 @@ export default function TeacherPage() {
     setPendingAction(null);
     setBannerError(null);
     setHostError(null);
-  }, [importedLesson, requestFocus]);
+  };
 
   const code = hosting?.code ?? "";
   // "localhost" resolves to each student's own device: a teacher who opened
@@ -195,17 +188,17 @@ export default function TeacherPage() {
   const loopbackUrl = isLoopbackUrl(joinUrl);
 
   useEffect(() => {
-    setHostSecret(readHostSecret());
+    try {
+      setHostSecret(sessionStorage.getItem(HOST_SECRET_KEY) ?? "");
+    } catch {
+      /* private mode */
+    }
   }, []);
 
   // The desk can bind from localStorage after a reload (mid-class refresh),
   // so the join URL is derived here rather than only when Host is pressed.
   useEffect(() => {
-    if (hosting) {
-      setJoinUrl(buildJoinUrl(window.location.origin, hosting.code));
-    } else {
-      setJoinUrl("");
-    }
+    setJoinUrl(hosting ? buildJoinUrl(hosting.code) : "");
   }, [hosting]);
 
   // Roster poll while a class is live.
@@ -247,7 +240,7 @@ export default function TeacherPage() {
       let shouldScheduleNext = true;
 
       try {
-        const { fetchClassState } = await import("../../lib/classroom/client");
+        const { fetchClassState } = await loadClient();
         const res = await fetchClassState(
           hosting.code,
           hosting.token,
@@ -323,14 +316,14 @@ export default function TeacherPage() {
     };
   }, [hosting, ended, pollStopped, requestFocus, applyClassroomError]);
 
-  const resolveSelectedLesson =
-    useCallback(async (): Promise<Lesson | null> => {
-      if (importedLesson) return importedLesson;
-      const { LESSONS } = await import("../../lib/lessons/lessons.geometry");
-      return LESSONS.find(({ id }) => id === lessonChoice) ?? null;
-    }, [importedLesson, lessonChoice]);
+  const resolveSelectedLesson = async (): Promise<Lesson | null> => {
+    if (importedLesson) return importedLesson;
+    const { LESSONS } = await import("../../lib/lessons/lessons.geometry");
+    return LESSONS.find(({ id }) => id === lessonChoice) ?? null;
+  };
 
-  const host = useCallback(async (): Promise<void> => {
+  const host = async (): Promise<void> => {
+    if (busy) return;
     const trimmedSecret = hostSecret.trim();
     if (!trimmedSecret) {
       setHostError(
@@ -338,14 +331,13 @@ export default function TeacherPage() {
       );
       return;
     }
-    const returnFocusToHost = document.activeElement === hostBtnRef.current;
     setBusyAction("host");
     setHostError(null);
     setBannerError(null);
     setPollStopped(false);
     try {
       const lesson = await resolveSelectedLesson();
-      const { hostClass } = await import("../../lib/classroom/client");
+      const { hostClass } = await loadClient();
       const res = await hostClass(lesson, trimmedSecret);
       try {
         localStorage.setItem(HOSTING_KEY, JSON.stringify(res));
@@ -355,28 +347,21 @@ export default function TeacherPage() {
       requestFocus(liveSectionRef);
       setBannerError(null);
       setHosting(res);
-      setJoinUrl(buildJoinUrl(window.location.origin, res.code));
+      setJoinUrl(buildJoinUrl(res.code));
     } catch (err) {
       setHostError(err instanceof Error ? err.message : "could not host");
-      if (
-        returnFocusToHost &&
-        (document.activeElement === document.body ||
-          document.activeElement === hostBtnRef.current)
-      ) {
-        requestFocus(hostBtnRef);
-      }
     } finally {
       setBusyAction(null);
     }
-  }, [hostSecret, requestFocus, resolveSelectedLesson]);
+  };
 
-  const switchLesson = useCallback(async (): Promise<void> => {
-    if (!hosting || ended) return;
+  const switchLesson = async (): Promise<void> => {
+    if (!hosting || ended || busy) return;
     setBusyAction("switch");
     setBannerError(null);
     try {
       const lesson = await resolveSelectedLesson();
-      const { updateClassLesson } = await import("../../lib/classroom/client");
+      const { updateClassLesson } = await loadClient();
       const res = await updateClassLesson(hosting.code, hosting.token, lesson);
       etagRef.current = null;
       setState((prev) => (prev ? { ...prev, lesson: res.lesson } : prev));
@@ -387,32 +372,23 @@ export default function TeacherPage() {
     } finally {
       setBusyAction(null);
     }
-  }, [hosting, ended, resolveSelectedLesson, announce, applyClassroomError]);
+  };
 
-  const close = useCallback(async (): Promise<void> => {
-    if (!hosting) return;
-    const returnFocusToConfirm =
-      document.activeElement === confirmCloseBtnRef.current;
+  const close = async (): Promise<void> => {
+    if (!hosting || busy) return;
     setBusyAction("close");
     try {
-      const { closeClass } = await import("../../lib/classroom/client");
+      const { closeClass } = await loadClient();
       await closeClass(hosting.code, hosting.token);
       requestFocus(unbindBtnRef);
       setEnded(true);
       setPendingAction(null);
     } catch (err) {
       applyClassroomError(err);
-      if (
-        returnFocusToConfirm &&
-        (document.activeElement === document.body ||
-          document.activeElement === confirmCloseBtnRef.current)
-      ) {
-        requestFocus(confirmCloseBtnRef);
-      }
     } finally {
       setBusyAction(null);
     }
-  }, [hosting, requestFocus, applyClassroomError]);
+  };
 
   const onImportLesson = async (f: File): Promise<void> => {
     let parsed: unknown;
@@ -502,8 +478,19 @@ export default function TeacherPage() {
   }, [announce, ended]);
 
   const live = !ended && !pollStopped;
-  const togglePending = (action: "close" | "unbind"): void =>
-    setPendingAction((cur) => (cur === action ? null : action));
+  const busyAttr = busy || undefined;
+  const setConfirm = (next: "close" | "unbind" | null): void => {
+    if (busy) return;
+    if (next === null) {
+      if (pendingAction) {
+        requestFocus(pendingAction === "close" ? closeBtnRef : unbindBtnRef);
+        setPendingAction(null);
+      }
+      return;
+    }
+    if (pendingAction !== next) requestFocus(confirmRegionRef);
+    setPendingAction(pendingAction === next ? null : next);
+  };
 
   const errorBanner = bannerError ? (
     <StatusBanner
@@ -519,6 +506,68 @@ export default function TeacherPage() {
       onDismiss={bannerError.fatal ? undefined : () => setBannerError(null)}
     />
   ) : null;
+
+  const renderConfirm = (action: "close" | "unbind") => {
+    const isClose = action === "close";
+    return (
+      <div
+        ref={confirmRegionRef}
+        tabIndex={-1}
+        className="teacher-confirm"
+        role="region"
+        aria-label={isClose ? "Confirm close class" : "Confirm unbind desk"}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.preventDefault();
+            setConfirm(null);
+          }
+        }}
+      >
+        <p className="teacher-confirm__text">
+          {isClose ? (
+            <>
+              <b>Close this live class?</b> Students will no longer be able to
+              join or submit progress. You can still export the CSV afterward.
+            </>
+          ) : (
+            <>
+              <b>Unbind this desk from the live class?</b> Unbinding removes the
+              local host token from this browser and cannot be recovered, which
+              strands the live session unless you close the class first.
+            </>
+          )}
+        </p>
+        <div className="teacher-confirm__actions">
+          <button
+            ref={isClose ? confirmCloseBtnRef : undefined}
+            type="button"
+            className="btn danger-solid"
+            aria-disabled={busyAttr}
+            aria-busy={isClose ? busyAction === "close" : undefined}
+            onClick={() => {
+              if (busy) return;
+              if (isClose) void close();
+              else resetDesk();
+            }}
+          >
+            {isClose
+              ? busyAction === "close"
+                ? "Closing class…"
+                : "Confirm close"
+              : "Confirm unbind"}
+          </button>
+          <button
+            type="button"
+            className="btn ghost"
+            aria-disabled={busyAttr}
+            onClick={() => setConfirm(null)}
+          >
+            Cancel
+          </button>
+        </div>
+      </div>
+    );
+  };
 
   const renderLessonRow = (live: boolean) => (
     <div className="teacher-row">
@@ -540,7 +589,7 @@ export default function TeacherPage() {
       <Button
         ref={live ? undefined : importBtnRef}
         variant="secondary"
-        disabled={live && busy}
+        aria-disabled={live ? busyAttr : undefined}
         onClick={() => fileRef.current?.click()}
       >
         Import lesson JSON
@@ -548,7 +597,7 @@ export default function TeacherPage() {
       {importedLesson && (
         <Button
           variant="secondary"
-          disabled={live && busy}
+          aria-disabled={live ? busyAttr : undefined}
           onClick={() => {
             if (!live) requestFocus(lessonSelectRef);
             setImportedLesson(null);
@@ -560,7 +609,8 @@ export default function TeacherPage() {
       {live && (
         <Button
           variant="primary"
-          disabled={busy}
+          loading={busyAction === "switch"}
+          aria-disabled={busyAttr}
           onClick={() => void switchLesson()}
         >
           Switch lesson
@@ -636,7 +686,12 @@ export default function TeacherPage() {
                   onChange={(e) => {
                     const next = e.target.value;
                     setHostSecret(next);
-                    saveHostSecret(next);
+                    try {
+                      if (next) sessionStorage.setItem(HOST_SECRET_KEY, next);
+                      else sessionStorage.removeItem(HOST_SECRET_KEY);
+                    } catch {
+                      /* private mode */
+                    }
                     setHostError(null);
                   }}
                   aria-required="true"
@@ -646,12 +701,10 @@ export default function TeacherPage() {
               )}
             </FormField>
             <Button
-              ref={hostBtnRef}
               type="submit"
               variant="primary"
               className="teacher-host-btn"
-              disabled={busy}
-              aria-busy={busyAction === "host"}
+              loading={busyAction === "host"}
             >
               {busyAction === "host" ? "Hosting class…" : "Host a class"}
             </Button>
@@ -788,88 +841,33 @@ export default function TeacherPage() {
             </Button>
             <div className="teacher-actions__danger">
               {live && (
-                <button
-                  ref={closeBtnRef}
-                  type="button"
-                  className="btn danger"
-                  disabled={busy}
-                  aria-expanded={pendingAction === "close"}
-                  onClick={() => togglePending("close")}
-                >
-                  Close class
-                </button>
+                <>
+                  <button
+                    ref={closeBtnRef}
+                    type="button"
+                    className="btn danger"
+                    aria-disabled={busyAttr}
+                    aria-expanded={pendingAction === "close"}
+                    onClick={() => setConfirm("close")}
+                  >
+                    Close class
+                  </button>
+                  {pendingAction === "close" && renderConfirm("close")}
+                </>
               )}
               <button
                 ref={unbindBtnRef}
                 type="button"
                 className={live ? "btn danger" : "btn ghost"}
-                disabled={live && busy}
+                aria-disabled={live ? busyAttr : undefined}
                 aria-expanded={live ? pendingAction === "unbind" : undefined}
-                onClick={live ? () => togglePending("unbind") : resetDesk}
+                onClick={live ? () => setConfirm("unbind") : resetDesk}
               >
                 {live ? "Unbind this desk" : "Start a new class"}
               </button>
+              {live && pendingAction === "unbind" && renderConfirm("unbind")}
             </div>
           </div>
-          {live && pendingAction && (
-            <div
-              className="teacher-confirm"
-              role="region"
-              aria-label={
-                pendingAction === "close"
-                  ? "Confirm close class"
-                  : "Confirm unbind desk"
-              }
-            >
-              {pendingAction === "close" ? (
-                <p className="teacher-confirm__text">
-                  <b>Close this live class?</b> Students will no longer be able
-                  to join or submit progress. You can still export the CSV
-                  afterward.
-                </p>
-              ) : (
-                <p className="teacher-confirm__text">
-                  <b>Unbind this desk from the live class?</b> Unbinding removes
-                  the local host token from this browser and cannot be
-                  recovered, which strands the live session unless you close the
-                  class first.
-                </p>
-              )}
-              <div className="teacher-confirm__actions">
-                {pendingAction === "close" ? (
-                  <button
-                    ref={confirmCloseBtnRef}
-                    type="button"
-                    className="btn danger-solid"
-                    disabled={busy}
-                    aria-busy={busyAction === "close"}
-                    onClick={() => void close()}
-                  >
-                    {busyAction === "close"
-                      ? "Closing class…"
-                      : "Confirm close"}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="btn danger-solid"
-                    disabled={busy}
-                    onClick={resetDesk}
-                  >
-                    Confirm unbind
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="btn ghost"
-                  disabled={busy}
-                  onClick={() => setPendingAction(null)}
-                >
-                  Cancel
-                </button>
-              </div>
-            </div>
-          )}
           {errorBanner}
         </section>
       )}
@@ -880,37 +878,14 @@ export default function TeacherPage() {
 const HOSTING_KEY = "handlab.teacher.v1";
 const HOST_SECRET_KEY = "handlab.hostSecret.v1";
 
-function readHostSecret(): string {
-  try {
-    return sessionStorage.getItem(HOST_SECRET_KEY) ?? "";
-  } catch {
-    return "";
-  }
-}
-
-function saveHostSecret(value: string): void {
-  try {
-    if (value) sessionStorage.setItem(HOST_SECRET_KEY, value);
-    else sessionStorage.removeItem(HOST_SECRET_KEY);
-  } catch {
-    /* private mode */
-  }
-}
-
 function readHosting(): Hosting | null {
   try {
-    const raw = localStorage.getItem(HOSTING_KEY);
-    if (!raw) return null;
-    const parsed: unknown = JSON.parse(raw);
-    if (
-      parsed &&
-      typeof parsed === "object" &&
-      typeof (parsed as Hosting).code === "string" &&
-      typeof (parsed as Hosting).token === "string"
-    ) {
-      return parsed as Hosting;
-    }
-    return null;
+    const p = JSON.parse(
+      localStorage.getItem(HOSTING_KEY) || "null",
+    ) as Partial<Hosting> | null;
+    return p && typeof p.code === "string" && typeof p.token === "string"
+      ? { code: p.code, token: p.token }
+      : null;
   } catch {
     return null;
   }

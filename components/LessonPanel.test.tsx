@@ -7,6 +7,7 @@ import type { Lesson, Progress } from "../lib/lessons/types";
 import * as checks from "../lib/lessons/checks";
 import type { SceneSnap } from "../lib/lessons/checks";
 import LessonPanel, { getVisibleStepIndexes } from "./LessonPanel";
+import { LiveAnnouncerProvider } from "./LiveAnnouncer";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -359,6 +360,116 @@ describe("LessonPanel completion summary card", () => {
     )?.[0];
     expect(nextLessonBtn).toBeDefined();
     expect(nextLessonBtn).toContain('disabled=""');
+  });
+
+  it("announces lesson completion once through LiveAnnouncer without stealing focus and transfers focus on Next lesson / Back to lessons", () => {
+    vi.useFakeTimers();
+    const gatedLesson: Lesson = {
+      id: "gated-1",
+      title: "Gated Shapes",
+      level: "intro",
+      objectives: ["Place a cube"],
+      steps: [
+        {
+          id: "g1",
+          title: "Place a cube",
+          prompt: "Place one cube.",
+          level: "intro",
+          checks: [{ kind: "place-count", shape: "cube", count: 1 }],
+        },
+      ],
+    };
+
+    const doneSnap: SceneSnap = {
+      objects: [{ s: "cube" }],
+      chains: [],
+      quizAnswers: {},
+    };
+
+    let setSnapOuter!: (s: SceneSnap) => void;
+    function Harness() {
+      const [active, setActive] = useState<string | null>(gatedLesson.id);
+      const [stepIdx, setStepIdx] = useState(0);
+      const [snap, setSnap] = useState<SceneSnap>(emptySnap);
+      setSnapOuter = setSnap;
+      return (
+        <LiveAnnouncerProvider>
+          <button id="keep-focus-btn" type="button">
+            Keep focus
+          </button>
+          <LessonPanel
+            lessons={[gatedLesson, secondLesson]}
+            active={active}
+            stepIdx={stepIdx}
+            snap={snap}
+            onSelect={(id) => {
+              setActive((cur) => (cur === id ? null : id));
+              setStepIdx(0);
+            }}
+            onNext={setStepIdx}
+            onBack={setStepIdx}
+          />
+        </LiveAnnouncerProvider>
+      );
+    }
+
+    try {
+      container = document.createElement("div");
+      document.body.append(container);
+      root = createRoot(container);
+      act(() => {
+        root!.render(<Harness />);
+      });
+
+      const keepFocusBtn =
+        container.querySelector<HTMLButtonElement>("#keep-focus-btn")!;
+      keepFocusBtn.focus();
+      expect(document.activeElement).toBe(keepFocusBtn);
+
+      // Complete the final step -> emits one polite announcement without moving focus
+      act(() => {
+        setSnapOuter(doneSnap);
+      });
+      act(() => {
+        vi.advanceTimersByTime(40);
+      });
+
+      const polite = container.querySelector('[data-live-announcer="polite"]');
+      expect(polite?.textContent).toBe("Gated Shapes complete. Score: 100%.");
+      expect(document.activeElement).toBe(keepFocusBtn);
+
+      // Activate Next lesson -> moves focus to the new lesson's step heading
+      const nextLessonBtn = [...container.querySelectorAll("button")].find(
+        (b) => b.textContent === "Next lesson: Measure & Close",
+      ) as HTMLButtonElement;
+      nextLessonBtn.focus();
+      act(() => {
+        nextLessonBtn.click();
+      });
+
+      const stepHeading = [...container.querySelectorAll("h3")].find(
+        (h) => h.textContent === "Step 1 of 1",
+      ) as HTMLHeadingElement;
+      expect(stepHeading).toBeDefined();
+      expect(document.activeElement).toBe(stepHeading);
+
+      // Activate Back to lessons -> unmounts completion card and moves focus to lesson-list button
+      const backToLessonsBtn = [...container.querySelectorAll("button")].find(
+        (b) => b.textContent === "Back to lessons",
+      ) as HTMLButtonElement;
+      backToLessonsBtn.focus();
+      act(() => {
+        backToLessonsBtn.click();
+      });
+
+      expect(container.querySelector("section.lesson-complete")).toBeNull();
+      expect(document.activeElement).not.toBe(document.body);
+      expect(document.activeElement?.textContent).toBe(
+        "Measure & Close · intro",
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

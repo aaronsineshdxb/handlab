@@ -189,6 +189,59 @@ describe("ClassCard focus transitions", () => {
     expect(codeInput).not.toBeNull();
     expect(document.activeElement).toBe(codeInput);
   });
+
+  it("keeps focus on Join with aria-busy and aria-disabled during a failing join request", async () => {
+    let rejectJoin!: (err: Error) => void;
+    clientMocks.joinClass.mockReturnValue(
+      new Promise((_resolve, reject) => {
+        rejectJoin = reject;
+      }),
+    );
+
+    const dom = mountHarness(null);
+    const codeInput = dom.querySelector(
+      'input[aria-label="Class code"]',
+    ) as HTMLInputElement;
+    const nameInput = dom.querySelector(
+      'input[aria-label="Your name"]',
+    ) as HTMLInputElement;
+    const joinBtn = [...dom.querySelectorAll("button")].find(
+      (b) => b.textContent === "Join",
+    ) as HTMLButtonElement;
+
+    setNativeValue(codeInput, "ABCDE");
+    setNativeValue(nameInput, "Ada");
+    joinBtn.focus();
+    expect(document.activeElement).toBe(joinBtn);
+
+    act(() => {
+      joinBtn.click();
+    });
+
+    // While in flight: native disabled is omitted so keyboard focus stays on Join.
+    expect(joinBtn.disabled).toBe(false);
+    expect(joinBtn.getAttribute("aria-disabled")).toBe("true");
+    expect(joinBtn.getAttribute("aria-busy")).toBe("true");
+    expect(document.activeElement).toBe(joinBtn);
+
+    // Duplicate clicks while loading are suppressed.
+    act(() => {
+      joinBtn.click();
+    });
+    expect(clientMocks.joinClass).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      rejectJoin(new Error("class not found"));
+      await Promise.resolve();
+    });
+
+    expect(dom.querySelector('[role="alert"]')?.textContent).toBe(
+      "class not found",
+    );
+    expect(joinBtn.getAttribute("aria-disabled")).toBeNull();
+    expect(joinBtn.getAttribute("aria-busy")).toBeNull();
+    expect(document.activeElement).toBe(joinBtn);
+  });
 });
 
 describe("ClassCard accessibility", () => {
