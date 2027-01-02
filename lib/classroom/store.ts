@@ -45,6 +45,10 @@ import {
 /** Sessions expire 12 h after creation; prune runs opportunistically on host. */
 export const CLASS_TTL_MS = 12 * 60 * 60 * 1000;
 
+/** Debounce window for suppressing redundant disk rewrites when a progress
+ *  upload leaves every stored progress field unchanged. */
+export const PROGRESS_NOOP_DEBOUNCE_MS = 5_000;
+
 /** Bound concurrent file reads during pruneExpired so large directories do not
  *  exhaust file descriptors. */
 const PRUNE_CONCURRENCY = 16;
@@ -592,6 +596,7 @@ export async function recordProgress(
     if (!student) {
       return { ok: false, status: 404, error: "join the class first" };
     }
+    const now = Date.now();
     // Built field by field. A spread would copy every extra key the client
     // sent into the session file (isEntry only checks the known ones), and
     // the numbers are clamped so one upload cannot put 1e308 on the roster.
@@ -602,7 +607,7 @@ export async function recordProgress(
       score: Math.min(Math.max(entry.score, 0), 1),
       // Server clock — the teacher's "last activity" column must not depend
       // on each student's device clock being right.
-      updatedAt: Date.now(),
+      updatedAt: now,
     };
     if (entry.hintsUsed !== undefined) {
       cleanEntry.hintsUsed = boundedInt(entry.hintsUsed, MAX_HINTS);
@@ -610,6 +615,33 @@ export async function recordProgress(
     const prev = Object.hasOwn(student.progress, cleanEntry.lessonId)
       ? student.progress[cleanEntry.lessonId]
       : undefined;
+    // Merge, don't replace: hint/ghost events ride the same endpoint as
+    // completions, and a step-0 hint must never regress a completed record.
+    // Completion is monotonic (best attempt so far); only hints + timestamp
+    // are taken unconditionally.
+    const merged: ClassProgressEntry = prev
+      ? {
+          lessonId: cleanEntry.lessonId,
+          stepIdx: Math.max(prev.stepIdx, cleanEntry.stepIdx),
+          done: prev.done || cleanEntry.done,
+          score: Math.max(prev.score, cleanEntry.score),
+          updatedAt: cleanEntry.updatedAt,
+          hintsUsed: Math.max(prev.hintsUsed ?? 0, cleanEntry.hintsUsed ?? 0),
+        }
+      : cleanEntry;
+    // Skip redundant atomic rewrites when no progress field changed and the
+    // student's last-activity timestamp was refreshed recently.
+    if (
+      prev &&
+      merged.stepIdx === prev.stepIdx &&
+      merged.done === prev.done &&
+      merged.score === prev.score &&
+      (merged.hintsUsed ?? 0) === (prev.hintsUsed ?? 0) &&
+      now - student.updatedAt >= 0 &&
+      now - student.updatedAt < PROGRESS_NOOP_DEBOUNCE_MS
+    ) {
+      return { ok: true, session };
+    }
     // Keep the map bounded: a client may post an entry for any lesson id, so
     // without a ceiling one student could grow the session file without limit
     // (and every later write re-reads and rewrites the whole file).
@@ -624,25 +656,8 @@ export async function recordProgress(
       }
       if (oldestId !== null) delete student.progress[oldestId];
     }
-    // Merge, don't replace: hint/ghost events ride the same endpoint as
-    // completions, and a step-0 hint must never regress a completed record.
-    // Completion is monotonic (best attempt so far); only hints + timestamp
-    // are taken unconditionally.
-    setOwn(
-      student.progress,
-      cleanEntry.lessonId,
-      prev
-        ? {
-            lessonId: cleanEntry.lessonId,
-            stepIdx: Math.max(prev.stepIdx, cleanEntry.stepIdx),
-            done: prev.done || cleanEntry.done,
-            score: Math.max(prev.score, cleanEntry.score),
-            updatedAt: cleanEntry.updatedAt,
-            hintsUsed: Math.max(prev.hintsUsed ?? 0, cleanEntry.hintsUsed ?? 0),
-          }
-        : cleanEntry,
-    );
-    student.updatedAt = Date.now();
+    setOwn(student.progress, cleanEntry.lessonId, merged);
+    student.updatedAt = now;
     if (!(await saveSession(session))) {
       return { ok: false, status: 500, error: "classroom storage unavailable" };
     }
