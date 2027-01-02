@@ -167,6 +167,16 @@ describe(".github/workflows/release.yml", () => {
     expect(verifySection).toContain("- run: npm ci");
     expect(verifySection).toContain("- run: npm run audit");
     expect(verifySection).toContain("- run: npm run lint");
+    expect(verifySection).toContain("- run: npm run format:check");
+    expect(verifySection).toMatch(/actions\/cache@[0-9a-f]{40}/);
+    expect(verifySection).toContain("path: .next/cache");
+    expect(verifySection).toContain("id: gz-cache");
+    expect(verifySection).toContain("public/wasm/gz");
+    expect(verifySection).toContain("public/models/gz");
+    expect(verifySection).toContain("public/ort/gz");
+    expect(verifySection).toContain(
+      "if: steps.gz-cache.outputs.cache-hit == 'true'",
+    );
     expect(verifySection).toContain("- run: npm run build");
     expect(verifySection).toContain("NODE_ENV: production");
     expect(verifySection).toContain('CI_SKIP_NEXT_CHECKS: "1"');
@@ -175,33 +185,79 @@ describe(".github/workflows/release.yml", () => {
 
     const auditIdx = verifySection.indexOf("- run: npm run audit");
     const lintIdx = verifySection.indexOf("- run: npm run lint");
+    const formatCheckIdx = verifySection.indexOf("- run: npm run format:check");
+    const nextCacheIdx = verifySection.indexOf("path: .next/cache");
+    const gzCacheIdx = verifySection.indexOf("id: gz-cache");
+    const gzRefreshIdx = verifySection.indexOf(
+      "if: steps.gz-cache.outputs.cache-hit == 'true'",
+    );
     const buildIdx = verifySection.indexOf("- run: npm run build");
     const typecheckIdx = verifySection.indexOf("- run: npm run typecheck");
     const testIdx = verifySection.indexOf("- run: npm test");
 
     expect(auditIdx).toBeLessThan(lintIdx);
-    expect(lintIdx).toBeLessThan(buildIdx);
+    expect(lintIdx).toBeLessThan(formatCheckIdx);
+    expect(formatCheckIdx).toBeLessThan(nextCacheIdx);
+    expect(nextCacheIdx).toBeLessThan(gzCacheIdx);
+    expect(gzCacheIdx).toBeLessThan(gzRefreshIdx);
+    expect(gzRefreshIdx).toBeLessThan(buildIdx);
     expect(buildIdx).toBeLessThan(typecheckIdx);
     expect(typecheckIdx).toBeLessThan(testIdx);
-    expect(verifySection).not.toContain("public/wasm/handlab_sw3d.wasm");
+
+    const gzCacheSection = verifySection.slice(gzCacheIdx, gzRefreshIdx);
+    expect(gzCacheSection).toContain("scripts/compress-assets.mjs");
+    expect(gzCacheSection).not.toContain("restore-keys:");
+
+    // Cache keys in `verify` may hash `public/wasm/handlab_sw3d.wasm`, but
+    // `verify` must never package or upload release artifacts.
+    const verifyWasmLines = verifySection
+      .split("\n")
+      .filter((line) => line.includes("public/wasm/handlab_sw3d.wasm"));
+    expect(verifyWasmLines.length).toBeGreaterThan(0);
+    for (const line of verifyWasmLines) {
+      expect(line).toMatch(/^\s*key:.*hashFiles\(/);
+    }
     expect(verifySection).not.toContain("release-artifacts");
+    expect(verifySection).not.toContain("SHA256SUMS.txt");
     expect(verifySection).not.toContain("actions/upload-artifact");
 
     expect(verifyRustSection).toMatch(/dtolnay\/rust-toolchain@[0-9a-f]{40}/);
     expect(verifyRustSection).toContain("toolchain: 1.99.1");
     expect(verifyRustSection).toContain("targets: wasm32-unknown-unknown");
+    expect(verifyRustSection).toContain("components: rustfmt, clippy");
     expect(verifyRustSection).toMatch(/actions\/cache@[0-9a-f]{40}/);
     expect(verifyRustSection).toContain("working-directory: rust/sw3d");
+    expect(verifyRustSection).toContain("cargo fmt --check");
+    expect(verifyRustSection).toContain(
+      "cargo clippy --locked --all-targets -- -D warnings",
+    );
     expect(verifyRustSection).toContain("cargo test --locked");
     expect(verifyRustSection).toContain(
       "cargo build --locked --target wasm32-unknown-unknown --release",
     );
+    const rustFmtIdx = verifyRustSection.indexOf("cargo fmt --check");
+    const rustClippyIdx = verifyRustSection.indexOf(
+      "cargo clippy --locked --all-targets -- -D warnings",
+    );
+    const rustTestIdx = verifyRustSection.indexOf("cargo test --locked");
+    const rustBuildIdx = verifyRustSection.indexOf(
+      "cargo build --locked --target wasm32-unknown-unknown --release",
+    );
+    expect(rustFmtIdx).toBeGreaterThan(0);
+    expect(rustFmtIdx).toBeLessThan(rustClippyIdx);
+    expect(rustClippyIdx).toBeLessThan(rustTestIdx);
+    expect(rustTestIdx).toBeLessThan(rustBuildIdx);
+
     expect(verifyRustSection).toContain(
       "rust/sw3d/target/wasm32-unknown-unknown/release/handlab_sw3d.wasm",
     );
     expect(verifyRustSection).toContain("public/wasm/handlab_sw3d.wasm");
     expect(verifyRustSection).toContain("cmp -s");
     expect(verifyRustSection).not.toMatch(/^\s*wasm-opt\b/m);
+    expect(verifyRustSection).not.toContain("without wasm-opt");
+    expect(verifyRustSection).toContain(
+      "Run 'npm run build:wasm' locally and commit the updated $COMMITTED.",
+    );
     expect(verifyRustSection).toContain(
       'cp "$BUILT" release-artifacts/handlab_sw3d.wasm',
     );
