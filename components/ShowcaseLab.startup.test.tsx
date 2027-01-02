@@ -241,4 +241,29 @@ describe("ShowcaseLab startup lazy-loading", () => {
 
     expect(state.fallbackConstructs).toBe(0);
   });
+
+  it("auto-activates lessons sync and shows live class badge on Lessons rail button when a saved class exists on reload", async () => {
+    localStorage.setItem(
+      "handlab.class.v1",
+      JSON.stringify({
+        code: "K7M9P",
+        studentId: "stu-12345678",
+        name: "Maya",
+        lessonId: "lesson-1",
+      }),
+    );
+    try {
+      const { host: container } = await mountWithMocks({
+        softwareWebGL: false,
+      });
+      const lessonsBtn = container.querySelector(
+        'button[aria-label="Lessons"]',
+      ) as HTMLButtonElement | null;
+      expect(lessonsBtn).not.toBeNull();
+      expect(lessonsBtn?.getAttribute("data-class-live")).toBe("true");
+      expect(lessonsBtn?.querySelector(".sc-fab__dot")).not.toBeNull();
+    } finally {
+      localStorage.removeItem("handlab.class.v1");
+    }
+  });
 });

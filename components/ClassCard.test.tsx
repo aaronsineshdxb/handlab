@@ -57,8 +57,14 @@ function setNativeValue(input: HTMLInputElement, value: string): void {
 }
 
 function mountHarness(initialState: JoinState | null) {
+  let triggerDisconnect!: (msg: string) => void;
   function Harness() {
     const [state, setState] = useState<JoinState | null>(initialState);
+    const [externalError, setExternalError] = useState<string | null>(null);
+    triggerDisconnect = (msg: string) => {
+      setState(null);
+      setExternalError(msg);
+    };
     return (
       <>
         <button id="outside-btn" type="button">
@@ -66,7 +72,12 @@ function mountHarness(initialState: JoinState | null) {
         </button>
         <ClassCard
           classState={state}
-          onJoined={(next) => setState(next)}
+          externalError={externalError}
+          onClearExternalError={() => setExternalError(null)}
+          onJoined={(next) => {
+            setExternalError(null);
+            setState(next);
+          }}
           onLeft={() => setState(null)}
         />
       </>
@@ -79,7 +90,7 @@ function mountHarness(initialState: JoinState | null) {
   act(() => {
     root!.render(<Harness />);
   });
-  return container;
+  return { dom: container, triggerDisconnect };
 }
 
 function expandJoinForm(dom: HTMLElement): void {
@@ -94,7 +105,7 @@ function expandJoinForm(dom: HTMLElement): void {
 
 describe("ClassCard focus transitions", () => {
   it("starts collapsed into a single-row disclosure button and focuses Class code on expand", () => {
-    const dom = mountHarness(null);
+    const { dom } = mountHarness(null);
     const disclosure = dom.querySelector(
       "button.class-card__disclosure",
     ) as HTMLButtonElement;
@@ -136,7 +147,7 @@ describe("ClassCard focus transitions", () => {
       lesson: null,
     });
 
-    const dom = mountHarness(null);
+    const { dom } = mountHarness(null);
     expandJoinForm(dom);
     const codeInput = dom.querySelector(
       'input[aria-label="Class code"]',
@@ -174,60 +185,47 @@ describe("ClassCard focus transitions", () => {
     expect(document.activeElement).toBe(restoredCodeInput);
   });
 
-  it("skips focus move on background 404 disconnect when focus is outside ClassCard", async () => {
+  it("skips focus move on background disconnect when focus is outside ClassCard", () => {
     const saved: JoinState = {
-      code: "ABCD",
+      code: "ABCDE",
       studentId: "stu-1",
       name: "Ada",
       lessonId: "",
     };
-    let rejectJoin!: (err: unknown) => void;
-    clientMocks.loadJoinState.mockReturnValue(saved);
-    clientMocks.joinClass.mockReturnValue(
-      new Promise((_resolve, reject) => {
-        rejectJoin = reject;
-      }),
-    );
 
-    const dom = mountHarness(saved);
+    const { dom, triggerDisconnect } = mountHarness(saved);
     const outsideBtn = dom.querySelector("#outside-btn") as HTMLButtonElement;
     outsideBtn.focus();
     expect(document.activeElement).toBe(outsideBtn);
 
-    await act(async () => {
-      rejectJoin({ status: 404 });
-      await Promise.resolve();
+    act(() => {
+      triggerDisconnect("class ended — ask your teacher for a new code");
     });
 
     expect(dom.querySelector('input[aria-label="Class code"]')).not.toBeNull();
+    expect(dom.querySelector('[role="alert"]')?.textContent).toContain(
+      "class ended",
+    );
     expect(document.activeElement).toBe(outsideBtn);
   });
 
-  it("moves focus to Class code on background 410 disconnect when focus is inside ClassCard", async () => {
+  it("moves focus to Class code on background disconnect when focus is inside ClassCard", () => {
     const saved: JoinState = {
-      code: "ABCD",
+      code: "ABCDE",
       studentId: "stu-1",
       name: "Ada",
       lessonId: "",
     };
-    let rejectJoin!: (err: unknown) => void;
-    clientMocks.loadJoinState.mockReturnValue(saved);
-    clientMocks.joinClass.mockReturnValue(
-      new Promise((_resolve, reject) => {
-        rejectJoin = reject;
-      }),
-    );
 
-    const dom = mountHarness(saved);
+    const { dom, triggerDisconnect } = mountHarness(saved);
     const leaveBtn = [...dom.querySelectorAll("button")].find(
       (b) => b.textContent === "Leave",
     ) as HTMLButtonElement;
     leaveBtn.focus();
     expect(document.activeElement).toBe(leaveBtn);
 
-    await act(async () => {
-      rejectJoin({ status: 410 });
-      await Promise.resolve();
+    act(() => {
+      triggerDisconnect("class ended — ask your teacher for a new code");
     });
 
     const codeInput = dom.querySelector(

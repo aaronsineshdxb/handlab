@@ -129,14 +129,17 @@ function SolidMath({
 }: SolidMathProps) {
   const id = mathIdFor(shape);
   const netPanelId = useId();
-  const [tab, setTab] = useState<SolidMathTab>(() =>
-    netOpen ? "net" : "math",
-  );
+  const [localNetOpen, setLocalNetOpen] = useState(false);
   const [localNetSpacing, setLocalNetSpacing] = useState(0);
+  const isNetOpen = netOpen ?? localNetOpen;
   const currentNetSpacing = netSpacing ?? localNetSpacing;
-  const handleTabChange = (next: SolidMathTab) => {
-    setTab(next);
-    onNetOpen?.(next === "net");
+  // The net tab is the lifted netOpen state, so it survives a remount.
+  const [cardTab, setCardTab] = useState<"math" | "mesh">("math");
+  const tab: SolidMathTab = isNetOpen ? "net" : cardTab;
+  const selectTab = (next: SolidMathTab) => {
+    if (next !== "net") setCardTab(next);
+    if (onNetOpen) onNetOpen(next === "net");
+    else setLocalNetOpen(next === "net");
   };
   const handleNetSpacing = (value: number) => {
     if (onNetSpacing) onNetSpacing(value);
@@ -175,7 +178,7 @@ function SolidMath({
           <SegmentedControl
             label="Studio math section"
             value={tab}
-            onChange={handleTabChange}
+            onChange={selectTab}
             options={STUDIO_MATH_TABS}
           />
         </div>

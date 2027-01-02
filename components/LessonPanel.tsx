@@ -457,6 +457,7 @@ function LessonPanel({
   return (
     <Container {...containerProps}>
       {!embedded && <h2>LESSONS</h2>}
+
       {focusedEmbedded && lesson && (
         <div className="lesson-panel__active-top">
           <div className="lesson-panel__active-bar">

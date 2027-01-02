@@ -36,10 +36,35 @@ import type {
 import { evalChecks, type SceneSnap } from "../lib/lessons/checks";
 import {
   clearJoinState,
+  fetchStudentState,
   loadJoinState,
   postProgress,
+  saveJoinState,
   type JoinState,
+  type PostProgressCallbacks,
 } from "../lib/classroom/client";
+import type { ClassLessonMeta } from "../lib/classroom/types";
+import { useStatusAnnouncer } from "./LiveAnnouncer";
+
+const STUDENT_POLL_INTERVAL_MS = 5_000;
+const CLASS_ENDED_MESSAGE = "class ended — ask your teacher for a new code";
+
+function isDocumentHidden(): boolean {
+  return (
+    typeof document !== "undefined" &&
+    (document.visibilityState === "hidden" || document.hidden)
+  );
+}
+
+interface PendingAssignment {
+  lessonMeta: ClassLessonMeta;
+  lesson: Lesson | null;
+}
+
+export interface ClassSyncStatus {
+  joined: boolean;
+  hasUpdate: boolean;
+}
 
 export interface LessonsDrawerFeatureProps {
   isOpen: boolean;
@@ -53,6 +78,7 @@ export interface LessonsDrawerFeatureProps {
   initialClassCode?: string;
   autoFocusJoinName?: boolean;
   onClassJoined?: () => void;
+  onClassStatusChange?: (status: ClassSyncStatus) => void;
 }
 
 function downloadFile(name: string, url: string) {
@@ -62,6 +88,15 @@ function downloadFile(name: string, url: string) {
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
+}
+
+function restoredStepFor(
+  lesson: Lesson,
+  progressMap: Record<string, Progress>,
+): number {
+  const last = Math.max((lesson.steps.length ?? 1) - 1, 0);
+  const stored = progressMap[lesson.id]?.stepIdx ?? 0;
+  return Math.min(Math.max(Math.floor(stored), 0), last);
 }
 
 function LessonsDrawerFeature({
@@ -76,7 +111,9 @@ function LessonsDrawerFeature({
   initialClassCode,
   autoFocusJoinName,
   onClassJoined,
+  onClassStatusChange,
 }: LessonsDrawerFeatureProps) {
+  const { announce } = useStatusAnnouncer();
   // ---- lessons: seed data, active lesson/step, persisted progress ----
   const [lessons, setLessons] = useState<Lesson[]>(LESSONS);
   const lessonsRef = useRef<Lesson[]>(LESSONS);
@@ -94,9 +131,21 @@ function LessonsDrawerFeature({
   const [classState, setClassState] = useState<JoinState | null>(() =>
     loadJoinState(),
   );
+  const classStateRef = useRef<JoinState | null>(classState);
+  classStateRef.current = classState;
+  const [classNoticeError, setClassNoticeError] = useState<string | null>(null);
+  const [pendingAssignment, setPendingAssignment] =
+    useState<PendingAssignment | null>(null);
   const hintsRef = useRef<Record<string, number>>({});
   // The class assignment already started on this page (`code:lessonId`).
   const appliedClassRef = useRef<string | null>(null);
+  // Whether we have completed the initial sync for the current class session.
+  const hasSyncedClassRef = useRef(false);
+  const lastAnnouncedPendingIdRef = useRef<string | null>(null);
+  const etagRef = useRef<string | null>(null);
+  const triggerImmediatePollRef = useRef<(() => void) | null>(null);
+  const isOpenRef = useRef(isOpen);
+  isOpenRef.current = isOpen;
   const joinSeqRef = useRef(0);
   const mountedRef = useRef(true);
   // Lessons/Courses tab and level filter. The drawer unmounts LessonPanel
@@ -120,6 +169,42 @@ function LessonsDrawerFeature({
   useEffect(() => {
     onActiveLessonChange(Boolean(lessonId));
   }, [lessonId, onActiveLessonChange]);
+
+  useEffect(() => {
+    onClassStatusChange?.({
+      joined: Boolean(classState),
+      hasUpdate: Boolean(pendingAssignment),
+    });
+  }, [classState, pendingAssignment, onClassStatusChange]);
+
+  const handleClassEnded = useCallback(() => {
+    if (!classStateRef.current) return;
+    joinSeqRef.current += 1;
+    appliedClassRef.current = null;
+    hasSyncedClassRef.current = false;
+    lastAnnouncedPendingIdRef.current = null;
+    etagRef.current = null;
+    classStateRef.current = null;
+    clearJoinState();
+    setPendingAssignment(null);
+    setClassState(null);
+    setClassNoticeError(CLASS_ENDED_MESSAGE);
+    showToast("Class ended — ask your teacher for a new code");
+    announce("Class ended. Ask your teacher for a new code.", "assertive");
+  }, [showToast, announce]);
+
+  const progressCallbacks = useMemo<PostProgressCallbacks>(
+    () => ({
+      onClassEnded: () => {
+        handleClassEnded();
+      },
+      onLessonMismatch: () => {
+        etagRef.current = null;
+        triggerImmediatePollRef.current?.();
+      },
+    }),
+    [handleClassEnded],
+  );
 
   // ---- lessons: live scene snapshot + step flow handlers ----
   const engineSnap = useMemo<SceneSnap | undefined>(() => {
@@ -188,15 +273,14 @@ function LessonsDrawerFeature({
         cls.code,
         cls.studentId,
         progressWithHints(lessonId, progressMap[lessonId], hints),
+        progressCallbacks,
       );
     }
-  }, [lessonId, classState, progressMap]);
+  }, [lessonId, classState, progressMap, progressCallbacks]);
 
-  const handleClassJoined = useCallback(
-    (state: JoinState, lesson: Lesson | null) => {
+  const applyAssignedLesson = useCallback(
+    (state: JoinState, lesson: Lesson | null, forceApply = false) => {
       const seq = ++joinSeqRef.current;
-      setClassState(state);
-      onClassJoined?.();
       if (!lesson) {
         appliedClassRef.current = null;
         return;
@@ -211,30 +295,238 @@ function LessonsDrawerFeature({
         }
         // A step already recorded in this browser is never recorded again, so
         // without this the roster would miss work done before joining or offline.
-        const recorded = loadProgress()[lesson.id];
-        if (recorded) postProgress(state.code, state.studentId, recorded);
-        // Start the assignment at step 0 only when it is new to this page — a
-        // page load, or a lesson the teacher just reassigned. ClassCard
-        // re-joins every time the Lessons drawer opens, and resetting there
-        // threw the student back to step 1 in the middle of a lesson.
+        const savedProgress = loadProgress();
+        const recorded = savedProgress[lesson.id];
+        if (recorded) {
+          postProgress(
+            state.code,
+            state.studentId,
+            recorded,
+            progressCallbacks,
+          );
+        }
         const key = `${state.code}:${lesson.id}`;
-        if (appliedClassRef.current === key) return;
+        if (!forceApply && appliedClassRef.current === key) return;
         appliedClassRef.current = key;
         quizRef.current = {};
         onActiveLessonChange(true);
         setLessonId(lesson.id);
-        setLessonStep(0);
+        setLessonStep(restoredStepFor(lesson, savedProgress));
       })();
     },
-    [onActiveLessonChange, onClassJoined],
+    [onActiveLessonChange, progressCallbacks],
+  );
+
+  const handleClassJoined = useCallback(
+    (state: JoinState, lesson: Lesson | null) => {
+      hasSyncedClassRef.current = true;
+      lastAnnouncedPendingIdRef.current = null;
+      etagRef.current = null;
+      setClassNoticeError(null);
+      setPendingAssignment(null);
+      setClassState(state);
+      classStateRef.current = state;
+      onClassJoined?.();
+      applyAssignedLesson(state, lesson);
+    },
+    [onClassJoined, applyAssignedLesson],
   );
 
   const handleClassLeft = useCallback(() => {
     joinSeqRef.current += 1;
     appliedClassRef.current = null;
+    hasSyncedClassRef.current = false;
+    lastAnnouncedPendingIdRef.current = null;
+    etagRef.current = null;
+    classStateRef.current = null;
+    setPendingAssignment(null);
+    setClassNoticeError(null);
     setClassState(null);
     clearJoinState();
   }, []);
+
+  const handleSwitchToAssignedLesson = useCallback(() => {
+    const pending = pendingAssignment;
+    const cls = classStateRef.current;
+    if (!pending || !cls) return;
+    const updatedState: JoinState = {
+      ...cls,
+      lessonId: pending.lessonMeta.id,
+    };
+    setPendingAssignment(null);
+    lastAnnouncedPendingIdRef.current = null;
+    saveJoinState(updatedState);
+    classStateRef.current = updatedState;
+    setClassState(updatedState);
+    const resolvedLesson =
+      pending.lesson ??
+      lessonsRef.current.find(({ id }) => id === pending.lessonMeta.id) ??
+      null;
+    applyAssignedLesson(updatedState, resolvedLesson, true);
+    announce(`Switched to ${pending.lessonMeta.title}.`, "polite");
+  }, [pendingAssignment, applyAssignedLesson, announce]);
+
+  // Visibility-aware student sync: poll GET /api/class/student-state every 5s
+  // while the tab is visible, pause when hidden, and sync immediately on focus.
+  const classCode = classState?.code ?? null;
+  useEffect(() => {
+    if (!classCode) {
+      triggerImmediatePollRef.current = null;
+      return;
+    }
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let controller: AbortController | null = null;
+    etagRef.current = null;
+
+    const clearTimer = (): void => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    };
+
+    const abortInFlight = (): void => {
+      if (controller !== null) {
+        controller.abort();
+        controller = null;
+      }
+    };
+
+    const scheduleNext = (): void => {
+      if (cancelled || isDocumentHidden()) return;
+      clearTimer();
+      timer = setTimeout(() => {
+        timer = null;
+        void poll();
+      }, STUDENT_POLL_INTERVAL_MS);
+    };
+
+    const poll = async (): Promise<void> => {
+      if (cancelled || isDocumentHidden() || controller !== null) return;
+      clearTimer();
+      const nextController = new AbortController();
+      controller = nextController;
+      const { signal } = nextController;
+      let shouldScheduleNext = true;
+
+      try {
+        const res = await fetchStudentState(classCode, etagRef.current, signal);
+        if (cancelled || signal.aborted) return;
+        if (res.etag) etagRef.current = res.etag;
+        if (!res.modified) return;
+
+        const { closed, lessonMeta, lesson } = res.state;
+        if (closed) {
+          shouldScheduleNext = false;
+          handleClassEnded();
+          return;
+        }
+
+        const current = classStateRef.current;
+        if (!current || current.code !== classCode) return;
+        const nextLessonId = lessonMeta?.id ?? "";
+
+        if (!hasSyncedClassRef.current) {
+          // Initial reconnect after page reload: apply current server assignment
+          // without showing a mid-class switch banner.
+          hasSyncedClassRef.current = true;
+          const syncedState: JoinState =
+            current.lessonId === nextLessonId
+              ? current
+              : { ...current, lessonId: nextLessonId };
+          if (syncedState !== current) {
+            saveJoinState(syncedState);
+            classStateRef.current = syncedState;
+            setClassState(syncedState);
+          }
+          if (lesson) {
+            applyAssignedLesson(syncedState, lesson);
+          }
+          return;
+        }
+
+        if (nextLessonId && nextLessonId !== current.lessonId) {
+          // Mid-class lesson switch: never silently reset the student's active
+          // work; show the inline Switch now banner (and toast if drawer closed).
+          setPendingAssignment({ lessonMeta: lessonMeta!, lesson });
+          if (lastAnnouncedPendingIdRef.current !== nextLessonId) {
+            lastAnnouncedPendingIdRef.current = nextLessonId;
+            announce(
+              `New assignment from teacher: ${lessonMeta!.title}.`,
+              "polite",
+            );
+            if (!isOpenRef.current) {
+              showToast(`New lesson from teacher: ${lessonMeta!.title}`);
+            }
+          }
+        } else if (!nextLessonId && current.lessonId) {
+          setPendingAssignment(null);
+          lastAnnouncedPendingIdRef.current = null;
+          const clearedState: JoinState = { ...current, lessonId: "" };
+          saveJoinState(clearedState);
+          classStateRef.current = clearedState;
+          setClassState(clearedState);
+        } else if (nextLessonId === current.lessonId) {
+          setPendingAssignment(null);
+          lastAnnouncedPendingIdRef.current = null;
+        }
+      } catch (err: unknown) {
+        if (cancelled || signal.aborted) return;
+        const status = (err as { status?: unknown } | null)?.status;
+        if (status === 404 || status === 410) {
+          shouldScheduleNext = false;
+          handleClassEnded();
+        }
+      } finally {
+        if (controller === nextController) {
+          controller = null;
+        }
+        if (
+          !cancelled &&
+          !signal.aborted &&
+          shouldScheduleNext &&
+          !isDocumentHidden()
+        ) {
+          scheduleNext();
+        }
+      }
+    };
+
+    triggerImmediatePollRef.current = () => {
+      if (cancelled || isDocumentHidden()) return;
+      clearTimer();
+      void poll();
+    };
+
+    const onVisibilityChange = (): void => {
+      if (cancelled) return;
+      if (isDocumentHidden()) {
+        clearTimer();
+        abortInFlight();
+        return;
+      }
+      void poll();
+    };
+
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
+
+    if (!isDocumentHidden()) {
+      void poll();
+    }
+
+    return () => {
+      cancelled = true;
+      triggerImmediatePollRef.current = null;
+      clearTimer();
+      abortInFlight();
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
+    };
+  }, [classCode, handleClassEnded, applyAssignedLesson, announce, showToast]);
 
   const selectLesson = useCallback(
     (nextId: string) => {
@@ -272,10 +564,10 @@ function LessonsDrawerFeature({
       setProgressMap((cur) => ({ ...cur, [lessonId]: next }));
       const cls = classState;
       if (cls && cls.lessonId === lessonId) {
-        postProgress(cls.code, cls.studentId, next);
+        postProgress(cls.code, cls.studentId, next, progressCallbacks);
       }
     },
-    [lessonId, classState, progressMap],
+    [lessonId, classState, progressMap, progressCallbacks],
   );
 
   // A step is recorded the moment all of its checks pass against the live
@@ -354,7 +646,10 @@ function LessonsDrawerFeature({
   );
 
   const showClassCard =
-    !lessonId || Boolean(classState) || Boolean(initialClassCode);
+    !lessonId ||
+    Boolean(classState) ||
+    Boolean(initialClassCode) ||
+    Boolean(classNoticeError);
 
   if (!isOpen || !portalTarget) return null;
 
@@ -365,9 +660,33 @@ function LessonsDrawerFeature({
           classState={classState}
           initialCode={initialClassCode}
           autoFocusName={autoFocusJoinName}
+          externalError={classNoticeError}
+          onClearExternalError={() => setClassNoticeError(null)}
           onJoined={handleClassJoined}
           onLeft={handleClassLeft}
         />
+      )}
+      {classState && pendingAssignment && (
+        <section
+          className="class-update-banner"
+          aria-label="New assignment from teacher"
+        >
+          <span className="class-update-banner__label">
+            New assignment from teacher
+          </span>
+          <div className="class-update-banner__row">
+            <strong className="class-update-banner__title">
+              {pendingAssignment.lessonMeta.title}
+            </strong>
+            <Button
+              variant="primary"
+              className="class-update-banner__btn"
+              onClick={handleSwitchToAssignedLesson}
+            >
+              Switch now
+            </Button>
+          </div>
+        </section>
       )}
       <LessonPanel
         embedded
