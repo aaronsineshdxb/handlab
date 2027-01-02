@@ -4,6 +4,11 @@ import { join } from "node:path";
 import * as THREE from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { VRHandLabEngine, type VrSceneData, type VrUiState } from "./vr-engine";
+import {
+  DEFAULT_COALESCE_WINDOW_MS,
+  DEFAULT_HISTORY_LIMIT,
+  SceneHistory,
+} from "./sceneHistory";
 
 // Stub WebGLRenderer so VRHandLabEngine can be instantiated in jsdom without a GPU.
 vi.mock("three", async () => {
@@ -70,6 +75,12 @@ interface EngineInternals {
   spawnables: THREE.Mesh[];
   geoCache: Partial<Record<string, THREE.BufferGeometry>>;
   chainGroup: THREE.Group;
+  history: SceneHistory<unknown>;
+  pushHistory: (
+    snapshot?: unknown,
+    silent?: boolean,
+    coalesce?: { action: string; target: unknown },
+  ) => void;
   ray: THREE.Raycaster;
   grabbed: THREE.Mesh | null;
   hovered: THREE.Mesh | null;
@@ -702,6 +713,108 @@ describe("VRHandLabEngine lazy XRHandModelFactory loading", () => {
     expect(ctx.internals.hands[0].children).toHaveLength(1);
     expect(ctx.internals.hands[1].children).toHaveLength(1);
     expect(ctx.internals.handModelsAttached).toBe(true);
+  });
+  it("coalesces 30 consecutive nudges into 1 snapshot and resets on window expiry, solid switch, or intervening edit", () => {
+    const ctx = makeEngine();
+    cleanups.push(ctx.cleanup);
+
+    let now = 1000;
+    ctx.internals.history = new SceneHistory(DEFAULT_HISTORY_LIMIT, {
+      coalesceWindowMs: DEFAULT_COALESCE_WINDOW_MS,
+      now: () => now,
+    });
+
+    ctx.engine.placeCurrentShape();
+    const startX = ctx.internals.spawnables[0].position.x;
+    const baseCount = ctx.internals.history.undoCount;
+    const exportSpy = vi.spyOn(ctx.engine, "exportScene");
+
+    for (let i = 0; i < 30; i++) {
+      now += 30;
+      ctx.engine.nudgeSelectedOrCursor(0.05, 0, 0);
+    }
+
+    expect(exportSpy).toHaveBeenCalledTimes(1);
+    expect(ctx.internals.history.undoCount).toBe(baseCount + 1);
+    expect(ctx.internals.spawnables[0].position.x).toBeCloseTo(startX + 1.5, 4);
+
+    ctx.engine.undo();
+    expect(ctx.internals.spawnables[0].position.x).toBeCloseTo(startX, 4);
+
+    // Place a second solid, nudge first, expire window, switch solid, intervening edit.
+    ctx.engine.placeCurrentShape();
+    ctx.engine.selectObjectByIndex(0);
+    const countBefore = ctx.internals.history.undoCount;
+    ctx.engine.nudgeSelectedOrCursor(0.1, 0, 0);
+    now += 50;
+    ctx.engine.nudgeSelectedOrCursor(0.1, 0, 0);
+    expect(ctx.internals.history.undoCount).toBe(countBefore + 1);
+
+    now += DEFAULT_COALESCE_WINDOW_MS;
+    ctx.engine.nudgeSelectedOrCursor(0.1, 0, 0);
+    expect(ctx.internals.history.undoCount).toBe(countBefore + 2);
+
+    ctx.engine.selectObjectByIndex(1);
+    now += 10;
+    ctx.engine.nudgeSelectedOrCursor(0.1, 0, 0);
+    expect(ctx.internals.history.undoCount).toBe(countBefore + 3);
+
+    ctx.engine.placeCurrentShape();
+    now += 10;
+    ctx.engine.nudgeSelectedOrCursor(0.1, 0, 0);
+    expect(ctx.internals.history.undoCount).toBe(countBefore + 5);
+  });
+
+  it("gates pushHistory emit on canUndo/canRedo flips and fires exactly 1 emit per placeCurrentShape, nudgeSelectedOrCursor, and deleteSelected", () => {
+    const ctx = makeEngine();
+    cleanups.push(ctx.cleanup);
+
+    // 1. placeCurrentShape: 1 emit, sceneVersion incremented once, onCount called before emit.
+    const callOrder: string[] = [];
+    ctx.onCount.mockImplementation(() => callOrder.push("onCount"));
+    ctx.emit.mockImplementation(() => callOrder.push("emit"));
+
+    ctx.engine.placeCurrentShape();
+    expect(ctx.emit).toHaveBeenCalledTimes(1);
+    expect(ctx.onCount).toHaveBeenCalledTimes(1);
+    expect(ctx.onCount).toHaveBeenCalledWith(1);
+    expect(callOrder).toEqual(["onCount", "emit"]);
+    const afterPlace = ctx.emit.mock.calls[0][0];
+    expect(afterPlace.count).toBe(1);
+    expect(afterPlace.sceneVersion).toBe(1);
+    expect(afterPlace.canUndo).toBe(true);
+
+    // 2. nudgeSelectedOrCursor: 1 emit.
+    ctx.emit.mockClear();
+    ctx.engine.nudgeSelectedOrCursor(0.2, 0, 0);
+    expect(ctx.emit).toHaveBeenCalledTimes(1);
+    expect(ctx.emit.mock.calls[0][0].sceneVersion).toBe(2);
+
+    // 3. deleteSelected: 1 emit.
+    ctx.emit.mockClear();
+    expect(ctx.engine.deleteSelected()).toBe(true);
+    expect(ctx.emit).toHaveBeenCalledTimes(1);
+    expect(ctx.emit.mock.calls[0][0].count).toBe(0);
+    expect(ctx.emit.mock.calls[0][0].sceneVersion).toBe(3);
+
+    // 4. pushHistory emit gating when non-silent:
+    ctx.internals.history.clear();
+    ctx.emit.mockClear();
+
+    // canUndo false -> true: emits once.
+    ctx.internals.pushHistory();
+    expect(ctx.emit).toHaveBeenCalledTimes(1);
+
+    // canUndo stays true, canRedo stays false: 0 emits.
+    ctx.emit.mockClear();
+    ctx.internals.pushHistory();
+    expect(ctx.emit).toHaveBeenCalledTimes(0);
+
+    // Undo sets canRedo = true; next non-silent pushHistory flips canRedo true -> false: emits once.
+    ctx.engine.undo();
+    ctx.emit.mockClear();
+    ctx.internals.pushHistory();
+    expect(ctx.emit).toHaveBeenCalledTimes(1);
   });
 });
 

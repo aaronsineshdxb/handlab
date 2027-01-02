@@ -40,7 +40,11 @@ import {
   saveSceneToStorage,
 } from "./sceneStorage";
 import { SCALE_MAX, SCALE_MIN, TwoHandScaleController } from "./twoHandScale";
-import { DEFAULT_HISTORY_LIMIT, SceneHistory } from "./sceneHistory";
+import {
+  type CoalesceKey,
+  DEFAULT_HISTORY_LIMIT,
+  SceneHistory,
+} from "./sceneHistory";
 import {
   ACCENTS,
   SCENE_THEMES,
@@ -450,13 +454,30 @@ export class HandLabFallbackEngine {
     };
   }
 
-  private pushHistory(snapshot?: {
-    scene: SceneData;
-    activeLineIdx: number | null;
-  }): void {
+  private pushHistory(
+    snapshot?: {
+      scene: SceneData;
+      activeLineIdx: number | null;
+    },
+    coalesce?: CoalesceKey,
+  ): void {
     if (!this.history) return;
-    this.history.push(snapshot ?? this.captureSnapshot());
-    if (this.opts) this.emit();
+    if (
+      coalesce &&
+      this.history.shouldCoalesce(coalesce.action, coalesce.target)
+    ) {
+      return;
+    }
+    const prevCanUndo = this.history.canUndo;
+    const prevCanRedo = this.history.canRedo;
+    this.history.push(snapshot ?? this.captureSnapshot(), coalesce);
+    if (
+      this.opts &&
+      (this.history.canUndo !== prevCanUndo ||
+        this.history.canRedo !== prevCanRedo)
+    ) {
+      this.emit();
+    }
   }
 
   private applySceneSnapshot(snap: {
@@ -899,7 +920,10 @@ export class HandLabFallbackEngine {
 
   selectObjectByIndex(index: number | null): void {
     if (index === null) {
-      this.selected = null;
+      if (this.selected !== null) {
+        this.selected = null;
+        this.history?.resetCoalescing?.();
+      }
       this.requestRender?.(false);
       this.opts.onScene?.();
       this.toast("selection cleared");
@@ -907,7 +931,10 @@ export class HandLabFallbackEngine {
     }
     const target = this.objs[index];
     if (!target) return;
-    this.selected = target;
+    if (this.selected !== target) {
+      this.selected = target;
+      this.history?.resetCoalescing?.();
+    }
     this.requestRender?.(false);
     this.opts.onScene?.();
     this.toast(
@@ -932,7 +959,10 @@ export class HandLabFallbackEngine {
       Math.max(-WORLD_H / 2, Math.min(WORLD_H / 2, v));
     const clampZ = (v: number) => Math.max(-3.9, Math.min(3.9, v));
     if (this.selected && this.objs.includes(this.selected)) {
-      this.pushHistory?.();
+      this.pushHistory?.(undefined, {
+        action: "nudge",
+        target: this.selected,
+      });
       this.selected.x = clampX(this.selected.x + dx);
       this.selected.y = clampY(this.selected.y + dy);
       this.selected.z = clampZ(this.selected.z + dz);
@@ -1284,7 +1314,10 @@ export class HandLabFallbackEngine {
         // Press started on a solid — grab it so shapes stay movable
         // without leaving line mode. Empty space still drops line points;
         // Shift+click forces shape creation (see below).
-        this.selected = hit;
+        if (this.selected !== hit) {
+          this.selected = hit;
+          this.history?.resetCoalescing?.();
+        }
         this.dragging = hit;
         this.pendingDragSnapshot = this.captureSnapshot();
         this.requestRender(true);
@@ -1303,7 +1336,10 @@ export class HandLabFallbackEngine {
     }
     const hit = this.nearestObj(p.x, p.y, 0.5);
     if (hit) {
-      this.selected = hit;
+      if (this.selected !== hit) {
+        this.selected = hit;
+        this.history?.resetCoalescing?.();
+      }
       this.dragging = hit;
       this.pendingDragSnapshot = this.captureSnapshot();
       this.requestRender(true);
@@ -1539,7 +1575,10 @@ export class HandLabFallbackEngine {
             // Pinched on a solid in line mode — select/drag it instead of
             // dropping a line point. Empty space still draws lines; the
             // toolbar place button (or P key) creates solids.
-            this.selected = hit;
+            if (this.selected !== hit) {
+              this.selected = hit;
+              this.history?.resetCoalescing?.();
+            }
             this.dragging = hit;
           } else {
             this.placeLinePoint({ ...this.cursor });
@@ -1547,7 +1586,10 @@ export class HandLabFallbackEngine {
         } else {
           const hit = this.nearestObj(this.cursor.x, this.cursor.y, 0.5);
           if (hit) {
-            this.selected = hit;
+            if (this.selected !== hit) {
+              this.selected = hit;
+              this.history?.resetCoalescing?.();
+            }
             this.dragging = hit;
           } else {
             const o: Obj2D = {
@@ -1562,6 +1604,7 @@ export class HandLabFallbackEngine {
             };
             this.objs.push(o);
             this.selected = o;
+            this.history?.resetCoalescing?.();
             this.setCount();
           }
         }

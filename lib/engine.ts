@@ -42,7 +42,11 @@ import {
   saveSceneToStorage,
 } from "./sceneStorage";
 import { cmPerMeterFor, ndcFromLandmark, rulerText } from "./ruler";
-import { DEFAULT_HISTORY_LIMIT, SceneHistory } from "./sceneHistory";
+import {
+  type CoalesceKey,
+  DEFAULT_HISTORY_LIMIT,
+  SceneHistory,
+} from "./sceneHistory";
 import type { SceneSnap } from "./lessons/checks";
 import {
   SCENE_THEMES,
@@ -1315,7 +1319,10 @@ export class HandLabEngine {
 
   nudgeSelectedOrCursor(dx: number, dy: number, dz: number): void {
     if (this.selected && this.spawnables.includes(this.selected)) {
-      this.pushHistory?.();
+      this.pushHistory?.(undefined, {
+        action: "nudge",
+        target: this.selected,
+      });
       const p = this.selected.position;
       p.set(p.x + dx, p.y + dy, p.z + dz).clamp(this.LIM_MIN, this.LIM_MAX);
       this.shadowsDirty = true;
@@ -1475,7 +1482,7 @@ export class HandLabEngine {
     this.spawnables.length = 0;
     this.grabbed = null;
     this.hovered = null;
-    this.setSelected(null);
+    this.setSelected(null, true);
   }
 
   private clearLinesSilent(): void {
@@ -1499,10 +1506,24 @@ export class HandLabEngine {
     };
   }
 
-  private pushHistory(snapshot?: EngineSnapshot): void {
+  private pushHistory(snapshot?: EngineSnapshot, coalesce?: CoalesceKey): void {
     if (!this.history) return;
-    this.history.push(snapshot ?? this.captureSnapshot());
-    if (this.opts) this.emit();
+    if (
+      coalesce &&
+      this.history.shouldCoalesce(coalesce.action, coalesce.target)
+    ) {
+      return;
+    }
+    const prevCanUndo = this.history.canUndo;
+    const prevCanRedo = this.history.canRedo;
+    this.history.push(snapshot ?? this.captureSnapshot(), coalesce);
+    if (
+      this.opts &&
+      (this.history.canUndo !== prevCanUndo ||
+        this.history.canRedo !== prevCanRedo)
+    ) {
+      this.emit();
+    }
   }
 
   private applySceneSnapshot(snap: EngineSnapshot): void {
@@ -1515,6 +1536,7 @@ export class HandLabEngine {
         o.c,
         o.r,
         o.k,
+        true,
       );
     }
     for (const ch of snap.scene.chains) {
@@ -1532,7 +1554,7 @@ export class HandLabEngine {
     this.shadowsDirty = true;
     this.requestRender?.(true);
     this.setCount();
-    this.emitMath();
+    this.emitMath(false);
     if (this.opts) this.emit();
   }
 
@@ -1662,6 +1684,7 @@ export class HandLabEngine {
         o.c,
         o.r,
         o.k,
+        true,
       );
     }
     for (const ch of data.chains) {
@@ -1676,7 +1699,7 @@ export class HandLabEngine {
     this.shadowsDirty = true;
     this.requestRender?.(true);
     this.setCount();
-    this.emitMath();
+    this.emitMath(false);
     this.toastWithUndo(
       `Scene loaded — ${data.objects.length} objects, ${data.chains.length} chains`,
     );
@@ -2135,6 +2158,7 @@ export class HandLabEngine {
     c: string = this.color,
     rot?: [number, number, number],
     scale?: [number, number, number],
+    silent = false,
   ): THREE.Mesh {
     const m = new THREE.Mesh(this.geoFor(s), this.matCache.get(c));
     m.position.copy(p).clamp(this.PLACE_MIN, this.PLACE_MAX);
@@ -2151,9 +2175,11 @@ export class HandLabEngine {
     m.userData.shape = s;
     this.scene.add(m);
     this.spawnables.push(m);
-    this.shadowsDirty = true;
-    this.requestRender?.(true);
-    this.setCount();
+    if (!silent) {
+      this.shadowsDirty = true;
+      this.requestRender?.(true);
+      this.setCount();
+    }
     return m;
   }
 
@@ -2168,13 +2194,16 @@ export class HandLabEngine {
     this.requestRender?.(false);
   }
 
-  private setSelected(m: THREE.Mesh | null): void {
+  private setSelected(m: THREE.Mesh | null, silent = false): void {
     const changed = this.selected !== m;
     this.selected = m;
     this.selectRing.visible = !!m;
     if (changed) {
-      this.requestRender?.(false);
-      this.opts.onScene?.();
+      this.history?.resetCoalescing();
+      if (!silent) {
+        this.requestRender?.(false);
+        this.opts.onScene?.();
+      }
     }
   }
 
@@ -2690,9 +2719,9 @@ export class HandLabEngine {
     });
   }
 
-  private emitMath(): void {
+  private emitMath(notifyScene = true): void {
     this.opts.onMath?.(this.getMeasurements());
-    this.opts.onScene?.();
+    if (notifyScene) this.opts.onScene?.();
   }
 
   private disposeJunctionPool(): void {
