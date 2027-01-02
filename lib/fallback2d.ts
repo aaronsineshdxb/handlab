@@ -1,5 +1,6 @@
 import { onReducedMotionChange, prefersReducedMotion } from "./motion";
-import { clearToast, showToast } from "./toast";
+import { clearToast, showToast, showToastWithUndo } from "./toast";
+import { setHudCount, setHudText, updateHudDepthMeter } from "./desktopHud";
 /* HANDLAB 2D fallback engine — used when WebGL context creation fails.
  * Same public API surface as HandLabEngine (lib/engine.ts) so
  * components/HandLab.tsx can drive either one through a union type.
@@ -40,7 +41,7 @@ import {
   saveSceneToStorage,
 } from "./sceneStorage";
 import { SCALE_MAX, SCALE_MIN, TwoHandScaleController } from "./twoHandScale";
-import { DEFAULT_HISTORY_LIMIT, SceneHistory } from "./sceneHistory";
+import { SceneHistory, clearWithUndo, stepHistory } from "./sceneHistory";
 import {
   ACCENTS,
   SCENE_THEMES,
@@ -158,7 +159,7 @@ export class HandLabFallbackEngine {
   private history = new SceneHistory<{
     scene: SceneData;
     activeLineIdx: number | null;
-  }>(DEFAULT_HISTORY_LIMIT);
+  }>();
   private pendingDragSnapshot: {
     scene: SceneData;
     activeLineIdx: number | null;
@@ -459,13 +460,14 @@ export class HandLabFallbackEngine {
     if (this.opts) this.emit();
   }
 
-  private applySceneSnapshot(snap: {
-    scene: SceneData;
-    activeLineIdx: number | null;
-  }): void {
+  private populateSceneFromData(
+    data: SceneData,
+    activeLineIdx: number | null,
+  ): void {
     this.clearObjectsSilent();
     this.clearLinesSilent();
-    for (const o of snap.scene.objects) {
+    for (const o of data.objects) {
+      const k0 = o.k?.[0];
       this.objs.push({
         id: this.idSeq++,
         s: o.s,
@@ -475,12 +477,12 @@ export class HandLabFallbackEngine {
         z: Math.max(-4, Math.min(4, o.p[2] ?? 0)),
         rot: o.r[2] ?? 0,
         k:
-          o.k?.[0] && Number.isFinite(o.k[0])
-            ? Math.min(SCALE_MAX, Math.max(SCALE_MIN, o.k[0]))
+          k0 && Number.isFinite(k0)
+            ? Math.min(SCALE_MAX, Math.max(SCALE_MIN, k0))
             : 1,
       });
     }
-    for (const ch of snap.scene.chains) {
+    for (const ch of data.chains) {
       if (ch.length === 0) continue;
       this.chains.push({
         id: this.idSeq++,
@@ -489,55 +491,61 @@ export class HandLabFallbackEngine {
       });
     }
     this.activeLine =
-      snap.activeLineIdx !== null
-        ? (this.chains[snap.activeLineIdx] ?? null)
-        : null;
+      activeLineIdx !== null ? (this.chains[activeLineIdx] ?? null) : null;
     this.requestRender?.(true);
     this.setCount();
     this.emitMath();
+  }
+
+  private applySceneSnapshot(snap: {
+    scene: SceneData;
+    activeLineIdx: number | null;
+  }): void {
+    this.populateSceneFromData(snap.scene, snap.activeLineIdx);
     if (this.opts) this.emit();
   }
 
   clearLines(): void {
-    if (this.chains.length === 0) {
-      this.toast("no lines to clear");
-      return;
-    }
-    const removed = this.chains.length;
-    this.pushHistory();
-    this.clearLinesSilent();
-    this.requestRender?.(true);
-    this.toastWithUndo(
-      `Lines cleared · ${removed} ${removed === 1 ? "chain" : "chains"} removed`,
+    clearWithUndo(
+      "lines",
+      this.chains.length,
+      this.opts?.toast,
+      () => {
+        this.pushHistory();
+        this.clearLinesSilent();
+        this.requestRender?.(true);
+      },
+      () => this.undo(),
+      () => this.emitMath(),
     );
-    this.emitMath();
+  }
+  private step(dir: "undo" | "redo"): void {
+    stepHistory(
+      this.history,
+      dir,
+      this.opts?.toast,
+      () => this.captureSnapshot(),
+      (snap) => this.applySceneSnapshot(snap),
+    );
   }
   undo(): void {
-    if (!this.history) return;
-    const prev = this.history.undo(this.captureSnapshot());
-    if (!prev) return;
-    this.applySceneSnapshot(prev);
-    this.toast("Undone");
+    this.step("undo");
   }
   redo(): void {
-    if (!this.history) return;
-    const next = this.history.redo(this.captureSnapshot());
-    if (!next) return;
-    this.applySceneSnapshot(next);
-    this.toast("Redone");
+    this.step("redo");
   }
   clearAll(): void {
-    if (this.objs.length === 0) {
-      this.toast("no solids to clear");
-      return;
-    }
-    const removed = this.objs.length;
-    this.pushHistory();
-    this.clearObjectsSilent();
-    this.requestRender?.(true);
-    this.setCount();
-    this.toastWithUndo(
-      `Scene cleared · ${removed} ${removed === 1 ? "solid" : "solids"} removed`,
+    clearWithUndo(
+      "solids",
+      this.objs.length,
+      this.opts?.toast,
+      () => {
+        this.pushHistory();
+        this.clearObjectsSilent();
+        this.requestRender?.(true);
+        this.setCount();
+      },
+      () => this.undo(),
     );
   }
   recenter(): void {
@@ -616,34 +624,7 @@ export class HandLabFallbackEngine {
       return false;
     }
     this.pushHistory();
-    this.clearObjectsSilent();
-    this.clearLinesSilent();
-    for (const o of data.objects) {
-      this.objs.push({
-        id: this.idSeq++,
-        s: o.s,
-        c: o.c,
-        x: o.p[0],
-        y: o.p[1],
-        z: Math.max(-4, Math.min(4, o.p[2] ?? 0)),
-        rot: o.r[2] ?? 0,
-        k:
-          o.k?.[0] && Number.isFinite(o.k[0])
-            ? Math.min(SCALE_MAX, Math.max(SCALE_MIN, o.k[0]))
-            : 1,
-      });
-    }
-    for (const ch of data.chains) {
-      if (ch.length === 0) continue;
-      this.chains.push({
-        id: this.idSeq++,
-        pts: ch.map((p) => ({ x: p[0], y: p[1] })),
-        closed: ch.length >= 3,
-      });
-    }
-    this.setCount();
-    this.emitMath();
-    this.requestRender?.(true);
+    this.populateSceneFromData(data, null);
     this.toastWithUndo(
       `Scene loaded — ${data.objects.length} objects, ${data.chains.length} chains`,
     );
@@ -748,34 +729,15 @@ export class HandLabFallbackEngine {
   }
 
   private toastWithUndo(s: string): void {
-    if (this.opts?.toast) {
-      showToast(this.opts.toast, s, 5000, {
-        label: "Undo",
-        onAction: () => this.undo(),
-      });
-    } else {
-      this.toast(s);
-    }
+    showToastWithUndo(this.opts?.toast, s, () => this.undo());
   }
 
   private setText(id: keyof HudNodes, txt: string): void {
-    if (this.hudCache[id] !== txt) {
-      this.hudCache[id] = txt;
-      this.opts.hud[id].textContent = txt;
-    }
+    setHudText(this.opts.hud, this.hudCache, id, txt);
   }
 
   private setCount(): void {
-    const count = this.objs.length;
-    this.opts.hud["t-count"].textContent = String(count);
-    if (this.lastCount !== count) {
-      this.lastCount = count;
-      this.opts.onAnnounce?.(
-        `${count} ${count === 1 ? "object" : "objects"} placed`,
-        "polite",
-      );
-    }
-    this.opts.onScene?.();
+    this.lastCount = setHudCount(this.opts, this.objs.length, this.lastCount);
   }
 
   private emitMath(): void {
@@ -1648,15 +1610,7 @@ export class HandLabFallbackEngine {
           `${this.cursor.x.toFixed(1)}, ${this.cursor.y.toFixed(1)}, ${this.cursor.z.toFixed(1)}`,
         );
       }
-      const zStr = this.cursor.z.toFixed(1);
-      this.setText("t-z", zStr);
-      const dw = (((this.cursor.z + 4) / 8) * 100).toFixed(1) + "%";
-      if (this.hudCache.depthw !== dw) {
-        this.hudCache.depthw = dw;
-        this.opts.hud.depthi.style.width = dw;
-        const meter = this.opts.hud.depthi.closest?.('[role="meter"]');
-        if (meter) meter.setAttribute("aria-valuenow", zStr);
-      }
+      updateHudDepthMeter(this.opts.hud, this.hudCache, this.cursor.z);
     }
     if (this.dirty || this.needsContinuousRender()) {
       if (!this.raf && !document.hidden) {

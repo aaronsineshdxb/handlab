@@ -54,6 +54,17 @@ export function showToast(
   timers.set(el, id);
 }
 
+export const UNDO_TOAST_MS = 5000;
+
+export function showToastWithUndo(
+  el: HTMLElement | null | undefined,
+  msg: string,
+  onUndo: () => void,
+): void {
+  if (el)
+    showToast(el, msg, UNDO_TOAST_MS, { label: "Undo", onAction: onUndo });
+}
+
 export function clearToast(el: HTMLElement | null | undefined): void {
   if (!el) return;
   const prev = timers.get(el);
