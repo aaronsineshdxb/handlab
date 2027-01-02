@@ -1,12 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   SCENE_COORD_LIMIT,
+  SCENE_DRAFT_KEY,
   SCENE_STORE_KEY,
   importSceneJsonText,
   isNum3,
   isValidSceneData,
+  loadSceneDraft,
   loadSceneFromStorage,
   parseSceneJson,
+  saveSceneDraft,
   saveSceneToStorage,
 } from "./sceneStorage";
 
@@ -420,5 +423,56 @@ describe("saveSceneToStorage & loadSceneFromStorage", () => {
     ).toBe(false);
     expect(onRaw).not.toHaveBeenCalled();
     expect(toast).toHaveBeenCalledWith("saved scene unreadable");
+  });
+});
+
+describe("saveSceneDraft & loadSceneDraft", () => {
+  const createMemoryStorage = () => {
+    const map = new Map<string, string>();
+    return {
+      getItem: (k: string) => map.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        map.set(k, v);
+      },
+      map,
+    };
+  };
+
+  it("uses dedicated SCENE_DRAFT_KEY separate from SCENE_STORE_KEY", () => {
+    expect(SCENE_DRAFT_KEY).toBe("handlab.scene.draft.v1");
+    expect(SCENE_DRAFT_KEY).not.toBe(SCENE_STORE_KEY);
+  });
+
+  it("saves and loads working drafts silently", () => {
+    const storage = createMemoryStorage();
+    const scene = makeScene();
+
+    expect(saveSceneDraft(scene, { storage })).toBe(true);
+    expect(storage.map.get(SCENE_DRAFT_KEY)).toBe(JSON.stringify(scene));
+    expect(storage.map.get(SCENE_STORE_KEY)).toBeUndefined();
+
+    const onRaw = vi.fn(() => true);
+    expect(loadSceneDraft(onRaw, { storage })).toBe(true);
+    expect(onRaw).toHaveBeenCalledWith(JSON.stringify(scene));
+  });
+
+  it("silently returns false when draft is missing or storage throws", () => {
+    const storage = createMemoryStorage();
+    const onRaw = vi.fn(() => true);
+    expect(loadSceneDraft(onRaw, { storage })).toBe(false);
+    expect(onRaw).not.toHaveBeenCalled();
+
+    const throwingStorage = {
+      getItem: () => {
+        throw new Error("SecurityError");
+      },
+      setItem: () => {
+        throw new Error("QuotaExceededError");
+      },
+    };
+    expect(saveSceneDraft(makeScene(), { storage: throwingStorage })).toBe(
+      false,
+    );
+    expect(loadSceneDraft(onRaw, { storage: throwingStorage })).toBe(false);
   });
 });

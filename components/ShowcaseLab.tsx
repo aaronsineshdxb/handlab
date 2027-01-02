@@ -37,6 +37,7 @@ import StatusBanner from "./bits/StatusBanner";
 import SolidMath, { mathIdFor, type StudioState } from "./SolidMath";
 import { prefetchHandAssets } from "../lib/handAssets";
 import { isSoftwareWebGL } from "../lib/softwareGl";
+import { loadSceneDraft, saveSceneDraft } from "../lib/sceneStorage";
 import { clearToast, showToast as showToastEl } from "../lib/toast";
 import {
   SHAPE_DEFS,
@@ -478,6 +479,9 @@ function UnifiedLab() {
         setFatal(msg);
       },
       onScene: (): void => {
+        if (initPlacedRef.current) {
+          scheduleDraftSave();
+        }
         if (initPlacedRef.current && !hintDismissedRef.current) {
           const nextCount = Number(tCountRef.current?.textContent ?? 0);
           if (nextCount > lastPlacedCountRef.current) {
@@ -496,6 +500,28 @@ function UnifiedLab() {
       },
       shortcutsEnabled: loadShortcutsEnabled(),
     };
+    let draftTimer: ReturnType<typeof setTimeout> | null = null;
+    const flushDraft = (): void => {
+      if (draftTimer !== null) {
+        clearTimeout(draftTimer);
+        draftTimer = null;
+      }
+      if (!engine || !initPlacedRef.current) return;
+      const data = engine.exportScene();
+      if (data && data.version === 1) {
+        saveSceneDraft(data);
+      }
+    };
+    const scheduleDraftSave = (): void => {
+      if (draftTimer !== null) clearTimeout(draftTimer);
+      draftTimer = setTimeout(() => {
+        draftTimer = null;
+        flushDraft();
+      }, 250);
+    };
+    window.addEventListener("beforeunload", flushDraft);
+    window.addEventListener("pagehide", flushDraft);
+
     const finishInit = (readyEngine: LabEngine): void => {
       if (disposed) {
         readyEngine.dispose();
@@ -504,11 +530,16 @@ function UnifiedLab() {
       engine = readyEngine;
       engineRef.current = readyEngine;
       setEngineRev((r) => r + 1);
-      // Showcase first paint: closer camera + hero solid at the centre.
+      // Showcase first paint: closer camera + hydrate working draft or hero solid.
       readyEngine.setCameraDistance?.(5.8);
-      readyEngine.setShape("cylinder");
-      if (readyEngine.exportScene().objects.length === 0) {
-        readyEngine.placeCenter();
+      const hydrated = loadSceneDraft(
+        (raw) => readyEngine.importSceneJson?.(raw, { silent: true }) ?? false,
+      );
+      if (!hydrated) {
+        readyEngine.setShape("cylinder");
+        if (readyEngine.exportScene().objects.length === 0) {
+          readyEngine.placeCenter();
+        }
       }
       lastPlacedCountRef.current = Number(tCountRef.current?.textContent ?? 0);
       initPlacedRef.current = true;
@@ -549,6 +580,9 @@ function UnifiedLab() {
       }
     }
     return () => {
+      window.removeEventListener("beforeunload", flushDraft);
+      window.removeEventListener("pagehide", flushDraft);
+      flushDraft();
       disposed = true;
       clearToast(toastEl);
       sceneSync.dispose();
