@@ -139,7 +139,7 @@ const nextConfig: NextConfig = {
       // The vendored MediaPipe runtime (22MB: 11MB simd + 10MB nosimd;
       // module_internal duplicate removed — FilesetResolver uses the
       // non-module build by default), hand model (7.8MB), ORT
-      // runtime (26.8MB) and Depth Anything V2 weights (50MB fp16 / 27MB q8)
+      // runtime (26.8MB) and Depth Anything V2 weights (19MB q4f16 / 27MB q8)
       // are content-stable and never change in place, so they are safe to
       // cache immutably. Without this, every cold session pays a
       // revalidation round trip for tens of MB before the webcam can

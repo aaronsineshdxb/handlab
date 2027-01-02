@@ -11,6 +11,7 @@ import type { NormalizedLandmark } from "@mediapipe/tasks-vision";
 import {
   SHAPES,
   initialUiState,
+  selectedStateEqual,
   type CamState,
   type ClipAxis,
   type EngineOpts,
@@ -46,7 +47,11 @@ import {
   TwoHandScaleController,
   clampedUniformScale,
 } from "./twoHandScale";
-import { DEFAULT_HISTORY_LIMIT, SceneHistory } from "./sceneHistory";
+import {
+  type CoalesceKey,
+  DEFAULT_HISTORY_LIMIT,
+  SceneHistory,
+} from "./sceneHistory";
 import {
   ACCENTS,
   SCENE_THEMES,
@@ -294,6 +299,7 @@ export class HandLabFallbackEngine {
     },
   });
   private shortcutsEnabled = true;
+  private allowedShapes: readonly ShapeName[] = SHAPES;
 
   constructor(opts: EngineOpts) {
     this.opts = opts;
@@ -459,6 +465,9 @@ export class HandLabFallbackEngine {
   setShortcutsEnabled(on: boolean): void {
     this.shortcutsEnabled = on;
   }
+  setAllowedShapes(shapes: readonly ShapeName[]): void {
+    this.allowedShapes = shapes;
+  }
   toggleSnap(): void {
     this.snapOn = !this.snapOn;
     this.requestRender?.(true);
@@ -466,7 +475,7 @@ export class HandLabFallbackEngine {
   }
   private clearObjectsSilent(): void {
     this.objs.length = 0;
-    if (this.setSelected) this.setSelected(null);
+    if (this.setSelected) this.setSelected(null, true);
     else this.selected = null;
     this.dragging = null;
     this.hovered = null;
@@ -490,13 +499,31 @@ export class HandLabFallbackEngine {
     };
   }
 
-  private pushHistory(snapshot?: {
-    scene: SceneData;
-    activeLineIdx: number | null;
-  }): void {
-    if (!this.history) return;
-    this.history.push(snapshot ?? this.captureSnapshot());
-    if (this.opts) this.emit();
+  private pushHistory(
+    snapshot?: {
+      scene: SceneData;
+      activeLineIdx: number | null;
+    },
+    coalesce?: CoalesceKey,
+    deferEmit = false,
+  ): boolean {
+    if (!this.history) return false;
+    if (
+      coalesce &&
+      this.history.shouldCoalesce(coalesce.action, coalesce.target)
+    ) {
+      return false;
+    }
+    const prevCanUndo = this.history.canUndo;
+    const prevCanRedo = this.history.canRedo;
+    this.history.push(snapshot ?? this.captureSnapshot(), coalesce);
+    const changed =
+      this.history.canUndo !== prevCanUndo ||
+      this.history.canRedo !== prevCanRedo;
+    if (!deferEmit && this.opts && changed) {
+      this.emit();
+    }
+    return changed;
   }
 
   private applySceneSnapshot(snap: {
@@ -578,10 +605,12 @@ export class HandLabFallbackEngine {
       return;
     }
     const removed = this.objs.length;
-    this.pushHistory();
+    const hadSelected = this.selected !== null;
+    const historyChanged = this.pushHistory(undefined, undefined, true);
     this.clearObjectsSilent();
     this.requestRender?.(true);
     this.setCount();
+    if ((historyChanged || hadSelected) && this.opts) this.emit();
     this.toastWithUndo(
       `Scene cleared · ${removed} ${removed === 1 ? "solid" : "solids"} removed`,
     );
@@ -743,6 +772,10 @@ export class HandLabFallbackEngine {
     this.pipeline.cancelWebcamLoad();
   }
 
+  stopWebcam(): void {
+    this.pipeline.stopWebcam();
+  }
+
   /** Hand tracking is gone — the hand left, or the camera was released:
    *  drop every gesture so nothing sticks, and report waiting. */
   private resetHandInput(): void {
@@ -782,13 +815,19 @@ export class HandLabFallbackEngine {
     };
   }
 
-  private setSelected(o: Obj2D | null): void {
+  private setSelected(o: Obj2D | null, silent = false): void {
+    const prevState = this.selectedState?.() ?? null;
     const changed = this.selected !== o;
     this.selected = o;
     if (changed) {
-      this.requestRender?.(false);
-      this.emit?.();
-      this.opts.onScene?.();
+      this.history?.resetCoalescing?.();
+      if (!silent) {
+        this.requestRender?.(false);
+        if (!selectedStateEqual(prevState, this.selectedState?.() ?? null)) {
+          this.emit?.();
+        }
+        this.opts.onScene?.();
+      }
     }
   }
 
@@ -972,7 +1011,10 @@ export class HandLabFallbackEngine {
     if (index === null) {
       if (this.setSelected) this.setSelected(null);
       else {
-        this.selected = null;
+        if (this.selected !== null) {
+          this.selected = null;
+          this.history?.resetCoalescing?.();
+        }
         this.requestRender?.(false);
         this.opts.onScene?.();
       }
@@ -983,7 +1025,10 @@ export class HandLabFallbackEngine {
     if (!target) return;
     if (this.setSelected) this.setSelected(target);
     else {
-      this.selected = target;
+      if (this.selected !== target) {
+        this.selected = target;
+        this.history?.resetCoalescing?.();
+      }
       this.requestRender?.(false);
       this.opts.onScene?.();
     }
@@ -1009,7 +1054,10 @@ export class HandLabFallbackEngine {
       Math.max(-WORLD_H / 2, Math.min(WORLD_H / 2, v));
     const clampZ = (v: number) => Math.max(-3.9, Math.min(3.9, v));
     if (this.selected && this.objs.includes(this.selected)) {
-      this.pushHistory?.();
+      this.pushHistory?.(undefined, {
+        action: "nudge",
+        target: this.selected,
+      });
       this.selected.x = clampX(this.selected.x + dx);
       this.selected.y = clampY(this.selected.y + dy);
       this.selected.z = clampZ(this.selected.z + dz);
@@ -1033,17 +1081,24 @@ export class HandLabFallbackEngine {
   deleteSelected(): boolean {
     const target = this.selected || this.dragging || this.hovered;
     if (!target) return false;
-    this.pushHistory?.();
+    const historyChanged =
+      this.pushHistory?.(undefined, undefined, true) ?? false;
+    const prevSel = this.selectedState?.() ?? null;
     const idx = this.objs.indexOf(target);
     if (idx !== -1) this.objs.splice(idx, 1);
     if (this.selected === target) {
-      if (this.setSelected) this.setSelected(null);
+      if (this.setSelected) this.setSelected(null, true);
       else this.selected = null;
     }
+    const selChanged = !selectedStateEqual(
+      prevSel,
+      this.selectedState?.() ?? null,
+    );
     if (this.dragging === target) this.dragging = null;
     if (this.hovered === target) this.hovered = null;
     this.requestRender?.(true);
     this.setCount();
+    if ((historyChanged || selChanged) && this.opts) this.emit?.();
     const msg = `deleted ${target.s} (${this.objs.length} remaining)`;
     if (this.toastWithUndo) this.toastWithUndo(msg);
     else this.toast(msg);
@@ -1449,7 +1504,10 @@ export class HandLabFallbackEngine {
     p: { x: number; y: number; z?: number },
     recordHistory = true,
   ): void {
-    if (recordHistory) this.pushHistory?.();
+    const historyChanged = recordHistory
+      ? (this.pushHistory?.(undefined, undefined, true) ?? false)
+      : false;
+    const prevSel = this.selectedState?.() ?? null;
     const [sx, sy, sz] = this.spawnScale ?? [1, 1, 1];
     const o: Obj2D = {
       id: this.idSeq++,
@@ -1464,10 +1522,15 @@ export class HandLabFallbackEngine {
       sz,
     };
     this.objs.push(o);
-    if (this.setSelected) this.setSelected(o);
+    if (this.setSelected) this.setSelected(o, true);
     else this.selected = o;
+    const selChanged = !selectedStateEqual(
+      prevSel,
+      this.selectedState?.() ?? null,
+    );
     this.requestRender?.(true);
     this.setCount();
+    if ((historyChanged || selChanged) && this.opts) this.emit?.();
     this.toast("placed " + this.shape + " (2D)");
   }
 
@@ -1482,7 +1545,7 @@ export class HandLabFallbackEngine {
   private handleKeyDown(e: KeyboardEvent): void {
     dispatchSceneKeyDown(e, this.opts.canvas, this, {
       lineMode: this.lineMode,
-      shapes: SHAPES,
+      shapes: this.allowedShapes ?? SHAPES,
       shortcutsEnabled: this.shortcutsEnabled,
       onEscape: () => {
         this.activeLine = null;
@@ -1636,7 +1699,10 @@ export class HandLabFallbackEngine {
             // dropping a line point. Empty space still draws lines; the
             // toolbar place button (or P key) creates solids.
             if (this.setSelected) this.setSelected(hit);
-            else this.selected = hit;
+            else if (this.selected !== hit) {
+              this.selected = hit;
+              this.history?.resetCoalescing?.();
+            }
             this.dragging = hit;
           } else {
             this.placeLinePoint({ ...this.cursor });
@@ -1645,7 +1711,10 @@ export class HandLabFallbackEngine {
           const hit = this.nearestObj(this.cursor.x, this.cursor.y, 0.5);
           if (hit) {
             if (this.setSelected) this.setSelected(hit);
-            else this.selected = hit;
+            else if (this.selected !== hit) {
+              this.selected = hit;
+              this.history?.resetCoalescing?.();
+            }
             this.dragging = hit;
           } else {
             const [sx, sy, sz] = this.spawnScale ?? [1, 1, 1];
@@ -1663,7 +1732,10 @@ export class HandLabFallbackEngine {
             };
             this.objs.push(o);
             if (this.setSelected) this.setSelected(o);
-            else this.selected = o;
+            else {
+              this.selected = o;
+              this.history?.resetCoalescing?.();
+            }
             this.setCount();
           }
         }

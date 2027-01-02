@@ -42,7 +42,11 @@ import {
   saveSceneToStorage,
 } from "./sceneStorage";
 import { cmPerMeterFor, ndcFromLandmark, rulerText } from "./ruler";
-import { DEFAULT_HISTORY_LIMIT, SceneHistory } from "./sceneHistory";
+import {
+  type CoalesceKey,
+  DEFAULT_HISTORY_LIMIT,
+  SceneHistory,
+} from "./sceneHistory";
 import type { SceneSnap } from "./lessons/checks";
 import {
   SCENE_THEMES,
@@ -54,6 +58,7 @@ import {
   sceneThemeNow,
   type ThemeName,
 } from "./theme";
+import { OrbitDragCoordinator } from "./three/orbitDragCoordinator";
 import {
   createMaterialCache,
   createSceneChrome,
@@ -123,6 +128,7 @@ export interface LabEngine extends SceneControlApi {
   setSpawnScale?: (x: number, y: number, z: number) => void;
   setSelectedScale?: (x: number, y: number, z: number) => void;
   setShape: (s: ShapeName) => void;
+  setAllowedShapes?: (shapes: readonly ShapeName[]) => void;
   setColor: (c: string) => void;
   setLineMode: (on: boolean) => void;
   setShortcutsEnabled: (on: boolean) => void;
@@ -149,6 +155,7 @@ export interface LabEngine extends SceneControlApi {
   clearGhost?: () => void;
   enableWebcam: () => Promise<void> | void;
   cancelWebcamLoad: () => void;
+  stopWebcam: () => void;
   setDepthEnabled?: (on: boolean) => void;
   setCameraDistance?: (d: number) => void;
   placeCenter: () => void;
@@ -159,6 +166,20 @@ export interface LabEngine extends SceneControlApi {
 export interface SelectedSolidState {
   shape: ShapeName;
   scale: [number, number, number];
+}
+
+export function selectedStateEqual(
+  a: SelectedSolidState | null,
+  b: SelectedSolidState | null,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.shape === b.shape &&
+    a.scale[0] === b.scale[0] &&
+    a.scale[1] === b.scale[1] &&
+    a.scale[2] === b.scale[2]
+  );
 }
 
 export interface UiState {
@@ -699,6 +720,9 @@ export class HandLabEngine {
   private PLACE_MIN = new THREE.Vector3(-4, -2.5, -3.9);
   private PLACE_MAX = new THREE.Vector3(4, 2.5, 3.9);
   private mouseDown = false;
+  private mouseDownClientX = 0;
+  private mouseDownClientY = 0;
+  private orbitDrag: OrbitDragCoordinator;
   /** Shift held at press time — Shift+click places a shape even in line mode. */
   private shiftAtDown = false;
 
@@ -712,9 +736,11 @@ export class HandLabEngine {
   private lastHandCount = -1;
   private lastCount = 0;
   private lastCursorHex = -1;
-  private lastDropX = NaN;
-  private lastDropY = NaN;
-  private lastDropZ = NaN;
+  // Infinity, not NaN: `Math.abs(x - NaN) > eps` is never true, so a NaN start
+  // would block the first update, and every one after it.
+  private lastDropX = Infinity;
+  private lastDropY = Infinity;
+  private lastDropZ = Infinity;
   private onVisibility: (() => void) | null = null;
   private wasHidden = false;
   /** OS reduced-motion: skip decorative loop motion, snap the cursor. */
@@ -741,17 +767,17 @@ export class HandLabEngine {
   // frame / HUD
   private hudCache: Record<string, string> = {};
   private hudTick = 0;
-  private lastHudX = NaN;
-  private lastHudY = NaN;
-  private lastHudZ = NaN;
+  private lastHudX = Infinity;
+  private lastHudY = Infinity;
+  private lastHudZ = Infinity;
   // Hover + snap scans walk every object/vertex. At 60fps that is a full
   // scene traversal per frame for a ring that humans read at ~20Hz, so
   // recompute every 3rd frame and reuse the cached result in between.
   private hoverTick = 0;
   private snapDirty = true;
-  private lastSnapX = NaN;
-  private lastSnapY = NaN;
-  private lastSnapZ = NaN;
+  private lastSnapX = Infinity;
+  private lastSnapY = Infinity;
+  private lastSnapZ = Infinity;
   private cachedSnap: SnapTarget | null = null;
   private lastCur2dBorder = "";
   private prNow: number;
@@ -775,6 +801,7 @@ export class HandLabEngine {
     }
   };
   private shortcutsEnabled = true;
+  private allowedShapes: readonly ShapeName[] = SHAPES;
 
   constructor(opts: EngineOpts) {
     this.opts = opts;
@@ -948,8 +975,13 @@ export class HandLabEngine {
     /* ---------- listeners ---------- */
     window.addEventListener("pointermove", this.onPointerMove);
     // Zoom disabled: camera stays fixed — no wheel listener.
-    opts.canvas.addEventListener("pointerdown", this.onCanvasPointerDown);
-    window.addEventListener("pointerup", this.onPointerUp);
+    this.orbitDrag = new OrbitDragCoordinator({
+      canvas: opts.canvas,
+      controls: this.controls,
+      onPrimaryPointerDown: this.onCanvasPointerDown,
+      onPointerUp: this.onPointerUp,
+      onPointerCancel: this.onPointerCancel,
+    });
     window.addEventListener("keydown", this.onKeyDown);
     window.addEventListener("resize", this.onResize);
     // iPad Safari toolbar show/hide + rotation don't always fire resize —
@@ -1174,11 +1206,7 @@ export class HandLabEngine {
     this.skelRenderer.dispose();
     window.removeEventListener("pointermove", this.onPointerMove);
     // No wheel listener (zoom disabled) — nothing to remove.
-    this.opts.canvas.removeEventListener(
-      "pointerdown",
-      this.onCanvasPointerDown,
-    );
-    window.removeEventListener("pointerup", this.onPointerUp);
+    this.orbitDrag.dispose();
     window.removeEventListener("keydown", this.onKeyDown);
     window.removeEventListener("resize", this.onResize);
     window.visualViewport?.removeEventListener("resize", this.onResize);
@@ -1305,8 +1333,15 @@ export class HandLabEngine {
   /** Place the current shape at the live cursor — works in any mode,
    *  including line mode, so solids stay creatable while drawing chains. */
   placeCurrentShape(): void {
-    this.pushHistory?.();
-    this.setSelected(this.placeAt(this.cursor.position));
+    const historyChanged =
+      this.pushHistory?.(undefined, undefined, true) ?? false;
+    const prevSel = this.selectedState?.() ?? null;
+    this.setSelected(this.placeAt(this.cursor.position), true);
+    const selChanged = !selectedStateEqual(
+      prevSel,
+      this.selectedState?.() ?? null,
+    );
+    if ((historyChanged || selChanged) && this.opts) this.emit?.();
     this.toast("placed " + this.shape);
     this.emitMath();
   }
@@ -1352,7 +1387,10 @@ export class HandLabEngine {
 
   nudgeSelectedOrCursor(dx: number, dy: number, dz: number): void {
     if (this.selected && this.spawnables.includes(this.selected)) {
-      this.pushHistory?.();
+      this.pushHistory?.(undefined, {
+        action: "nudge",
+        target: this.selected,
+      });
       const p = this.selected.position;
       p.set(p.x + dx, p.y + dy, p.z + dz).clamp(this.LIM_MIN, this.LIM_MAX);
       this.shadowsDirty = true;
@@ -1376,17 +1414,24 @@ export class HandLabEngine {
   deleteSelected(): boolean {
     const v = this.selected || this.grabbed || this.hovered;
     if (!v) return false;
-    this.pushHistory?.();
+    const historyChanged =
+      this.pushHistory?.(undefined, undefined, true) ?? false;
+    const prevSel = this.selectedState?.() ?? null;
     const idx = this.spawnables.indexOf(v);
     const s = this.shapeOf(v);
     this.scene.remove(v);
     if (idx !== -1) this.spawnables.splice(idx, 1);
     if (this.grabbed === v) this.grabbed = null;
     if (this.hovered === v) this.hovered = null;
-    if (this.selected === v) this.setSelected(null);
+    if (this.selected === v) this.setSelected(null, true);
+    const selChanged = !selectedStateEqual(
+      prevSel,
+      this.selectedState?.() ?? null,
+    );
     this.shadowsDirty = true;
     this.requestRender?.(true);
     this.setCount();
+    if ((historyChanged || selChanged) && this.opts) this.emit?.();
     const msg = `deleted ${s} (${this.spawnables.length} remaining)`;
     if (this.toastWithUndo) this.toastWithUndo(msg);
     else this.toast(msg);
@@ -1496,6 +1541,11 @@ export class HandLabEngine {
     this.shortcutsEnabled = on;
   }
 
+  /** Restrict keyboard shape shortcuts to the active mode's shape palette. */
+  setAllowedShapes(shapes: readonly ShapeName[]): void {
+    this.allowedShapes = shapes;
+  }
+
   /** Student enters their real hand span (cm) — next both-hands pinch arms
    *  the conversion factor from that sample's projected metres. */
   setRulerSpanCm(cm: number): void {
@@ -1512,7 +1562,7 @@ export class HandLabEngine {
     this.spawnables.length = 0;
     this.grabbed = null;
     this.hovered = null;
-    this.setSelected(null);
+    this.setSelected(null, true);
   }
 
   private clearLinesSilent(): void {
@@ -1536,10 +1586,28 @@ export class HandLabEngine {
     };
   }
 
-  private pushHistory(snapshot?: EngineSnapshot): void {
-    if (!this.history) return;
-    this.history.push(snapshot ?? this.captureSnapshot());
-    if (this.opts) this.emit();
+  private pushHistory(
+    snapshot?: EngineSnapshot,
+    coalesce?: CoalesceKey,
+    deferEmit = false,
+  ): boolean {
+    if (!this.history) return false;
+    if (
+      coalesce &&
+      this.history.shouldCoalesce(coalesce.action, coalesce.target)
+    ) {
+      return false;
+    }
+    const prevCanUndo = this.history.canUndo;
+    const prevCanRedo = this.history.canRedo;
+    this.history.push(snapshot ?? this.captureSnapshot(), coalesce);
+    const changed =
+      this.history.canUndo !== prevCanUndo ||
+      this.history.canRedo !== prevCanRedo;
+    if (!deferEmit && this.opts && changed) {
+      this.emit();
+    }
+    return changed;
   }
 
   private applySceneSnapshot(snap: EngineSnapshot): void {
@@ -1552,6 +1620,7 @@ export class HandLabEngine {
         o.c,
         o.r,
         o.k,
+        true,
       );
     }
     for (const ch of snap.scene.chains) {
@@ -1569,7 +1638,7 @@ export class HandLabEngine {
     this.shadowsDirty = true;
     this.requestRender?.(true);
     this.setCount();
-    this.emitMath();
+    this.emitMath(false);
     if (this.opts) this.emit();
   }
 
@@ -1611,11 +1680,13 @@ export class HandLabEngine {
       return;
     }
     const removed = this.spawnables.length;
-    this.pushHistory();
+    const hadSelected = this.selected !== null;
+    const historyChanged = this.pushHistory(undefined, undefined, true);
     this.clearObjectsSilent();
     this.shadowsDirty = true;
     this.requestRender?.(true);
     this.setCount();
+    if ((historyChanged || hadSelected) && this.opts) this.emit();
     this.toastWithUndo(
       `Scene cleared · ${removed} ${removed === 1 ? "solid" : "solids"} removed`,
     );
@@ -1699,6 +1770,7 @@ export class HandLabEngine {
         o.c,
         o.r,
         o.k,
+        true,
       );
     }
     for (const ch of data.chains) {
@@ -1713,7 +1785,7 @@ export class HandLabEngine {
     this.shadowsDirty = true;
     this.requestRender?.(true);
     this.setCount();
-    this.emitMath();
+    this.emitMath(false);
     this.toastWithUndo(
       `Scene loaded — ${data.objects.length} objects, ${data.chains.length} chains`,
     );
@@ -1837,6 +1909,10 @@ export class HandLabEngine {
 
   cancelWebcamLoad(): void {
     this.pipeline.cancelWebcamLoad();
+  }
+
+  stopWebcam(): void {
+    this.pipeline.stopWebcam();
   }
 
   /** Tracking is gone — the hand left, or the camera was released: drop
@@ -2182,6 +2258,7 @@ export class HandLabEngine {
     c: string = this.color,
     rot?: [number, number, number],
     scale?: [number, number, number],
+    silent = false,
   ): THREE.Mesh {
     const m = new THREE.Mesh(this.geoFor(s), this.matCache.get(c));
     m.position.copy(p).clamp(this.PLACE_MIN, this.PLACE_MAX);
@@ -2198,9 +2275,11 @@ export class HandLabEngine {
     m.userData.shape = s;
     this.scene.add(m);
     this.spawnables.push(m);
-    this.shadowsDirty = true;
-    this.requestRender?.(true);
-    this.setCount();
+    if (!silent) {
+      this.shadowsDirty = true;
+      this.requestRender?.(true);
+      this.setCount();
+    }
     return m;
   }
 
@@ -2215,7 +2294,8 @@ export class HandLabEngine {
     this.requestRender?.(false);
   }
 
-  private setSelected(m: THREE.Mesh | null): void {
+  private setSelected(m: THREE.Mesh | null, silent = false): void {
+    const prevState = this.selectedState?.() ?? null;
     const changed = this.selected !== m;
     this.selected = m;
     this.selectRing.visible = !!m;
@@ -2226,9 +2306,14 @@ export class HandLabEngine {
       );
     }
     if (changed) {
-      this.requestRender?.(false);
-      this.emit?.();
-      this.opts.onScene?.();
+      this.history?.resetCoalescing();
+      if (!silent) {
+        this.requestRender?.(false);
+        if (!selectedStateEqual(prevState, this.selectedState?.() ?? null)) {
+          this.emit?.();
+        }
+        this.opts.onScene?.();
+      }
     }
   }
 
@@ -2328,8 +2413,14 @@ export class HandLabEngine {
         this.toast("selection cleared");
         return;
       }
-      this.pushHistory();
-      this.setSelected(this.placeAt(this.cursor.position));
+      const historyChanged = this.pushHistory(undefined, undefined, true);
+      const prevSel = this.selectedState?.() ?? null;
+      this.setSelected(this.placeAt(this.cursor.position), true);
+      const selChanged = !selectedStateEqual(
+        prevSel,
+        this.selectedState?.() ?? null,
+      );
+      if ((historyChanged || selChanged) && this.opts) this.emit?.();
       this.toast("placed " + this.shape);
     } else {
       this.setSelected(hit);
@@ -2458,7 +2549,7 @@ export class HandLabEngine {
   private pressUIAtCursor(down: boolean): boolean {
     const { x, y, behind } = this.screenOf(this.cursor.position);
     if (behind) return false;
-    const el = document.elementFromPoint(x, y);
+    const el = document.elementFromPoint?.(x, y) ?? null;
     const hit = el?.closest?.("button,input") as HTMLElement | null;
     const cursor2d = this.opts.cursor2d;
     if (!this.lastCur2dVis) {
@@ -2483,6 +2574,15 @@ export class HandLabEngine {
 
   private onPointerMove = (e: PointerEvent): void => {
     if (this.handActive) return;
+    if (
+      this.mouseDown &&
+      Math.hypot(
+        e.clientX - this.mouseDownClientX,
+        e.clientY - this.mouseDownClientY,
+      ) > 4
+    ) {
+      this.pinchMoved = true;
+    }
     this.ndc.set(
       (e.clientX / window.innerWidth) * 2 - 1,
       -(e.clientY / window.innerHeight) * 2 + 1,
@@ -2498,12 +2598,15 @@ export class HandLabEngine {
     this.requestRender(false);
   };
 
-  private onCanvasPointerDown = (e: PointerEvent): void => {
+  private onCanvasPointerDown = (e: PointerEvent): boolean => {
     this.opts.canvas.focus?.({ preventScroll: true });
-    if (this.handActive) return;
+    if (this.handActive) return false;
     this.mouseDown = true;
+    this.mouseDownClientX = e.clientX;
+    this.mouseDownClientY = e.clientY;
     this.shiftAtDown = e.shiftKey;
     this.onPinchDown();
+    return Boolean(this.grabbed || this.grabbedHandle);
   };
 
   private onPointerUp = (): void => {
@@ -2512,6 +2615,29 @@ export class HandLabEngine {
       this.mouseDown = false;
       this.onPinchUp();
     }
+  };
+
+  private onPointerCancel = (): void => {
+    if (this.handActive || !this.mouseDown) return;
+    this.mouseDown = false;
+    this.pinchHeld = false;
+    this.pinchMoved = false;
+    this.shiftAtDown = false;
+    this.pendingDragSnapshot = null;
+    this.uiDownEl = null;
+    (this.core.material as THREE.MeshBasicMaterial).color.setHex(
+      this.cursorRest,
+    );
+    (this.ring.material as THREE.MeshBasicMaterial).color.setHex(
+      this.cursorRest,
+    );
+    this.grabbed = null;
+    if (this.grabbedHandle) {
+      this.grabbedHandle = null;
+      this.rebuildJunctions();
+    }
+    this.requestRender(true);
+    this.emitMath();
   };
 
   /* ---------- lines + measurement ---------- */
@@ -2749,9 +2875,9 @@ export class HandLabEngine {
     });
   }
 
-  private emitMath(): void {
+  private emitMath(notifyScene = true): void {
     this.opts.onMath?.(this.getMeasurements());
-    this.opts.onScene?.();
+    if (notifyScene) this.opts.onScene?.();
   }
 
   private disposeJunctionPool(): void {
@@ -3002,7 +3128,7 @@ export class HandLabEngine {
         }
       },
       lineMode: this.lineMode,
-      shapes: SHAPES,
+      shapes: this.allowedShapes ?? SHAPES,
       shortcutsEnabled: this.shortcutsEnabled,
     });
   }

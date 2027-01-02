@@ -48,4 +48,15 @@ describe("LESSONS", () => {
       ),
     ).toBe(true);
   });
+
+  it("instructs students to use Measure and Line (or L) for line-drawing steps", () => {
+    const measure = LESSONS.find(({ id }) => id === "measure-lines")!;
+    const angles = LESSONS.find(({ id }) => id === "angles-adv")!;
+    for (const prompt of [measure.steps[0]!.prompt, angles.steps[0]!.prompt]) {
+      expect(prompt).toContain("Measure");
+      expect(prompt).toContain("Line");
+      expect(prompt).toContain("press L");
+      expect(prompt).not.toContain("Select Lines");
+    }
+  });
 });

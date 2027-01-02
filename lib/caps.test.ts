@@ -106,9 +106,9 @@ describe("isIPadOS", () => {
 });
 
 describe("pickDepthDtype", () => {
-  it("uses fp16 on WebGPU", () => {
+  it("uses q4f16 on WebGPU", () => {
     expect(pickDepthDtype({ hasWebGPU: true, constrained: false })).toBe(
-      "fp16",
+      "q4f16",
     );
   });
 
@@ -119,9 +119,11 @@ describe("pickDepthDtype", () => {
   it("does not let a constrained signal force q8 onto WebGPU", () => {
     // Regression guard: hardwareConcurrency reported 2 on a capable M-series
     // Mac, and the old logic pushed an int8 graph onto the WebGPU EP.
-    expect(pickDepthDtype({ hasWebGPU: true, constrained: true })).toBe("fp16");
+    expect(pickDepthDtype({ hasWebGPU: true, constrained: true })).toBe(
+      "q4f16",
+    );
     expect(pickDepthDtype({ hasWebGPU: true, constrained: false })).toBe(
-      "fp16",
+      "q4f16",
     );
   });
 });

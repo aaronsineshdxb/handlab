@@ -26,21 +26,21 @@ export const DEPTH_RANGE = 4;
 /**
  * Palm-size delta to cursor-depth gain.
  *
- * The palm scale runs ~.12 (far) to ~.32 (near) — a span of 0.2. Mapping
- * that whole span onto the usable range gives 4 / 0.2 = 20: a hand pushed
- * all the way from far to near travels the full depth, and nothing over-
- * drives it. The old gain of 45 pushed the same span to 9 units, i.e. 2.25x
- * more than the box allows, so half the gesture was dead zone.
+ * The palm scale runs ~.12 (far) to ~.32 (near), and the anchor is wherever
+ * the hand first appears, usually mid-span. Pushing from there to fully near
+ * is ~0.1, which travels 3 of the 4 available units. At 20 it travelled only
+ * half, which felt sluggish; at 45 it passed the limit and depth read as a
+ * near/far switch.
  */
-export const PALM_GAIN = 20;
+export const PALM_GAIN = 30;
 
 /**
  * Maps a fingertip z-score delta to cursor-depth units. Tunable.
  *
  * A normal push toward the camera moves the fingertip z-score by ~1.5, which
- * should travel about half the range; ~3 (a big lunge) reaches the limit.
+ * travels the same 3 units as the palm baseline; ~2 reaches the limit.
  */
-export const MONO_GAIN = 1.3;
+export const MONO_GAIN = 2;
 export const MONO_WEIGHT = 0.55;
 export const MIN_CONFIDENCE = 0.25;
 

@@ -322,6 +322,30 @@ describe("Event-driven on-demand rendering across all three engines", () => {
     expect(setTextSpy).toHaveBeenCalledTimes(0);
   });
 
+  it("HandLabEngine keeps the depth meter and drop line on the cursor", () => {
+    const ctx = makeWebGLEngine();
+    cleanups.push(ctx.cleanup);
+    const { dropLine } = ctx.engine as unknown as {
+      dropLine: {
+        geometry: { attributes: { position: { getZ: (i: number) => number } } };
+      };
+    };
+
+    for (const [dz, text, width] of [
+      [2, "2.0", 75],
+      [-4, "-2.0", 25],
+    ] as const) {
+      ctx.engine.nudgeSelectedOrCursor(0, 0, dz);
+      raf.advanceMs(3000, 16);
+      expect(ctx.hud["t-z"].textContent).toBe(text);
+      expect(parseFloat(ctx.hud.depthi.style.width)).toBe(width);
+      expect(dropLine.geometry.attributes.position.getZ(0)).toBeCloseTo(
+        Number(text),
+        3,
+      );
+    }
+  });
+
   it("HandLabEngine in reducedMotion renders a single frame per input event and stops scheduling rAF", () => {
     const ctx = makeWebGLEngine();
     cleanups.push(ctx.cleanup);
@@ -518,5 +542,308 @@ describe("Event-driven on-demand rendering across all three engines", () => {
     const snap = perf.snapshot();
     expect(snap.frames.count).toBe(1);
     expect(snap.frames.max).toBeLessThan(50);
+  });
+});
+
+describe("HandLabEngine OrbitDragCoordinator integration", () => {
+  let raf: RafHarness;
+  const cleanups: Array<() => void> = [];
+
+  beforeEach(() => {
+    perf.reset();
+    raf = installRafHarness(1000);
+  });
+
+  afterEach(() => {
+    while (cleanups.length) cleanups.pop()?.();
+    raf.restore();
+    perf.reset();
+  });
+
+  it("locks OrbitControls while left-dragging a solid so the camera stays fixed, then unlocks on pointerup", () => {
+    const ctx = makeWebGLEngine();
+    cleanups.push(ctx.cleanup);
+
+    const internals = ctx.engine as unknown as {
+      reducedMotion: boolean;
+      camera: {
+        position: { x: number; y: number; z: number; clone: () => unknown };
+        quaternion: { x: number; y: number; z: number; w: number };
+      };
+      controls: { enabled: boolean; enableDamping: boolean };
+      cursor: { position: { set: (x: number, y: number, z: number) => void } };
+      target: { set: (x: number, y: number, z: number) => void };
+      spawnables: Array<{ position: { x: number; y: number; z: number } }>;
+      grabbed: unknown;
+    };
+    internals.reducedMotion = true;
+    internals.controls.enableDamping = false;
+
+    // Place a solid at the cursor origin.
+    internals.cursor.position.set(0, 0, 0);
+    internals.target.set(0, 0, 0);
+    ctx.engine.placeCurrentShape();
+    expect(internals.spawnables).toHaveLength(1);
+    const solid = internals.spawnables[0];
+    const solidStartX = solid.position.x;
+    const camStart = {
+      x: internals.camera.position.x,
+      y: internals.camera.position.y,
+      z: internals.camera.position.z,
+      qx: internals.camera.quaternion.x,
+      qy: internals.camera.quaternion.y,
+      qz: internals.camera.quaternion.z,
+      qw: internals.camera.quaternion.w,
+    };
+
+    // Left-click down on the solid locks OrbitControls before it starts orbiting.
+    ctx.canvas.dispatchEvent(
+      new MouseEvent("pointerdown", {
+        button: 0,
+        clientX: window.innerWidth / 2,
+        clientY: window.innerHeight / 2,
+        bubbles: true,
+      }),
+    );
+    expect(internals.grabbed).toBe(solid);
+    expect(internals.controls.enabled).toBe(false);
+
+    // Drag across the canvas: solid moves, camera remains completely fixed.
+    ctx.canvas.dispatchEvent(
+      new MouseEvent("pointermove", {
+        clientX: window.innerWidth / 2 + 140,
+        clientY: window.innerHeight / 2 - 40,
+        bubbles: true,
+      }),
+    );
+    raf.stepFrame(16);
+
+    expect(solid.position.x).not.toBeCloseTo(solidStartX, 2);
+    expect(internals.camera.position.x).toBeCloseTo(camStart.x, 6);
+    expect(internals.camera.position.y).toBeCloseTo(camStart.y, 6);
+    expect(internals.camera.position.z).toBeCloseTo(camStart.z, 6);
+    expect(internals.camera.quaternion.x).toBeCloseTo(camStart.qx, 6);
+    expect(internals.camera.quaternion.y).toBeCloseTo(camStart.qy, 6);
+    expect(internals.camera.quaternion.z).toBeCloseTo(camStart.qz, 6);
+    expect(internals.camera.quaternion.w).toBeCloseTo(camStart.qw, 6);
+
+    // Releasing primary button unlocks OrbitControls.
+    window.dispatchEvent(
+      new MouseEvent("pointerup", { button: 0, bubbles: true }),
+    );
+    expect(internals.controls.enabled).toBe(true);
+    expect(internals.grabbed).toBeNull();
+  });
+
+  it("locks OrbitControls while left-dragging a polyline vertex so the camera stays fixed", () => {
+    const ctx = makeWebGLEngine();
+    cleanups.push(ctx.cleanup);
+
+    const internals = ctx.engine as unknown as {
+      reducedMotion: boolean;
+      camera: { position: { x: number; y: number; z: number } };
+      controls: { enabled: boolean; enableDamping: boolean };
+      cursor: { position: { set: (x: number, y: number, z: number) => void } };
+      target: { set: (x: number, y: number, z: number) => void };
+      polylines: Array<{ pts: Array<{ x: number; y: number; z: number }> }>;
+      grabbedHandle: unknown;
+    };
+    internals.reducedMotion = true;
+    internals.controls.enableDamping = false;
+
+    ctx.engine.importScene({
+      version: 1,
+      objects: [],
+      chains: [
+        [
+          [0, 0, 0],
+          [2, 0, 0],
+        ],
+      ],
+    });
+    expect(internals.polylines).toHaveLength(1);
+    const vertex = internals.polylines[0].pts[0];
+    const startX = vertex.x;
+    const camX = internals.camera.position.x;
+    const camY = internals.camera.position.y;
+    const camZ = internals.camera.position.z;
+
+    internals.cursor.position.set(0, 0, 0);
+    internals.target.set(0, 0, 0);
+
+    ctx.canvas.dispatchEvent(
+      new MouseEvent("pointerdown", {
+        button: 0,
+        clientX: window.innerWidth / 2,
+        clientY: window.innerHeight / 2,
+        bubbles: true,
+      }),
+    );
+    expect(internals.grabbedHandle).not.toBeNull();
+    expect(internals.controls.enabled).toBe(false);
+
+    ctx.canvas.dispatchEvent(
+      new MouseEvent("pointermove", {
+        clientX: window.innerWidth / 2 - 120,
+        clientY: window.innerHeight / 2 + 50,
+        bubbles: true,
+      }),
+    );
+    raf.stepFrame(16);
+    ctx.canvas.dispatchEvent(
+      new MouseEvent("pointermove", {
+        clientX: window.innerWidth / 2 - 140,
+        clientY: window.innerHeight / 2 + 60,
+        bubbles: true,
+      }),
+    );
+    raf.stepFrame(16);
+
+    expect(vertex.x).not.toBeCloseTo(startX, 2);
+    expect(internals.camera.position.x).toBeCloseTo(camX, 6);
+    expect(internals.camera.position.y).toBeCloseTo(camY, 6);
+    expect(internals.camera.position.z).toBeCloseTo(camZ, 6);
+
+    window.dispatchEvent(
+      new MouseEvent("pointerup", { button: 0, bubbles: true }),
+    );
+    expect(internals.controls.enabled).toBe(true);
+    expect(internals.grabbedHandle).toBeNull();
+  });
+
+  it("orbits on empty-canvas left drag without placing a shape, while quick left click places a shape", () => {
+    const ctx = makeWebGLEngine();
+    cleanups.push(ctx.cleanup);
+
+    const internals = ctx.engine as unknown as {
+      reducedMotion: boolean;
+      camera: { position: { x: number; y: number; z: number } };
+      controls: { enabled: boolean; enableDamping: boolean };
+      spawnables: unknown[];
+    };
+    internals.reducedMotion = true;
+    internals.controls.enableDamping = false;
+
+    const camStartX = internals.camera.position.x;
+
+    // Left-drag on empty canvas orbits camera and places no shapes.
+    ctx.canvas.dispatchEvent(
+      new MouseEvent("pointerdown", {
+        button: 0,
+        clientX: 400,
+        clientY: 300,
+        bubbles: true,
+      }),
+    );
+    expect(internals.controls.enabled).toBe(true);
+
+    ctx.canvas.dispatchEvent(
+      new MouseEvent("pointermove", {
+        clientX: 560,
+        clientY: 300,
+        bubbles: true,
+      }),
+    );
+    raf.stepFrame(16);
+    window.dispatchEvent(
+      new MouseEvent("pointerup", { button: 0, bubbles: true }),
+    );
+
+    expect(internals.camera.position.x).not.toBeCloseTo(camStartX, 3);
+    expect(internals.spawnables).toHaveLength(0);
+
+    // Quick left click on empty canvas still places a shape.
+    ctx.canvas.dispatchEvent(
+      new MouseEvent("pointerdown", {
+        button: 0,
+        clientX: 400,
+        clientY: 300,
+        bubbles: true,
+      }),
+    );
+    window.dispatchEvent(
+      new MouseEvent("pointerup", { button: 0, bubbles: true }),
+    );
+    expect(internals.spawnables).toHaveLength(1);
+  });
+
+  it("ignores right-click and middle-click presses so they never place, select, or grab shapes", () => {
+    const ctx = makeWebGLEngine();
+    cleanups.push(ctx.cleanup);
+
+    const internals = ctx.engine as unknown as {
+      controls: { enabled: boolean };
+      spawnables: unknown[];
+      selected: unknown;
+      grabbed: unknown;
+    };
+
+    for (const button of [1, 2]) {
+      ctx.canvas.dispatchEvent(
+        new MouseEvent("pointerdown", {
+          button,
+          clientX: 400,
+          clientY: 300,
+          bubbles: true,
+        }),
+      );
+      expect(internals.controls.enabled).toBe(true);
+      expect(internals.grabbed).toBeNull();
+      window.dispatchEvent(
+        new MouseEvent("pointerup", { button, bubbles: true }),
+      );
+    }
+
+    expect(internals.spawnables).toHaveLength(0);
+    expect(internals.selected).toBeNull();
+  });
+
+  it("unlocks OrbitControls and aborts drag without placing a shape on pointercancel and window blur", () => {
+    const ctx = makeWebGLEngine();
+    cleanups.push(ctx.cleanup);
+
+    const internals = ctx.engine as unknown as {
+      controls: { enabled: boolean };
+      cursor: { position: { set: (x: number, y: number, z: number) => void } };
+      target: { set: (x: number, y: number, z: number) => void };
+      spawnables: unknown[];
+      grabbed: unknown;
+    };
+
+    internals.cursor.position.set(0, 0, 0);
+    internals.target.set(0, 0, 0);
+    ctx.engine.placeCurrentShape();
+    expect(internals.spawnables).toHaveLength(1);
+
+    // pointercancel mid-drag unlocks controls and releases grab.
+    ctx.canvas.dispatchEvent(
+      new MouseEvent("pointerdown", {
+        button: 0,
+        clientX: 400,
+        clientY: 300,
+        bubbles: true,
+      }),
+    );
+    expect(internals.grabbed).not.toBeNull();
+    expect(internals.controls.enabled).toBe(false);
+    ctx.canvas.dispatchEvent(new Event("pointercancel", { bubbles: true }));
+    expect(internals.controls.enabled).toBe(true);
+    expect(internals.grabbed).toBeNull();
+    expect(internals.spawnables).toHaveLength(1);
+
+    // window blur mid-drag unlocks controls and releases grab.
+    ctx.canvas.dispatchEvent(
+      new MouseEvent("pointerdown", {
+        button: 0,
+        clientX: 400,
+        clientY: 300,
+        bubbles: true,
+      }),
+    );
+    expect(internals.controls.enabled).toBe(false);
+    window.dispatchEvent(new Event("blur"));
+    expect(internals.controls.enabled).toBe(true);
+    expect(internals.grabbed).toBeNull();
+    expect(internals.spawnables).toHaveLength(1);
   });
 });

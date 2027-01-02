@@ -274,4 +274,95 @@ describe("SolidMath lazy 2D net preview", () => {
       host.remove();
     }
   });
+
+  it("preserves lifted netOpen and netSpacing across unmount and remount", async () => {
+    setupMatchMedia();
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    let setMounted: ((open: boolean) => void) | null = null;
+
+    function ParentHarness() {
+      const [mounted, setMountedState] = useState(true);
+      const [netOpen, setNetOpen] = useState(false);
+      const [netSpacing, setNetSpacing] = useState(0);
+      setMounted = setMountedState;
+      return mounted ? (
+        <SolidMath
+          shape="cube"
+          dims={{ a: 1 }}
+          onReset={() => {}}
+          studio
+          is2D={false}
+          studioState={DEFAULT_STUDIO_STATE}
+          onWireframe={() => {}}
+          onMatMode={() => {}}
+          onDetail={() => {}}
+          onClipAxis={() => {}}
+          onClipPos={() => {}}
+          netOpen={netOpen}
+          netSpacing={netSpacing}
+          onNetOpen={setNetOpen}
+          onNetSpacing={setNetSpacing}
+        />
+      ) : null;
+    }
+
+    try {
+      await act(async () => {
+        root.render(<ParentHarness />);
+      });
+
+      const netBtn = Array.from(host.querySelectorAll("button")).find(
+        (b) => b.textContent?.trim() === "2D net",
+      );
+      expect(netBtn?.getAttribute("aria-expanded")).toBe("false");
+
+      await act(async () => {
+        netBtn!.click();
+      });
+      expect(netBtn?.getAttribute("aria-expanded")).toBe("true");
+
+      const slider = host.querySelector<HTMLInputElement>(
+        'input[aria-label="Face spacing"]',
+      );
+      expect(slider).not.toBeNull();
+
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )?.set;
+        setter?.call(slider, "0.65");
+        slider!.dispatchEvent(new Event("input", { bubbles: true }));
+        slider!.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      expect(slider!.value).toBe("0.65");
+      expect(slider!.getAttribute("aria-valuetext")).toBe("65%");
+
+      // Unmount SolidMath (as ShowcaseLab does when closing the math drawer).
+      await act(async () => {
+        setMounted?.(false);
+      });
+      expect(host.querySelector("#solid-math-panel")).toBeNull();
+
+      // Remount SolidMath and verify both netOpen and netSpacing persisted.
+      await act(async () => {
+        setMounted?.(true);
+      });
+      const remountedBtn = Array.from(host.querySelectorAll("button")).find(
+        (b) => b.textContent?.trim() === "2D net",
+      );
+      expect(remountedBtn?.getAttribute("aria-expanded")).toBe("true");
+      const remountedSlider = host.querySelector<HTMLInputElement>(
+        'input[aria-label="Face spacing"]',
+      );
+      expect(remountedSlider).not.toBeNull();
+      expect(remountedSlider!.value).toBe("0.65");
+      expect(remountedSlider!.getAttribute("aria-valuetext")).toBe("65%");
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  });
 });
